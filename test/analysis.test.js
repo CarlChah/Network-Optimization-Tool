@@ -25,10 +25,10 @@ test('random futures are the same for every network and repeat with the same see
     { name: 'one', keep },
     { name: 'two', keep },
   ];
-  const [a, b] = ANALYSIS.futures(scenario, networks, { runs: 25 });
+  const [a, b] = ANALYSIS.futures(scenario, networks, { count: 25 });
   close(a.mean, b.mean, 1e-9);
   assert.ok(a.low <= a.median && a.median <= a.high && a.high <= a.worst + 1e-6);
-  close(ANALYSIS.futures(scenario, networks, { runs: 25 })[0].mean, a.mean, 1e-9);
+  close(ANALYSIS.futures(scenario, networks, { count: 25 })[0].mean, a.mean, 1e-9);
 });
 
 test('losing a site or a source never makes the plan cheaper', () => {

@@ -389,11 +389,14 @@ APP.dashboard = (() => {
     const out = [{ name: 'This plan', keep: MODEL.keep(S.plan) }];
     if (S.today && S.today.lanes) out.push({ name: 'Today', keep: MODEL.keep(S.today) });
     for (const p of S.points || [])
-      if (!p.unmet && Math.abs(p.n - S.plan.open.length) === 1) out.push({ name: count(p.n, 'site'), keep: p.keep });
+      if (!p.unmet && Math.abs(p.n - S.plan.open.length) === 1)
+        out.push({ name: count(p.n, 'site'), keep: p.keep, use: { count: p.n } });
     for (const s of S.saved)
       if (s.summary.keep && Object.keys(s.summary.keep.sites).every(facility))
-        out.push({ name: s.name, keep: s.summary.keep });
-    return out.slice(0, 6);
+        out.push({ name: s.name, keep: s.summary.keep, use: { saved: s.id } });
+    // and the same goals with more room, which is what usually helps in a bad year
+    const spare = Math.min(50, (+goals().spare || 0) + 15);
+    return [...out.slice(0, 6), { name: `${spare}% kept free`, goals: { spare }, use: { spare } }];
   }
   function futures(el) {
     const known = APP.answerTo('futures');
@@ -611,6 +614,10 @@ APP.dashboard = (() => {
     render();
     headline();
   }
+  function openSaved(id) {
+    const s = S.saved.find(x => x.id === id);
+    if (s) APP.load(APP.clone(s.scenario), `Opened “${s.name}”`);
+  }
   $('#views').addEventListener('click', e => e.target.dataset.view && show(e.target.dataset.view));
   $('#compare').addEventListener('change', e => {
     S.compare = e.target.value;
@@ -639,10 +646,7 @@ APP.dashboard = (() => {
       drawCharts(['futures']);
     }
     if (b.dataset.save != null) savePlan();
-    if (b.dataset.open) {
-      const s = S.saved.find(x => x.id === b.dataset.open);
-      APP.load(APP.clone(s.scenario), `Opened “${s.name}”`);
-    }
+    if (b.dataset.open) openSaved(b.dataset.open);
     if (b.dataset.drop) {
       S.saved = S.saved.filter(s => s.id !== b.dataset.drop);
       if (S.compare === b.dataset.drop) S.compare = 'today';
@@ -699,6 +703,7 @@ APP.dashboard = (() => {
     headline,
     setMonth,
     savePlan,
+    openSaved,
     runFutures,
     frontier,
     investment,

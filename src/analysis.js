@@ -210,9 +210,21 @@ const ANALYSIS = (() => {
   // Every network faces the same random futures: demand overall and by customer, freight prices, and sites or sources
   // that go down for a while. The flows adapt to each future, the sites do not.
   //   networks = [{ name, keep }]   keep comes from MODEL.keep(plan)
+  //              [{ name, goals }]  or the best network for these goals, tested if it differs from the others
   const FUTURES = { count: 200, seed: 1, demand: 15, local: 10, freight: 20, outage: 5, months: 2 };
   function futures(scenario, networks, options = {}, each) {
     const o = { ...FUTURES, ...options };
+    const known = new Set();
+    networks = networks
+      .map(n => {
+        if (n.keep) return n;
+        const best = M.solve(withGoals(scenario, n.goals), quick);
+        return best.lanes ? { ...n, keep: M.keep(best) } : null;
+      })
+      .filter(n => {
+        const sites = n && JSON.stringify(Object.entries(n.keep.sites).sort());
+        return n && (n.goals ? !known.has(sites) : known.add(sites));
+      });
     const rnd = random(o.seed);
     const base = withGoals(scenario, { spare: 0, single: 0 });
     const customers = scenario.net.nodes.filter(n => n.type === 'C').map(n => n.id);
@@ -249,6 +261,7 @@ const ANALYSIS = (() => {
       const tail = costs.slice(Math.floor(runs * 0.95));
       return {
         name: n.name,
+        use: n.use,
         costs,
         mean: sum(costs) / runs,
         low: at(0.05),

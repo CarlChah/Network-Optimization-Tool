@@ -292,10 +292,14 @@ APP.questions = (() => {
         body,
         say(
           `${text} ${plan.misses ? `It misses orders in ${percent(plan.misses, plan.misses < 0.1 ? 1 : 0)} of the futures` : 'It never misses orders'}${today ? `, today’s network in ${percent(today.misses)}` : ''}. ${worst ? `The costliest loss is ${escape(short(worst.id))}, ${money(worst.week)} for each week it is down.` : ''} ${lost && lost.length ? `Without ${escape(short(lost[0].id))}, ${percent(lost[0].lost)} of demand cannot be served.` : ''}`,
-          a.state === 'busy' ? `<div class="progress"><i style="width:${(a.progress || 0) * 100}%"></i></div>` : '',
+          a.state === 'busy'
+            ? `<div class="progress"><i style="width:${(a.progress || 0) * 100}%"></i></div>`
+            : calmest !== plan && calmest.use
+              ? `<button class="btn primary" data-use="${rows.indexOf(calmest)}">Plan with ${escape(calmest.name)}</button>`
+              : '',
         ),
         '',
-        `<table><thead><tr><th>Network</th><th class="num">Average</th><th class="num">Worst 1 in 20</th><th class="num">Cheapest in</th><th class="num">Misses orders in</th></tr></thead><tbody>${rows.map((r, i) => `<tr${i ? '' : ' class="now"'}><td>${escape(r.name)}</td><td class="num">${money(r.mean)}</td><td class="num">${money(r.worst)}</td><td class="num">${percent(r.wins)}</td><td class="num">${percent(r.misses, r.misses && r.misses < 0.1 ? 1 : 0)}</td></tr>`).join('')}</tbody></table><p class="hint">Demand varies by 15% overall and 10% per customer, freight prices by 20%, and every site and source has a 5% chance of losing two months. The flows adapt, the sites do not. Saved plans join the test.</p>`,
+        `<table><thead><tr><th>Network</th><th class="num">Average</th><th class="num">Worst 1 in 20</th><th class="num">Cheapest in</th><th class="num">Misses orders in</th><th></th></tr></thead><tbody>${rows.map((r, i) => `<tr${i ? '' : ' class="now"'}><td>${escape(r.name)}</td><td class="num">${money(r.mean)}</td><td class="num">${money(r.worst)}</td><td class="num">${percent(r.wins)}</td><td class="num">${percent(r.misses, r.misses && r.misses < 0.1 ? 1 : 0)}</td><td>${r.use && a.state === 'done' ? `<button class="btn small" data-use="${i}">Use</button>` : ''}</td></tr>`).join('')}</tbody></table><p class="hint">Demand varies by 15% overall and 10% per customer, freight prices by 20%, and every site and source has a 5% chance of losing two months. The flows adapt, the sites do not. Saved plans join the test.</p>`,
       );
       CHARTS.ranges(
         plot(body),
@@ -355,6 +359,12 @@ APP.questions = (() => {
     const b = e.target.closest('button');
     if (!b) return;
     if (b.dataset.count) APP.panels.setCount(+b.dataset.count);
+    if (b.dataset.use) {
+      const { use } = APP.answerTo('futures').result[+b.dataset.use];
+      if (use.count) APP.panels.setCount(use.count);
+      if (use.spare) change(`${use.spare}% of capacity kept free`, s => (s.goals.spare = use.spare), { panels: true });
+      if (use.saved) APP.dashboard.openSaved(use.saved);
+    }
     if (b.dataset.wayOf) {
       waysOf = b.dataset.wayOf;
       APP.dashboard.render();
