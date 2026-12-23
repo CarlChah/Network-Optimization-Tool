@@ -559,14 +559,16 @@ APP.dashboard = (() => {
       return (el.innerHTML = `<p><b>No plan was found${p.error ? `: ${escape(p.error)}` : ' in time'}.</b> Undo the last change, or use fewer candidate sites.</p>`);
     const opens = p.open.filter(id => !p.sites[id].existing);
     const closes = Object.keys(p.sites).filter(id => p.sites[id].existing && !p.sites[id].open && !p.sites[id].offline);
-    const t = S.today && S.today.lanes ? S.today : null;
+    const t = S.today && S.today.lanes && !S.behind ? S.today : null;
     const act = [opens.length && `open ${APP.list(opens)}`, closes.length && `close ${APP.list(closes)}`]
       .filter(Boolean)
       .join(', ');
     const saving = t ? t.cost - p.cost : 0;
     const misses = t && t.unmet && !p.unmet ? `, and stops missing ${percent(t.unmet / t.demand)} of demand` : '';
     const worth = !t
-      ? ''
+      ? S.today && S.behind
+        ? ' <span class="hint">Comparing with today…</span>'
+        : ''
       : saving > 0
         ? ` That saves <em>${money(saving)} a year</em> against today (${percent(saving / t.cost, 1)})${misses}.`
         : ` That costs ${money(-saving)} a year more than today, because of the goals you set.`;
@@ -661,9 +663,16 @@ APP.dashboard = (() => {
       APP.keep();
     }
   });
-  APP.on('plan', () => {
-    headline();
-    if (!APP.live.on()) render();
+  let later = 0;
+  APP.on('plan', ({ quick, complete }) => {
+    clearTimeout(later);
+    const draw = () => {
+      headline();
+      if (!APP.live.on()) render();
+    };
+    // the plan comes first and the comparison with today right after: draw them together unless that takes a while
+    if (complete || quick || !S.today) draw();
+    else later = setTimeout(draw, 500);
   });
   APP.on('curve', () => !APP.live.on() && drawCharts(['curve']));
   APP.on('answer', name => {

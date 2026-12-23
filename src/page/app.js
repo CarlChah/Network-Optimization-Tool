@@ -94,7 +94,7 @@ const APP = (() => {
       const s = S.saved.find(x => x.id === S.compare);
       if (s) return { name: s.name, plan: s.summary };
     }
-    return S.today && S.today.lanes ? { name: 'today', plan: S.today } : null;
+    return S.today && S.today.lanes && !S.behind ? { name: 'today', plan: S.today } : null;
   };
 
   /* ---------------- the solver runs in the background ---------------- */
@@ -244,6 +244,7 @@ const APP = (() => {
         S.today = S.months = S.points = S.knock = null;
         S.month = 0;
       }
+      S.behind = !r.months; // the comparison with today still belongs to the plan before this one
       if (r.months) {
         S.today = r.today;
         S.months = r.months;
