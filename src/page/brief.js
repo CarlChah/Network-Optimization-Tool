@@ -1,0 +1,148 @@
+// The decision brief on screen: runs the analyses it needs, shows the two pages and saves them as a PDF. Also the menu
+// that offers it next to the workbook.
+APP.brief = (() => {
+  const { $, S, BASEMAP, goals, net, ofType, ready, short, unit } = APP;
+  const { escape, number, percent } = CHARTS;
+  const { dashboard, panels } = APP;
+  const box = $('#brief');
+  let pages = null;
+
+  /* ---------------- what the plan rests on, in sentences ---------------- */
+  function basis() {
+    const G = { ...MODEL.GOALS, ...goals() };
+    const p = S.plan;
+    const count = dashboard.count;
+    const out = [
+      `${count(ofType('C').length, 'customer')}, ${count(ofType('W').length, 'possible site')} and ${count(ofType('S').length, 'source')}, with a demand of ${number(p.demand)} ${unit()} a year.${SAMPLES.list.some(s => s.name === net().name) ? ' This is a sample network with made-up data.' : ''}`,
+    ];
+    const scope = {
+      all: 'any site may open or close',
+      add: 'today’s sites stay, new ones may be added',
+      fewer: 'only today’s sites, of which some may close',
+    }[S.scenario.scope];
+    const asked = [
+      `lowest cost, with ${scope}`,
+      G.minSites && G.minSites === G.maxSites && `exactly ${count(G.maxSites, 'site')}`,
+      G.maxSites && G.minSites !== G.maxSites && `at most ${count(G.maxSites, 'site')}`,
+      G.fastShare && `${G.fastShare}% of demand within ${G.fastDays} days`,
+      G.maxShare < 100 && `at most ${G.maxShare}% of demand through one site`,
+      G.spare && `${G.spare}% of capacity kept free`,
+      G.single && 'one site per customer',
+      G.direct && `up to ${G.direct}% shipped directly from the sources`,
+      G.carbonPrice && `carbon at $${G.carbonPrice} a tonne`,
+      G.dayValue && `a day of delivery worth $${G.dayValue} a unit`,
+      G.automate && 'automation allowed',
+      G.rent && 'contract warehouses allowed',
+    ].filter(Boolean);
+    out.push(`Asked for: ${asked.join('; ')}.`);
+    const mode = m => Object.keys(S.scenario.sites).filter(id => S.scenario.sites[id] === m && APP.node(id));
+    const hand = [
+      ...mode('open').map(id => `${short(id)} is used`),
+      ...mode('closed').map(id => `${short(id)} is not used`),
+      ...(S.scenario.blocked.length ? [`${count(S.scenario.blocked.length, 'lane')} closed`] : []),
+    ];
+    if (hand.length) out.push(`Decided by hand: ${hand.join(', ')}.`);
+    const events = S.scenario.events.filter(e => e.on);
+    if (events.length)
+      out.push(
+        `Counted in: ${events.map(e => `${panels.eventName(e).replace(/^./, c => c.toLowerCase())}, ${panels.EVENTS[e.kind].read(e.size)}${MODEL.allYear(e) ? '' : `, ${CHARTS.MONTHS[e.from - 1]} to ${CHARTS.MONTHS[e.to - 1]}`}`).join('; ')}.`,
+      );
+    out.push(
+      `Opening and closing costs are spread over ${G.years} years. Freight distances are straight lines times 1.2, not road routes.`,
+      p.status === 'optimal'
+        ? `With these inputs no other network is more than ${percent(Math.max(p.gap, 1e-4), 2)} cheaper: the plan was solved to a proven optimum.`
+        : `The search was stopped early: another network could be up to ${percent(p.gap, 1)} cheaper.`,
+    );
+    return out;
+  }
+
+  /* ---------------- the dialog ---------------- */
+  // each part, and what still has to be worked out for it
+  function parts() {
+    const get = (name, job) => {
+      const a = APP.ask(name, job);
+      return { busy: a.state === 'busy', result: a.state === 'done' ? a.result : null };
+    };
+    const list = {
+      points: { busy: !S.points || S.stale, result: S.points },
+      knock: { busy: !S.knock, result: S.knock },
+      roadmap: get('roadmap', { kind: 'roadmap', options: { ...S.scenario.longTerm } }),
+      sensitivity: get('sensitivity', { kind: 'sensitivity', options: {} }),
+    };
+    // the futures also test one site more and fewer, so they wait for those
+    if (!list.points.busy) {
+      const a = dashboard.runFutures();
+      list.futures = { busy: a.state === 'busy', result: a.state === 'done' ? a.result : null };
+    } else list.futures = { busy: true };
+    return list;
+  }
+  function refresh() {
+    if (!box.open || !ready()) return;
+    const list = parts();
+    const left = Object.values(list).filter(x => x.busy).length;
+    const { length: all } = Object.values(list);
+    pages = null;
+    if (!left) {
+      const plain = Object.fromEntries(Object.entries(list).map(([k, x]) => [k, x.result]));
+      pages = BRIEF.pages({
+        ...plain,
+        name: net().name || 'My network',
+        date: new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }),
+        a4: !net().nodes.some(n => ['US', 'CA', 'MX'].includes(n.country)),
+        unit: unit(),
+        plan: S.plan,
+        today: S.today && S.today.lanes ? S.today : null,
+        net: net(),
+        basemap: BASEMAP,
+        invest: dashboard.investment(S.plan),
+        payback: dashboard.payback(S.plan),
+        fastDays: goals().fastDays,
+        longTerm: S.scenario.longTerm,
+        basis: basis(),
+      });
+    }
+    box.innerHTML = `<div class="sheet-in"><header><div><h2 class="big">Decision brief</h2><p>${pages ? 'Two pages to send or print, made from the plan on screen.' : 'Working out the years, the futures and the assumptions…'}</p></div>
+      <div class="actions"><button class="btn primary" data-brief="save" ${pages ? '' : 'disabled'}>Save as PDF</button><button class="x" data-brief="close" aria-label="Close">×</button></div></header>
+      ${pages ? `<div class="papers">${pages.map((p, i) => `<div class="paper" role="img" aria-label="Page ${i + 1} of the brief">${PAPER.svg(p)}</div>`).join('')}</div>` : `<div class="progress"><i style="width:${(100 * (all - left)) / all}%"></i></div>`}</div>`;
+  }
+  function open() {
+    if (!ready()) return;
+    if (!box.open) box.showModal();
+    refresh();
+  }
+  box.addEventListener('click', e => {
+    if (e.target === box) return box.close();
+    const b = e.target.closest('[data-brief]');
+    if (!b) return;
+    if (b.dataset.brief === 'close') box.close();
+    if (b.dataset.brief === 'save' && pages) {
+      const file = PAPER.pdf(pages, `Network brief: ${net().name || 'My network'}`);
+      APP.data.save('network-brief.pdf', new Blob([file], { type: 'application/pdf' }));
+    }
+  });
+  for (const event of ['answer', 'curve', 'plan']) APP.on(event, () => !pages && refresh());
+  box.addEventListener('close', () => (pages = null));
+
+  /* ---------------- the menu ---------------- */
+  const button = $('#saveResults');
+  const menu = $('#exportMenu');
+  const toggle = show => {
+    menu.hidden = !show;
+    button.setAttribute('aria-expanded', show);
+  };
+  button.addEventListener('click', () => toggle(menu.hidden && ready()));
+  menu.addEventListener('click', e => {
+    const b = e.target.closest('[data-export]');
+    if (!b) return;
+    toggle(false);
+    if (b.dataset.export === 'brief') open();
+    else APP.data.exportPlan();
+  });
+  document.addEventListener('pointerdown', e => !e.target.closest('.export') && toggle(false));
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || menu.hidden) return;
+    toggle(false);
+    button.focus();
+  });
+  return { open };
+})();

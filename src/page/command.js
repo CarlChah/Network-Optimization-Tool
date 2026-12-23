@@ -174,6 +174,8 @@
         run: () => APP.panels.situation(x.name),
       })),
       { text: 'Show me around', extra: 'A short tour, help, how this works', run: APP.tour.begin },
+      { text: 'Decision brief', extra: 'Two pages for the board, as a PDF report', run: APP.brief.open },
+      { text: 'Export the plan as a workbook', extra: 'Excel', run: APP.data.exportPlan },
       { text: 'Save this plan', run: APP.dashboard.savePlan },
       { text: 'Use your own data', run: () => APP.data.open() },
       { text: 'Pick another network', run: APP.start.open },

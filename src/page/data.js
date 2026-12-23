@@ -254,7 +254,7 @@ APP.data = (() => {
   $('#openData').addEventListener('click', () => open());
 
   /* ---------------- the plan as a workbook ---------------- */
-  $('#saveResults').addEventListener('click', () => {
+  function exportPlan() {
     if (!ready()) return;
     const p = S.plan;
     const r = v => Math.round(v * 100) / 100;
@@ -414,6 +414,6 @@ APP.data = (() => {
         ],
       },
     ]);
-  });
-  return { open };
+  }
+  return { open, save, exportPlan };
 })();

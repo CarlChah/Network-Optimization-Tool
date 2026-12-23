@@ -1525,6 +1525,64 @@ h2 + .event {
 }
 
 /* ---------------- smaller screens ---------------- */
+.export {
+  position: relative;
+}
+.menu {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 270px;
+  padding: 5px;
+  background: var(--raise);
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+}
+.menu button {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.menu button:hover,
+.menu button:focus-visible {
+  background: var(--blue-soft);
+}
+.menu b,
+.menu span {
+  display: block;
+}
+.menu span {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.papers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-top: 18px;
+}
+.paper {
+  background: #fff;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.paper svg {
+  display: block;
+  width: 100%;
+}
+.sheet header .actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 12px;
+}
 .tour {
   position: fixed;
   z-index: 31;
@@ -1721,6 +1779,9 @@ h2 + .event {
   .look {
     grid-template-columns: minmax(0, 1fr);
   }
+  .papers {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .sheet footer {
     flex-direction: column-reverse;
     align-items: stretch;
@@ -1761,7 +1822,8 @@ h2 + .event {
   <button class="btn" id="redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
   <button class="btn" id="openTour" title="A short tour that teaches how to use this">Show me around</button>
   <button class="btn" id="openData">Your data</button>
-  <button class="btn primary" id="saveResults" title="The plan, its costs, sites, customers, lanes and months as a workbook">Export plan</button>
+  <div class="export"><button class="btn primary" id="saveResults" aria-haspopup="true" aria-expanded="false" aria-controls="exportMenu">Export plan</button>
+    <div class="menu" id="exportMenu" hidden><button data-export="brief"><b>Decision brief</b><span>Two pages to send or print, as a PDF</span></button><button data-export="workbook"><b>Workbook</b><span>Costs, sites, customers, lanes and months, for Excel</span></button></div></div>
 </header>
 
 <div class="app">
@@ -1809,6 +1871,7 @@ h2 + .event {
 
 <dialog id="start" class="sheet"></dialog>
 <dialog id="data" class="sheet"></dialog>
+<dialog id="brief" class="sheet"></dialog>
 <script id="engine">
 // Linear programs: minimise c.x with rows a.x (<, =, >) b and bounds on every x.
 //
@@ -7772,7 +7835,7 @@ const NetworkMap = (() => {
       },
     };
   }
-  return { create, preview, countryAt, COLORS, short };
+  return { create, preview, countryAt, COLORS, short, mercator, outlines, viewOf, bow };
 })();
 
 // Small charts and number formats. Each chart draws into an element, explains its marks on hover, and calls back when
@@ -8308,6 +8371,627 @@ const CHARTS = (() => {
     GREEN,
     AMBER,
   };
+})();
+
+// Printed pages without a library: marks placed on a page (text, lines, shapes) become a PDF file with real text, or an
+// SVG picture of the same page for the screen. Sizes are in points, y runs down from the top.
+const PAPER = (() => {
+  // widths of Helvetica in thousandths of its size, for the characters from space to ~ (from Adobe's font metrics)
+  const PLAIN =
+    '278 278 355 556 556 889 667 191 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 278 278 584 584 584 556 1015 667 667 722 722 667 611 778 722 278 500 667 556 833 722 778 667 778 722 667 611 722 667 944 667 667 611 278 278 278 469 556 333 556 556 500 556 556 278 556 556 222 222 500 222 833 556 556 556 556 333 500 278 556 500 722 500 500 500 334 260 334 584';
+  const BOLD =
+    '278 333 474 556 556 889 722 238 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 333 333 584 584 584 611 975 722 722 722 722 667 611 778 722 278 556 722 611 833 722 778 667 778 722 667 611 722 667 944 667 667 611 333 278 333 584 556 333 556 611 556 611 556 333 611 611 278 278 556 278 889 611 611 611 611 389 556 333 611 556 778 556 556 500 389 280 389 584';
+  const [plain, bold] = [PLAIN, BOLD].map(s => s.split(' ').map(Number));
+  // the punctuation outside Latin-1 that the standard fonts do have: its code there, and both widths
+  const EXTRA = {
+    '–': [0x96, 556, 556],
+    '—': [0x97, 1000, 1000],
+    '‘': [0x91, 222, 278],
+    '’': [0x92, 222, 278],
+    '“': [0x93, 333, 500],
+    '”': [0x94, 333, 500],
+    '•': [0x95, 350, 350],
+    '…': [0x85, 1000, 1000],
+  };
+  // what the fonts cannot write is written as close as it gets: a minus as a dash, Poznań as Poznan
+  function tidy(text) {
+    let out = '';
+    for (const c of String(text).normalize('NFC')) {
+      if (c === '−') out += '–';
+      else if (c === '₂') out += '2';
+      else if (c === 'ł' || c === 'Ł') out += c === 'ł' ? 'l' : 'L';
+      else if (EXTRA[c] || (c >= ' ' && c <= '~') || (c >= '\u00a0' && c <= '\u00ff')) out += c;
+      else out += c.normalize('NFD')[0] <= '~' && c.normalize('NFD')[0] >= ' ' ? c.normalize('NFD')[0] : '?';
+    }
+    return out;
+  }
+  function width(text, size, heavy = false) {
+    let sum = 0;
+    for (const c of tidy(text)) {
+      if (EXTRA[c]) sum += EXTRA[c][heavy ? 2 : 1];
+      else sum += (heavy ? bold : plain)[c.normalize('NFD').charCodeAt(0) - 32] ?? 556; // é is as wide as e
+    }
+    return (sum * size) / 1000;
+  }
+
+  /* ---------------- a page ---------------- */
+  // runs of text in one paragraph: 'words' or ['words', true] for bold
+  function page(W, H) {
+    const marks = [];
+    const put = m => (marks.push(m), m);
+    const text = (x, y, s, { size = 9, heavy = false, color = '#15181d', align = 'left' } = {}) => {
+      const t = tidy(s);
+      const w = width(t, size, heavy);
+      put({
+        t: 'text',
+        x: align === 'right' ? x - w : align === 'center' ? x - w / 2 : x,
+        y,
+        s: t,
+        size,
+        heavy,
+        color,
+      });
+      return w;
+    };
+    // text that breaks into lines; returns where the next line would go
+    const lines = (x, y, wide, runs, { size = 9, color = '#15181d', gap = 1.38 } = {}) => {
+      const words = [].concat(runs).flatMap(run => {
+        const [s, heavy] = Array.isArray(run) ? run : [run, false];
+        return tidy(s)
+          .split(/(?<= )/)
+          .filter(Boolean)
+          .map(w => ({ w, heavy }));
+      });
+      let at = 0;
+      for (const { w, heavy } of words) {
+        const full = width(w, size, heavy);
+        if (at && at + width(w.trimEnd(), size, heavy) > wide) {
+          at = 0;
+          y += size * gap;
+        }
+        if (w.trim()) put({ t: 'text', x: x + at, y, s: w.trimEnd(), size, heavy, color });
+        at += full;
+      }
+      return y + size * gap;
+    };
+    const path = (d, look) => put({ t: 'path', d, ...look });
+    const line = (x0, y0, x1, y1, stroke = '#d5d9df', w = 0.6, dash) =>
+      path([['M', x0, y0], ['L', x1, y1]], { stroke, w, dash }); // prettier-ignore
+    const rect = (x, y, w, h, fill) => path([['M', x, y], ['L', x + w, y], ['L', x + w, y + h], ['L', x, y + h], ['Z']], { fill }); // prettier-ignore
+    const K = 0.5523; // a circle out of four curves
+    const circle = (x, y, r, look) =>
+      path(
+        [
+          ['M', x + r, y],
+          ['C', x + r, y + K * r, x + K * r, y + r, x, y + r],
+          ['C', x - K * r, y + r, x - r, y + K * r, x - r, y],
+          ['C', x - r, y - K * r, x - K * r, y - r, x, y - r],
+          ['C', x + K * r, y - r, x + r, y - K * r, x + r, y],
+          ['Z'],
+        ],
+        look,
+      );
+    // everything drawn by inside() is cut off at the edges of the box
+    const clip = (x, y, w, h, inside) => {
+      put({ t: 'clip', x, y, w, h });
+      inside();
+      put({ t: 'end' });
+    };
+    return { W, H, marks, text, lines, path, line, rect, circle, clip };
+  }
+
+  /* ---------------- on the screen ---------------- */
+  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const n = v => +v.toFixed(2);
+  let clips = 0;
+  function svg({ W, H, marks }) {
+    const draw = m => {
+      if (m.t === 'text')
+        return `<text x="${n(m.x)}" y="${n(m.y)}" font-size="${m.size}"${m.heavy ? ' font-weight="700"' : ''} fill="${m.color}">${esc(m.s)}</text>`;
+      if (m.t === 'clip')
+        return `<clipPath id="paper${++clips}"><rect x="${m.x}" y="${m.y}" width="${m.w}" height="${m.h}"/></clipPath><g clip-path="url(#paper${clips})">`;
+      if (m.t === 'end') return '</g>';
+      const d = m.d.map(([c, ...v]) => c + v.map(n).join(' ')).join('');
+      return `<path d="${d}" fill="${m.fill || 'none'}"${m.even ? ' fill-rule="evenodd"' : ''}${m.stroke ? ` stroke="${m.stroke}" stroke-width="${m.w || 1}" stroke-linejoin="round" stroke-linecap="${m.dash ? 'butt' : 'round'}"${m.dash ? ` stroke-dasharray="${m.dash.join(' ')}"` : ''}` : ''}/>`;
+    };
+    return `<svg viewBox="0 0 ${W} ${H}" font-family="Helvetica, Arial, 'Liberation Sans', sans-serif" xml:space="preserve">${marks.map(draw).join('')}</svg>`;
+  }
+
+  /* ---------------- as a file ---------------- */
+  const rgb = hex => [1, 3, 5].map(i => n(parseInt(hex.slice(i, i + 2), 16) / 255)).join(' ');
+  const string = s =>
+    [...s]
+      .map(c =>
+        EXTRA[c]
+          ? '\\' + EXTRA[c][0].toString(8)
+          : /[\\()]/.test(c)
+            ? '\\' + c
+            : c > '~'
+              ? '\\' + c.charCodeAt(0).toString(8)
+              : c,
+      ) // prettier-ignore
+      .join('');
+  function content({ H, marks }) {
+    const out = [`1 0 0 -1 0 ${H} cm 1 j 1 J`];
+    for (const m of marks) {
+      if (m.t === 'text')
+        out.push(`${rgb(m.color)} rg BT /F${m.heavy ? 2 : 1} ${m.size} Tf 1 0 0 -1 ${n(m.x)} ${n(m.y)} Tm (${string(m.s)}) Tj ET`); // prettier-ignore
+      else if (m.t === 'clip') out.push(`q ${n(m.x)} ${n(m.y)} ${n(m.w)} ${n(m.h)} re W n`);
+      else if (m.t === 'end') out.push('Q');
+      else {
+        if (m.fill) out.push(rgb(m.fill) + ' rg');
+        if (m.stroke) out.push(`${rgb(m.stroke)} RG ${m.w || 1} w [${(m.dash || []).join(' ')}] 0 d`);
+        const op = { M: 'm', L: 'l', C: 'c', Z: 'h' };
+        for (const [c, ...v] of m.d) out.push(`${v.map(n).join(' ')} ${op[c]}`.trim());
+        out.push(m.fill && m.stroke ? (m.even ? 'B*' : 'B') : m.fill ? (m.even ? 'f*' : 'f') : 'S');
+      }
+    }
+    return out.join('\n');
+  }
+  // the file is plain ASCII, so the length of a string is its length in bytes
+  function pdf(pages, title = '') {
+    const objects = [];
+    const add = body => objects.push(body); // returns the number of the object
+    const catalog = add('');
+    const tree = add('');
+    const fonts = ['Helvetica', 'Helvetica-Bold'].map(f =>
+      add(`<</Type/Font/Subtype/Type1/BaseFont/${f}/Encoding/WinAnsiEncoding>>`),
+    );
+    const kids = pages.map(p => {
+      const body = content(p);
+      const stream = add(`<</Length ${body.length}>>\nstream\n${body}\nendstream`);
+      return add(
+        `<</Type/Page/Parent ${tree} 0 R/MediaBox[0 0 ${p.W} ${p.H}]/Contents ${stream} 0 R/Resources<</Font<</F1 ${fonts[0]} 0 R/F2 ${fonts[1]} 0 R>>>>>>`,
+      );
+    });
+    objects[catalog - 1] = `<</Type/Catalog/Pages ${tree} 0 R/Lang(en-US)/ViewerPreferences<</DisplayDocTitle true>>>>`;
+    objects[tree - 1] = `<</Type/Pages/Count ${kids.length}/Kids[${kids.map(k => k + ' 0 R').join(' ')}]>>`;
+    const info = add(`<</Title(${string(tidy(title))})/Producer(Network Optimization)>>`);
+    let file = '%PDF-1.4\n';
+    const starts = objects.map((body, i) => {
+      const at = file.length;
+      file += `${i + 1} 0 obj\n${body}\nendobj\n`;
+      return at;
+    });
+    const table = file.length;
+    file += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${starts.map(s => String(s).padStart(10, '0') + ' 00000 n \n').join('')}`;
+    file += `trailer\n<</Size ${objects.length + 1}/Root ${catalog} 0 R/Info ${info} 0 R>>\nstartxref\n${table}\n%%EOF\n`;
+    return Uint8Array.from(file, c => c.charCodeAt(0));
+  }
+  return { page, svg, pdf, width, tidy };
+})();
+
+// The decision brief: two printed pages with what to do, why, when, what could go wrong and what else was looked at.
+// It gets finished numbers and only lays them out, so the same pages serve the screen and the PDF.
+const BRIEF = (() => {
+  const { money, number, percent, short } = CHARTS;
+  const INK = '#15181d';
+  const SOFT = '#5d636d';
+  const RULE = '#d5d9df';
+  const BLUE = '#1f6fc9';
+  const PALE = '#cfe1f6';
+  const AMBER = '#b87503';
+  const GOOD = '#1a7f4b';
+  const BAD = '#c04f1b';
+  const LEFT = 42;
+
+  const names = (ids, most = 6) =>
+    (ids.length > most ? [...ids.slice(0, most - 1).map(short), `${ids.length - most + 1} more`] : ids.map(short))
+      .join(', ')
+      .replace(/, ([^,]*)$/, ' and $1');
+  const count = (n, one) => `${number(n)} ${one}${n === 1 ? '' : 's'}`;
+  const capital = s => s[0].toUpperCase() + s.slice(1);
+  const signed = v => money(v, true);
+
+  // what changes against today, in words
+  function moves(plan) {
+    const of = test => Object.keys(plan.sites).filter(id => test(plan.sites[id]));
+    const fresh = of(s => s.open && !s.existing);
+    return [
+      ['open', fresh.filter(id => plan.sites[id].way !== 'contract')],
+      ['rent space in', fresh.filter(id => plan.sites[id].way === 'contract')],
+      ['automate', of(s => s.open && s.existing && s.way === 'automated')],
+      ['extend', of(s => s.open && s.existing && s.way !== 'automated' && s.size !== 'as listed')],
+      ['close', of(s => !s.open && s.existing && !s.offline)],
+    ].filter(([, ids]) => ids.length);
+  }
+
+  function pages(d) {
+    const { plan, today } = d;
+    const [W, H] = d.a4 ? [595, 842] : [612, 792];
+    const wide = W - 2 * LEFT;
+    const right = W - LEFT;
+    const list = [];
+    let p;
+    let y;
+    const newPage = () => {
+      p = PAPER.page(W, H);
+      list.push(p);
+      p.text(LEFT, 40, 'NETWORK BRIEF', { size: 7.5, heavy: true, color: SOFT });
+      p.text(right, 40, `${d.name}, ${d.date}`, { size: 7.5, color: SOFT, align: 'right' });
+      p.text(right, H - 26, `Page ${list.length} of 2`, { size: 7.5, color: SOFT, align: 'right' });
+      p.text(
+        LEFT,
+        H - 26,
+        `Costs are per year in US dollars unless stated. ${capital(d.unit)} are the unit of demand.`,
+        {
+          size: 7.5,
+          color: SOFT,
+        },
+      );
+      y = 66;
+    };
+    const heading = (x, at, s) => p.text(x, at, s, { size: 10.5, heavy: true });
+
+    /* ---- the first page: the decision ---- */
+    newPage();
+    const act = moves(plan);
+    const title = act.length
+      ? capital(act.map(([what, ids]) => `${what} ${names(ids)}`).join(', ').replace(/, (close|extend|automate|rent space in) (?!.*, (?:close|extend|automate|rent space in) )/, ', and $1 ')) // prettier-ignore
+      : `Keep the ${count(plan.open.length, 'site')} running today`;
+    y = p.lines(LEFT, y + 4, wide, [[title, true]], { size: 17, gap: 1.22 });
+    const saving = today ? today.cost - plan.cost : 0;
+    const worth = !today
+      ? `The network costs ${money(plan.cost)} a year with ${count(plan.open.length, 'site')}.`
+      : saving > 0
+        ? `That saves ${money(saving)} a year against today, ${percent(saving / today.cost, 1)} of the cost.`
+        : `That costs ${money(-saving)} a year more than today, because of the goals set for it.`;
+    const once = d.invest
+      ? ` It takes ${money(d.invest)} once${d.payback ? ` and pays back in ${d.payback}` : ''}.`
+      : ' It needs no investment.';
+    const reach =
+      today && Math.abs(today.fast - plan.fast) > 0.005
+        ? ` ${percent(plan.fast)} of demand arrives within ${d.fastDays} days, against ${percent(today.fast)} today.`
+        : ` ${percent(plan.fast)} of demand arrives within ${d.fastDays} days.`;
+    const short0 =
+      today && today.unmet > 1 && !(plan.unmet > 1)
+        ? ` Today’s network cannot deliver ${percent(today.unmet / today.demand)} of it.`
+        : plan.unmet > 1
+          ? ` ${percent(plan.unmet / plan.demand, 1)} of demand is still not delivered.`
+          : '';
+    y = p.lines(LEFT, y + 1, wide, [[worth, true], once + reach + short0], { size: 10.5, color: '#2c3138' }) + 2;
+
+    // map on the left, today against the plan on the right
+    const [mapW, mapH] = [Math.round(wide * 0.6), 214];
+    map(p, d, LEFT, y, mapW, mapH);
+    const tx = LEFT + mapW + 18;
+    const col = (right - tx) / 100;
+    const at = [tx + col * 74, right];
+    let ty = y + 8;
+    if (today) p.text(at[0], ty, 'Today', { size: 8, color: SOFT, align: 'right' });
+    p.text(at[1], ty, 'Plan', { size: 8, color: SOFT, align: 'right' });
+    const facts = [
+      ['Cost a year', v => money(v.cost)],
+      ['Cost per unit', v => '$' + number(v.cost / Math.max(1, v.served), 2)],
+      ['Sites running', v => number(v.open.length)],
+      [`Within ${d.fastDays} days`, v => percent(v.fast)],
+      ['Days to customers', v => number(v.days, 1)],
+      ['Demand delivered', v => percent(v.demand ? v.served / v.demand : 1, v.unmet > 1 ? 1 : 0)],
+      ['Capacity used', v => percent(total(v.open, id => v.sites[id].load) / Math.max(1, total(v.open, id => v.sites[id].capacity)))], // prettier-ignore
+      ['Largest site carries', v => percent(v.topShare)],
+      ['Freight CO2, tonnes', v => number(v.co2)],
+    ];
+    for (const [label, of] of facts) {
+      ty += 6;
+      p.line(tx, ty, right, ty);
+      ty += 14.5;
+      p.text(tx, ty, label, { size: 9 });
+      if (today) p.text(at[0], ty, of(today), { size: 9, color: SOFT, align: 'right' });
+      p.text(at[1], ty, of(plan), { size: 9, heavy: true, align: 'right' });
+    }
+    y += mapH + 36;
+
+    // where the money changes
+    if (today) {
+      const rows = plan.terms
+        .map(t => [t.label, t.cost - (today.terms.find(x => x.label === t.label) || { cost: 0 }).cost, t.cost])
+        .filter(r => Math.abs(r[1]) > Math.max(500, plan.cost * 2e-4))
+        .sort((a, b) => a[1] - b[1])
+        .slice(0, 9);
+      heading(LEFT, y, saving > 0 ? 'Where the saving comes from' : 'What changes in the cost');
+      p.text(right, y, 'change a year, and the cost under the plan', { size: 8, color: SOFT, align: 'right' });
+      y += 9;
+      const most = Math.max(...rows.map(r => Math.abs(r[1])));
+      const low = Math.max(0, ...rows.map(r => -r[1]));
+      const x0 = LEFT + 128;
+      const room = right - 100 - x0;
+      const span = low + Math.max(0, ...rows.map(r => r[1]));
+      const zero = x0 + (room * low) / span;
+      for (const [label, change, cost] of rows) {
+        const w = Math.max(0.8, (room * Math.abs(change)) / span);
+        p.text(LEFT, y + 9, label, { size: 9 });
+        p.rect(change < 0 ? zero - w : zero, y + 2, w, 8.5, change < 0 ? GOOD : BAD);
+        p.text(right - 52, y + 9, signed(change), { size: 9, heavy: Math.abs(change) > most / 3, align: 'right' });
+        p.text(right, y + 9, money(cost), { size: 9, color: SOFT, align: 'right' });
+        y += 13.5;
+      }
+      p.line(zero, y - rows.length * 13.5, zero, y, SOFT, 0.6);
+      p.line(LEFT, y + 1, right, y + 1);
+      p.text(LEFT, y + 12, 'In total', { size: 9, heavy: true });
+      p.text(right - 52, y + 12, signed(-saving), { size: 9, heavy: true, align: 'right' });
+      p.text(right, y + 12, money(plan.cost), { size: 9, heavy: true, align: 'right' });
+      y += 32;
+    }
+
+    // the years
+    const r = d.roadmap;
+    if (r) {
+      const o = d.longTerm;
+      heading(LEFT, y, 'What to do, and when');
+      p.text(right, y, `with demand ${o.growth < 0 ? 'falling' : 'growing'} ${Math.abs(o.growth)}% and prices ${o.inflation}% a year${o.pace < 90 ? `, at most ${count(o.pace, 'move')} a year` : ''}`, { size: 8, color: SOFT, align: 'right' }); // prettier-ignore
+      const xs = [LEFT, LEFT + 40, right - 142, right - 72, right];
+      y += 15;
+      for (const [i, s] of [
+        [0, 'Year'],
+        [1, 'Moves'],
+        [2, 'Investment'],
+        [3, 'Cost to run'],
+        [4, 'How full'],
+      ])
+        // prettier-ignore
+        p.text(xs[i], y, s, { size: 8, color: SOFT, align: i > 1 ? 'right' : 'left' });
+      const doing = { open: 'open', rent: 'rent space in', build: 'own instead of rent in', automate: 'automate', extend: 'extend', close: 'close' }; // prettier-ignore
+      const room = Math.floor((H - 62 - y) / 19);
+      const steps = r.steps.slice(0, Math.max(3, room));
+      for (const s of steps) {
+        const parts = Object.entries(doing)
+          .map(([k, verb]) => [verb, s.moves.filter(m => m[0] === k).map(m => m[1])])
+          .filter(m => m[1].length)
+          .map(([verb, ids]) => `${verb} ${names(ids)}`);
+        y += 5;
+        p.line(LEFT, y, right, y);
+        y += 13;
+        p.text(xs[0], y, String(s.year), { size: 9, heavy: true });
+        p.text(xs[1], y, parts.length ? capital(parts.join(', ')) : 'No moves', { size: 9, color: parts.length ? INK : SOFT }); // prettier-ignore
+        p.text(xs[2], y, s.cost ? money(s.cost) : '–', { size: 9, align: 'right' });
+        p.text(xs[3], y, money(s.run), { size: 9, align: 'right' });
+        p.text(xs[4], y, percent(s.used), { size: 9, align: 'right' });
+      }
+      if (r.stay && r.stay.total > r.total && H - 40 - y > 24)
+        p.lines(LEFT, y + 18, wide, `Over ${o.years} years this is worth ${money(r.stay.total - r.total)} in today’s money against keeping today’s sites${r.stay.unmet ? `, which would leave ${percent(r.stay.unmet)} of demand undelivered` : ''}.`, { size: 9 }); // prettier-ignore
+    }
+
+    /* ---- the second page: how sure ---- */
+    newPage();
+    const half = (wide - 26) / 2;
+    const mid = LEFT + half + 26;
+    if (d.futures && d.futures.length) {
+      const rows = d.futures.slice(0, 5);
+      const [mine] = rows;
+      const old = rows.find(x => x.name === 'Today');
+      heading(LEFT, y, 'Will it hold up?');
+      y = p.lines(LEFT, y + 16, wide, [
+        `In ${number(mine.costs.length)} random futures, with other demand, freight prices and outages, the plan costs between ${money(mine.low)} and ${money(mine.high)} in 9 out of 10. `,
+        old ? [`It is cheaper than today’s network in ${percent(mine.costs.filter((c, i) => c < old.costs[i]).length / mine.costs.length)} of them`, true] : '', // prettier-ignore
+        old ? `, and ${mine.misses ? `misses orders in ${percent(mine.misses)}` : 'never misses orders'}${old.misses ? ` where today’s network does in ${percent(old.misses)}` : ''}.` : '', // prettier-ignore
+      ].filter(s => s.length)); // prettier-ignore
+      const [lo, hi] = [Math.min(...rows.map(x => x.low)), Math.max(...rows.map(x => x.high))];
+      const pad = (hi - lo) * 0.05 || 1;
+      const [x0, x1] = [LEFT + 118, right - 8];
+      const x = v => x0 + ((x1 - x0) * (v - lo + pad)) / (hi - lo + 2 * pad);
+      y += 2;
+      for (const [i, row] of rows.entries()) {
+        p.text(LEFT, y + 9, clipped(row.name, 112, 9), { size: 9, heavy: !i });
+        p.line(x(row.low), y + 6, x(row.high), y + 6, i ? '#9fb4cc' : BLUE, i ? 3 : 4.5);
+        p.circle(x(row.median), y + 6, 3.4, { fill: '#ffffff', stroke: i ? '#7d95b0' : BLUE, w: 1.6 });
+        y += 17;
+      }
+      p.text(x(lo), y + 6, money(lo), { size: 8, color: SOFT, align: 'left' });
+      p.text(x(hi), y + 6, money(hi), { size: 8, color: SOFT, align: 'right' });
+      p.text((x(lo) + x(hi)) / 2, y + 6, 'cost a year: 9 in 10 futures, and the middle one', { size: 8, color: SOFT, align: 'center' }); // prettier-ignore
+      y += 32;
+    }
+    const top = y;
+    let left = y;
+    if (d.knock && d.knock.rows.length) {
+      heading(LEFT, left, 'If one of them goes down');
+      left += 15;
+      p.text(LEFT + half - 74, left, 'a week costs', { size: 8, color: SOFT, align: 'right' });
+      p.text(LEFT + half, left, 'cannot be served', { size: 8, color: SOFT, align: 'right' });
+      for (const row of d.knock.rows.slice(0, 6)) {
+        left += 5;
+        p.line(LEFT, left, LEFT + half, left);
+        left += 13;
+        p.text(LEFT, left, clipped(short(row.id), half - 140, 9), { size: 9 });
+        p.text(LEFT + half - 74, left, money(row.week), { size: 9, align: 'right' });
+        p.text(LEFT + half, left, row.lost > 0.005 ? percent(row.lost) : 'nothing', { size: 9, color: row.lost > 0.005 ? BAD : SOFT, align: 'right' }); // prettier-ignore
+      }
+    }
+    let other = top;
+    if (d.points && d.points.length) {
+      const fine = d.points.filter(x => !x.unmet);
+      const rows = fine.length ? fine : d.points;
+      const best = Math.min(...rows.map(x => x.cost));
+      const here = rows.findIndex(x => x.n === plan.open.length);
+      const from = Math.max(0, Math.min(rows.length - 6, here - 2));
+      heading(mid, other, 'What else was looked at');
+      other += 15;
+      p.text(mid, other, 'sites', { size: 8, color: SOFT });
+      p.text(mid + half - 74, other, 'cost a year', { size: 8, color: SOFT, align: 'right' });
+      p.text(mid + half, other, 'above the lowest', { size: 8, color: SOFT, align: 'right' });
+      for (const row of rows.slice(from, from + 6)) {
+        const mine = row.n === plan.open.length;
+        other += 5;
+        p.line(mid, other, mid + half, other);
+        other += 13;
+        p.text(mid, other, `${row.n}${mine ? ', this plan' : ''}`, { size: 9, heavy: mine });
+        p.text(mid + half - 74, other, money(row.cost), { size: 9, heavy: mine, align: 'right' });
+        p.text(mid + half, other, row.cost > best + 1 ? signed(row.cost - best) : 'lowest', { size: 9, heavy: mine, align: 'right' }); // prettier-ignore
+      }
+    }
+    y = Math.max(left, other) + 30;
+
+    const s = d.sensitivity;
+    if (s && s.rows.length) {
+      const rows = s.rows.slice(0, 6);
+      const turns = s.rows.filter(x => Math.max(x.low.stick, x.high.stick) > s.base * 1e-3);
+      heading(LEFT, y, 'What could change the answer?');
+      y = p.lines(LEFT, y + 16, wide, [
+        [turns.length ? `The choice of sites depends most on ${turns.slice(0, 3).map(x => x.label.toLowerCase()).join(', ').replace(/, ([^,]*)$/, ' and $1')}. ` : 'The choice of sites is safe. ', true], // prettier-ignore
+        turns.length
+          ? `Keeping this plan would cost up to ${money(Math.max(...turns.flatMap(x => [x.low.stick, x.high.stick])))} a year if ${turns.length === 1 ? 'that turns' : 'those turn'} out ${s.by}% different.`
+          : `With any of these assumptions ${s.by}% lower or higher, keeping it stays within 0.1% of the best.`,
+      ]);
+      const most = Math.max(...rows.map(x => x.swing));
+      const x0 = LEFT + 128;
+      const zero = (x0 + right) / 2;
+      const reach = (right - x0) / 2 - 46;
+      for (const row of rows) {
+        p.text(LEFT, y + 9, row.label, { size: 9 });
+        for (const [v, color] of [
+          [row.low.cost, PALE],
+          [row.high.cost, BLUE],
+        ]) {
+          // prettier-ignore
+          const w = (reach * Math.abs(v)) / most;
+          p.rect(v < 0 ? zero - w : zero, y + 2, Math.max(0.6, w), 8.5, color);
+          p.text(v < 0 ? zero - w - 4 : zero + w + 4, y + 9, signed(v), { size: 8, color: SOFT, align: v < 0 ? 'right' : 'left' }); // prettier-ignore
+        }
+        y += 14;
+      }
+      p.line(zero, y - rows.length * 14, zero, y, SOFT, 0.6);
+      p.rect(x0, y + 5, 8, 6, PALE);
+      const w = p.text(x0 + 11, y + 11, `${s.by}% lower`, { size: 8, color: SOFT });
+      p.rect(x0 + 24 + w, y + 5, 8, 6, BLUE);
+      p.text(x0 + 35 + w, y + 11, `${s.by}% higher`, { size: 8, color: SOFT });
+      p.text(right, y + 11, 'change in cost a year', { size: 8, color: SOFT, align: 'right' });
+      y += 34;
+    }
+
+    heading(LEFT, y, 'What this rests on');
+    y += 16;
+    for (const line of d.basis) {
+      if (y > H - 48) break;
+      p.circle(LEFT + 2, y - 3, 1.3, { fill: SOFT });
+      y = p.lines(LEFT + 10, y, wide - 10, line, { size: 9, color: '#2c3138', gap: 1.3 }) + 2;
+    }
+    return list;
+  }
+  const total = (list, f) => list.reduce((t, x) => t + f(x), 0);
+  function clipped(s, room, size) {
+    if (PAPER.width(s, size) <= room) return s;
+    while (s && PAPER.width(s + '…', size) > room) s = s.slice(0, -1);
+    return s.trimEnd() + '…';
+  }
+
+  // the plan on a light map
+  function map(p, d, x0, y0, w, h) {
+    const { nodes } = d.net;
+    const { plan } = d;
+    const used = nodes.filter(n => plan.customers[n.id] || plan.sites[n.id] || plan.sources[n.id]);
+    const view = NetworkMap.viewOf(used.length ? used : nodes, w, h, [26, 16, 16]);
+    const X = lon => x0 + w / 2 + (lon - view.lon) * view.scale;
+    const Y = m => y0 + h / 2 - (m - view.y) * view.scale;
+    const at = Object.fromEntries(nodes.map(n => [n.id, [X(n.lon), Y(NetworkMap.mercator(n.lat))]]));
+    const { land, states } = NetworkMap.outlines(d.basemap);
+    // only the outlines that touch the picture, without the points too close together to see
+    const trace = (ring, close) => {
+      let [a, b, c, e] = [Infinity, -Infinity, Infinity, -Infinity];
+      for (let i = 0; i < ring.length; i += 2) {
+        a = Math.min(a, ring[i]);
+        b = Math.max(b, ring[i]);
+        c = Math.min(c, ring[i + 1]);
+        e = Math.max(e, ring[i + 1]);
+      }
+      if (X(b) < x0 || X(a) > x0 + w || Y(c) < y0 || Y(e) > y0 + h) return [];
+      const out = [];
+      let last = null;
+      for (let i = 0; i < ring.length; i += 2) {
+        const q = [X(ring[i]), Y(ring[i + 1])];
+        if (last && Math.hypot(q[0] - last[0], q[1] - last[1]) < 0.7 && i < ring.length - 2) continue;
+        out.push([last ? 'L' : 'M', ...q]);
+        last = q;
+      }
+      return out.length > 2 ? [...out, ...(close ? [['Z']] : [])] : [];
+    };
+    p.clip(x0, y0, w, h, () => {
+      p.rect(x0, y0, w, h, '#e9eef4');
+      p.path(land.flatMap(r => trace(r, true)), { fill: '#fbfbfa', stroke: '#bcc4ce', w: 0.5, even: true }); // prettier-ignore
+      if (view.scale >= 5)
+        p.path(
+          states.flatMap(r => trace(r)),
+          { stroke: '#dde2e8', w: 0.4 },
+        );
+      const flows = {};
+      for (const l of plan.lanes) (flows[l.from + '|' + l.to] ||= { ...l, qty: 0 }).qty += l.qty;
+      const lanes = Object.values(flows).sort((a, b) => a.qty - b.qty);
+      const most = kind => Math.max(...lanes.filter(l => (l.kind === 'in') === kind).map(l => l.qty), 1);
+      const [ins, outs] = [most(true), most(false)];
+      for (const l of lanes) {
+        const [a, b] = [at[l.from], at[l.to]];
+        if (!a || !b) continue;
+        const c = NetworkMap.bow(...a, ...b);
+        const third = (u, v) => [u[0] + (2 / 3) * (v[0] - u[0]), u[1] + (2 / 3) * (v[1] - u[1])];
+        const into = l.kind === 'in';
+        p.path(
+          [
+            ['M', ...a],
+            ['C', ...third(a, c), ...third(b, c), ...b],
+          ],
+          {
+            stroke: into ? '#dfb166' : l.kind === 'direct' ? '#7fc7ab' : '#8fb9e6',
+            w: 0.5 + 2.2 * Math.sqrt(l.qty / (into ? ins : outs)) * (into ? 1 : 0.7),
+          },
+        );
+      }
+      for (const n of nodes.filter(n => n.type === 'C')) p.circle(...at[n.id], 1.5, { fill: '#4b525c' });
+      const boxes = [];
+      const label = (n, heavy, color) => {
+        const s = short(n.id);
+        const [cx, cy] = at[n.id];
+        const long = PAPER.width(s, 7.5, heavy);
+        for (const [lx, ly] of [
+          [cx + 7, cy + 2.6],
+          [cx - 7 - long, cy + 2.6],
+          [cx - long / 2, cy - 7],
+          [cx - long / 2, cy + 13],
+        ]) {
+          // prettier-ignore
+          const box = [lx - 1, ly - 7, lx + long + 1, ly + 2];
+          if (box[0] < x0 + 2 || box[2] > x0 + w - 2 || box[1] < y0 + 2 || box[3] > y0 + h - 2) continue;
+          if (boxes.some(b => b[0] < box[2] && b[2] > box[0] && b[1] < box[3] && b[3] > box[1])) continue;
+          boxes.push(box);
+          p.text(lx, ly, s, { size: 7.5, heavy, color });
+          return;
+        }
+      };
+      const spot = id => {
+        const [cx, cy] = at[id];
+        boxes.push([cx - 5, cy - 5, cx + 5, cy + 5]);
+      };
+      const shown = nodes.filter(n => n.type === 'S' && plan.sources[n.id] && plan.sources[n.id].units > 1);
+      const sites = nodes.filter(n => n.type === 'W' && plan.sites[n.id]);
+      const open = sites.filter(n => plan.sites[n.id].open);
+      const closing = sites.filter(n => !plan.sites[n.id].open && plan.sites[n.id].existing);
+      for (const n of [...shown, ...open, ...closing]) spot(n.id);
+      for (const n of shown) {
+        const [cx, cy] = at[n.id];
+        p.path([['M', cx, cy - 4.5], ['L', cx + 4.5, cy + 3.6], ['L', cx - 4.5, cy + 3.6], ['Z']], { fill: AMBER });
+      }
+      const house = ([cx, cy], r, look) =>
+        p.path([['M', cx, cy - r], ['L', cx + r, cy - r * 0.28], ['L', cx + r, cy + r * 0.8], ['L', cx - r, cy + r * 0.8], ['L', cx - r, cy - r * 0.28], ['Z']], look); // prettier-ignore
+      for (const n of closing) house(at[n.id], 4.6, { fill: '#ffffff', stroke: BAD, w: 1.1 });
+      for (const n of open)
+        house(at[n.id], 5.4, plan.sites[n.id].way === 'contract' ? { fill: '#ffffff', stroke: BLUE, w: 1.3 } : { fill: BLUE, stroke: '#ffffff', w: 0.8 }); // prettier-ignore
+      for (const n of open) label(n, true, INK);
+      for (const n of closing) label(n, false, BAD);
+      for (const n of shown) label(n, false, '#7a5210');
+    });
+    const key = [
+      ['Runs', BLUE],
+      ...(closingOf(plan).length ? [['Closes', BAD]] : []),
+      ['Source', AMBER],
+      ['Customer', '#4b525c'],
+    ];
+    let kx = x0;
+    for (const [s, color] of key) {
+      p.circle(kx + 3, y0 + h + 8.5, 2.4, { fill: color });
+      kx += 9 + p.text(kx + 8, y0 + h + 11, s, { size: 7.5, color: SOFT }) + 10;
+    }
+  }
+  const closingOf = plan => Object.values(plan.sites).filter(s => !s.open && s.existing && !s.offline);
+
+  return { pages, moves, names };
 })();
 
 // The heart of the page: holds the scenario, sends it to the solver on every change, and tells the other parts of the
@@ -10179,6 +10863,15 @@ APP.dashboard = (() => {
     }
     return cost;
   }
+  // how long the yearly saving against today takes to earn the investment back, or null if it does not
+  function payback(p) {
+    const cost = investment(p);
+    const saved = S.today && S.today.lanes ? running(S.today) - running(p) : 0;
+    if (!cost || saved <= 0) return null;
+    return saved > cost
+      ? count(Math.max(1, Math.ceil((12 * cost) / saved)), 'month')
+      : `${number(cost / saved, 1)} years`;
+  }
   const running = p => p.cost - term(p, 'Site changes');
   // id: [name, function of (plan, reference) -> [value, note]]
   const NUMBERS = {
@@ -10210,14 +10903,9 @@ APP.dashboard = (() => {
       'One-off investment',
       p => {
         const cost = investment(p);
-        const saved = S.today && S.today.lanes ? running(S.today) - running(p) : 0;
         if (!cost) return ['none', 'nothing opens or closes'];
-        return [
-          money(cost),
-          saved > 0
-            ? `pays back in ${saved > cost ? count(Math.max(1, Math.ceil((12 * cost) / saved)), 'month') : `${number(cost / saved, 1)} years`}`
-            : 'does not pay back in cost',
-        ];
+        const back = payback(p);
+        return [money(cost), back ? `pays back in ${back}` : 'does not pay back in cost'];
       },
     ],
     fast: [
@@ -10845,6 +11533,7 @@ APP.dashboard = (() => {
     runFutures,
     frontier,
     investment,
+    payback,
     wait,
     count,
     isSpecial: () => !!special,
@@ -11830,7 +12519,7 @@ APP.data = (() => {
   $('#openData').addEventListener('click', () => open());
 
   /* ---------------- the plan as a workbook ---------------- */
-  $('#saveResults').addEventListener('click', () => {
+  function exportPlan() {
     if (!ready()) return;
     const p = S.plan;
     const r = v => Math.round(v * 100) / 100;
@@ -11990,6 +12679,155 @@ APP.data = (() => {
         ],
       },
     ]);
+  }
+  return { open, save, exportPlan };
+})();
+
+// The decision brief on screen: runs the analyses it needs, shows the two pages and saves them as a PDF. Also the menu
+// that offers it next to the workbook.
+APP.brief = (() => {
+  const { $, S, BASEMAP, goals, net, ofType, ready, short, unit } = APP;
+  const { escape, number, percent } = CHARTS;
+  const { dashboard, panels } = APP;
+  const box = $('#brief');
+  let pages = null;
+
+  /* ---------------- what the plan rests on, in sentences ---------------- */
+  function basis() {
+    const G = { ...MODEL.GOALS, ...goals() };
+    const p = S.plan;
+    const count = dashboard.count;
+    const out = [
+      `${count(ofType('C').length, 'customer')}, ${count(ofType('W').length, 'possible site')} and ${count(ofType('S').length, 'source')}, with a demand of ${number(p.demand)} ${unit()} a year.${SAMPLES.list.some(s => s.name === net().name) ? ' This is a sample network with made-up data.' : ''}`,
+    ];
+    const scope = {
+      all: 'any site may open or close',
+      add: 'today’s sites stay, new ones may be added',
+      fewer: 'only today’s sites, of which some may close',
+    }[S.scenario.scope];
+    const asked = [
+      `lowest cost, with ${scope}`,
+      G.minSites && G.minSites === G.maxSites && `exactly ${count(G.maxSites, 'site')}`,
+      G.maxSites && G.minSites !== G.maxSites && `at most ${count(G.maxSites, 'site')}`,
+      G.fastShare && `${G.fastShare}% of demand within ${G.fastDays} days`,
+      G.maxShare < 100 && `at most ${G.maxShare}% of demand through one site`,
+      G.spare && `${G.spare}% of capacity kept free`,
+      G.single && 'one site per customer',
+      G.direct && `up to ${G.direct}% shipped directly from the sources`,
+      G.carbonPrice && `carbon at $${G.carbonPrice} a tonne`,
+      G.dayValue && `a day of delivery worth $${G.dayValue} a unit`,
+      G.automate && 'automation allowed',
+      G.rent && 'contract warehouses allowed',
+    ].filter(Boolean);
+    out.push(`Asked for: ${asked.join('; ')}.`);
+    const mode = m => Object.keys(S.scenario.sites).filter(id => S.scenario.sites[id] === m && APP.node(id));
+    const hand = [
+      ...mode('open').map(id => `${short(id)} is used`),
+      ...mode('closed').map(id => `${short(id)} is not used`),
+      ...(S.scenario.blocked.length ? [`${count(S.scenario.blocked.length, 'lane')} closed`] : []),
+    ];
+    if (hand.length) out.push(`Decided by hand: ${hand.join(', ')}.`);
+    const events = S.scenario.events.filter(e => e.on);
+    if (events.length)
+      out.push(
+        `Counted in: ${events.map(e => `${panels.eventName(e).replace(/^./, c => c.toLowerCase())}, ${panels.EVENTS[e.kind].read(e.size)}${MODEL.allYear(e) ? '' : `, ${CHARTS.MONTHS[e.from - 1]} to ${CHARTS.MONTHS[e.to - 1]}`}`).join('; ')}.`,
+      );
+    out.push(
+      `Opening and closing costs are spread over ${G.years} years. Freight distances are straight lines times 1.2, not road routes.`,
+      p.status === 'optimal'
+        ? `With these inputs no other network is more than ${percent(Math.max(p.gap, 1e-4), 2)} cheaper: the plan was solved to a proven optimum.`
+        : `The search was stopped early: another network could be up to ${percent(p.gap, 1)} cheaper.`,
+    );
+    return out;
+  }
+
+  /* ---------------- the dialog ---------------- */
+  // each part, and what still has to be worked out for it
+  function parts() {
+    const get = (name, job) => {
+      const a = APP.ask(name, job);
+      return { busy: a.state === 'busy', result: a.state === 'done' ? a.result : null };
+    };
+    const list = {
+      points: { busy: !S.points || S.stale, result: S.points },
+      knock: { busy: !S.knock, result: S.knock },
+      roadmap: get('roadmap', { kind: 'roadmap', options: { ...S.scenario.longTerm } }),
+      sensitivity: get('sensitivity', { kind: 'sensitivity', options: {} }),
+    };
+    // the futures also test one site more and fewer, so they wait for those
+    if (!list.points.busy) {
+      const a = dashboard.runFutures();
+      list.futures = { busy: a.state === 'busy', result: a.state === 'done' ? a.result : null };
+    } else list.futures = { busy: true };
+    return list;
+  }
+  function refresh() {
+    if (!box.open || !ready()) return;
+    const list = parts();
+    const left = Object.values(list).filter(x => x.busy).length;
+    const { length: all } = Object.values(list);
+    pages = null;
+    if (!left) {
+      const plain = Object.fromEntries(Object.entries(list).map(([k, x]) => [k, x.result]));
+      pages = BRIEF.pages({
+        ...plain,
+        name: net().name || 'My network',
+        date: new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }),
+        a4: !net().nodes.some(n => ['US', 'CA', 'MX'].includes(n.country)),
+        unit: unit(),
+        plan: S.plan,
+        today: S.today && S.today.lanes ? S.today : null,
+        net: net(),
+        basemap: BASEMAP,
+        invest: dashboard.investment(S.plan),
+        payback: dashboard.payback(S.plan),
+        fastDays: goals().fastDays,
+        longTerm: S.scenario.longTerm,
+        basis: basis(),
+      });
+    }
+    box.innerHTML = `<div class="sheet-in"><header><div><h2 class="big">Decision brief</h2><p>${pages ? 'Two pages to send or print, made from the plan on screen.' : 'Working out the years, the futures and the assumptions…'}</p></div>
+      <div class="actions"><button class="btn primary" data-brief="save" ${pages ? '' : 'disabled'}>Save as PDF</button><button class="x" data-brief="close" aria-label="Close">×</button></div></header>
+      ${pages ? `<div class="papers">${pages.map((p, i) => `<div class="paper" role="img" aria-label="Page ${i + 1} of the brief">${PAPER.svg(p)}</div>`).join('')}</div>` : `<div class="progress"><i style="width:${(100 * (all - left)) / all}%"></i></div>`}</div>`;
+  }
+  function open() {
+    if (!ready()) return;
+    if (!box.open) box.showModal();
+    refresh();
+  }
+  box.addEventListener('click', e => {
+    if (e.target === box) return box.close();
+    const b = e.target.closest('[data-brief]');
+    if (!b) return;
+    if (b.dataset.brief === 'close') box.close();
+    if (b.dataset.brief === 'save' && pages) {
+      const file = PAPER.pdf(pages, `Network brief: ${net().name || 'My network'}`);
+      APP.data.save('network-brief.pdf', new Blob([file], { type: 'application/pdf' }));
+    }
+  });
+  for (const event of ['answer', 'curve', 'plan']) APP.on(event, () => !pages && refresh());
+  box.addEventListener('close', () => (pages = null));
+
+  /* ---------------- the menu ---------------- */
+  const button = $('#saveResults');
+  const menu = $('#exportMenu');
+  const toggle = show => {
+    menu.hidden = !show;
+    button.setAttribute('aria-expanded', show);
+  };
+  button.addEventListener('click', () => toggle(menu.hidden && ready()));
+  menu.addEventListener('click', e => {
+    const b = e.target.closest('[data-export]');
+    if (!b) return;
+    toggle(false);
+    if (b.dataset.export === 'brief') open();
+    else APP.data.exportPlan();
+  });
+  document.addEventListener('pointerdown', e => !e.target.closest('.export') && toggle(false));
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || menu.hidden) return;
+    toggle(false);
+    button.focus();
   });
   return { open };
 })();
@@ -12229,7 +13067,7 @@ APP.tour = (() => {
       title: 'Only the numbers you need',
       go: () => dashboard.show('strategy'),
       text: () =>
-        'The tabs hold cost, service, risk and carbon, all compared with today. “Save plan” keeps a plan, so you can compare the next one with it.',
+        'The tabs hold cost, service, risk and carbon, all compared with today. “Save plan” keeps a plan to compare the next one with, and “Export plan” turns it into a two-page brief for a meeting.',
       task: 'Open “My view”.',
       show: () => dashboard.show('mine'),
       done: () => S.view === 'mine',
@@ -12573,6 +13411,8 @@ APP.tour = (() => {
         run: () => APP.panels.situation(x.name),
       })),
       { text: 'Show me around', extra: 'A short tour, help, how this works', run: APP.tour.begin },
+      { text: 'Decision brief', extra: 'Two pages for the board, as a PDF report', run: APP.brief.open },
+      { text: 'Export the plan as a workbook', extra: 'Excel', run: APP.data.exportPlan },
       { text: 'Save this plan', run: APP.dashboard.savePlan },
       { text: 'Use your own data', run: () => APP.data.open() },
       { text: 'Pick another network', run: APP.start.open },

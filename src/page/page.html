@@ -18,7 +18,8 @@
   <button class="btn" id="redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
   <button class="btn" id="openTour" title="A short tour that teaches how to use this">Show me around</button>
   <button class="btn" id="openData">Your data</button>
-  <button class="btn primary" id="saveResults" title="The plan, its costs, sites, customers, lanes and months as a workbook">Export plan</button>
+  <div class="export"><button class="btn primary" id="saveResults" aria-haspopup="true" aria-expanded="false" aria-controls="exportMenu">Export plan</button>
+    <div class="menu" id="exportMenu" hidden><button data-export="brief"><b>Decision brief</b><span>Two pages to send or print, as a PDF</span></button><button data-export="workbook"><b>Workbook</b><span>Costs, sites, customers, lanes and months, for Excel</span></button></div></div>
 </header>
 
 <div class="app">
@@ -66,6 +67,7 @@
 
 <dialog id="start" class="sheet"></dialog>
 <dialog id="data" class="sheet"></dialog>
+<dialog id="brief" class="sheet"></dialog>
 <script id="engine">
 /*@@ENGINE@@*/
 </script>

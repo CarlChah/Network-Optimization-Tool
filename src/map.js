@@ -719,6 +719,6 @@ const NetworkMap = (() => {
       },
     };
   }
-  return { create, preview, countryAt, COLORS, short };
+  return { create, preview, countryAt, COLORS, short, mercator, outlines, viewOf, bow };
 })();
 if (typeof module !== 'undefined') module.exports = NetworkMap;

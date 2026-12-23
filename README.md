@@ -32,6 +32,12 @@ One click tries the situations companies plan for now: new tariffs, bringing pro
 
 You can also type a change: `close Chicago`, `demand +20% in Dallas`, `at most 4 sites`, `90% within 2 days`.
 
+## A brief for the meeting
+
+**Export plan** writes a two-page brief as a PDF: what to do, what it saves and where that comes from, the moves year by year, how the plan does in 200 random futures, what happens if a site or source goes down, which assumptions could change the answer, and what the numbers rest on. The same plan is also available as a workbook, down to every lane.
+
+![The two pages of the decision brief](docs/brief.jpg)
+
 ## Your own data
 
 Three short tables are enough: **customers** with their demand, **sites** with their capacity, and **sources**. A city name is enough for a position. Drop an Excel workbook or CSV files on the page, or paste cells straight from a spreadsheet.
@@ -80,6 +86,7 @@ npm test         # Node 20 or newer, no packages to install
 | `src/simulate.js` | The day-by-day run |
 | `src/template.js`, `src/validate.js`, `src/xlsx.js` | Your own data: tables, checks, Excel and CSV |
 | `src/map.js`, `src/charts.js` | The map and the charts |
+| `src/brief.js`, `src/paper.js` | The decision brief, and the small PDF writer behind it |
 | `src/page/` | The page: start screen, guided tour, questions, controls, dashboards, tables, command line |
 | `src/samples.js`, `src/cities.js` | The sample networks and the cities the tool knows |
 | `data/basemap.json` | Outlines from Natural Earth and the US Census Bureau (public domain), built by `scripts/make-basemap.js` |

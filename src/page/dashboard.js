@@ -32,6 +32,15 @@ APP.dashboard = (() => {
     }
     return cost;
   }
+  // how long the yearly saving against today takes to earn the investment back, or null if it does not
+  function payback(p) {
+    const cost = investment(p);
+    const saved = S.today && S.today.lanes ? running(S.today) - running(p) : 0;
+    if (!cost || saved <= 0) return null;
+    return saved > cost
+      ? count(Math.max(1, Math.ceil((12 * cost) / saved)), 'month')
+      : `${number(cost / saved, 1)} years`;
+  }
   const running = p => p.cost - term(p, 'Site changes');
   // id: [name, function of (plan, reference) -> [value, note]]
   const NUMBERS = {
@@ -63,14 +72,9 @@ APP.dashboard = (() => {
       'One-off investment',
       p => {
         const cost = investment(p);
-        const saved = S.today && S.today.lanes ? running(S.today) - running(p) : 0;
         if (!cost) return ['none', 'nothing opens or closes'];
-        return [
-          money(cost),
-          saved > 0
-            ? `pays back in ${saved > cost ? count(Math.max(1, Math.ceil((12 * cost) / saved)), 'month') : `${number(cost / saved, 1)} years`}`
-            : 'does not pay back in cost',
-        ];
+        const back = payback(p);
+        return [money(cost), back ? `pays back in ${back}` : 'does not pay back in cost'];
       },
     ],
     fast: [
@@ -698,6 +702,7 @@ APP.dashboard = (() => {
     runFutures,
     frontier,
     investment,
+    payback,
     wait,
     count,
     isSpecial: () => !!special,
