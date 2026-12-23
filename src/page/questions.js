@@ -7,25 +7,30 @@ APP.questions = (() => {
   const place = APP.place;
   const signed = v => money(v, true);
 
-  const QUESTIONS = [
-    ['best', 'Which network is best?', 'Sites to open, close and keep, and who serves whom'],
-    ['count', 'How many sites do we need?', 'Cost of running one more or one fewer'],
-    ['where', 'Where should new sites go?', 'Best spots anywhere on the map, not just the candidates'],
-    ['when', 'When should we make each move?', 'A yearly plan with growth, inflation and investment'],
-    ['ways', 'Own, automate or rent?', 'How to run each site, and from what volume it pays'],
-    ['rounds', 'Which orders share a truck?', 'Rounds with several stops, and what they save'],
-    ['robust', 'Will it hold up?', '200 random futures, and losing any site or source'],
-    ['source', 'Do we depend on one country?', 'What a stop there would cost, and what it takes to be ready'],
-    ['matters', 'What could change the answer?', 'Every assumption 20% lower and higher'],
-    ['trade', 'What do speed and carbon cost?', 'The price of faster or greener delivery'],
-    ['daily', 'Does it work day to day?', 'A live run with random orders, late trucks and stock'],
-  ];
-  $('#side-questions').innerHTML =
-    '<h2>What do you want to decide?</h2><div class="cards one">' +
-    QUESTIONS.map(
-      ([id, q, text]) => `<button class="card" data-q="${id}"><b>${q}</b><span>${text}</span></button>`,
-    ).join('') +
-    '</div>';
+  const GROUPS = {
+    'The network': [
+      ['best', 'Which network is best?', 'Sites to open, close and keep'],
+      ['count', 'How many sites do we need?', 'Cost of running one more or one fewer'],
+      ['where', 'Where should new sites go?', 'Best spots anywhere on the map'],
+      ['when', 'When should we make each move?', 'A yearly plan with growth and budget'],
+      ['trade', 'What do speed and carbon cost?', 'The price of faster or greener delivery'],
+    ],
+    'How to run it': [
+      ['ways', 'Own, automate or rent?', 'From what volume each way pays'],
+      ['rounds', 'Which orders share a truck?', 'Delivery rounds, and what they save'],
+      ['daily', 'Does it work day to day?', 'A live run with random orders'],
+    ],
+    'What could go wrong': [
+      ['robust', 'Will it hold up?', '200 random futures, any place lost'],
+      ['source', 'Do we depend on one country?', 'What a stop there would cost'],
+      ['matters', 'What could change the answer?', 'Every assumption 20% lower and higher'],
+    ],
+  };
+  const QUESTIONS = Object.values(GROUPS).flat();
+  const card = ([id, q, text]) => `<button class="card" data-q="${id}"><b>${q}</b><span>${text}</span></button>`;
+  $('#side-questions').innerHTML = Object.entries(GROUPS)
+    .map(([name, list]) => `<h2>${name}</h2><div class="cards one">${list.map(card).join('')}</div>`)
+    .join('');
   let current = null;
   function mark(id) {
     current = id;
