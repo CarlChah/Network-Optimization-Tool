@@ -35,7 +35,7 @@ const TEMPLATE = (() => {
           1,
           'Name of the customer, store or region',
           'Dallas stores',
-          '',
+          'Its city is used, if there is one',
           ['name', 'id', 'market', 'store'],
         ],
         ['demand', 'number', 1, 'Units a year', 24000, '', ['qty', 'quantity', 'volume', 'annual demand', 'units']],
@@ -75,7 +75,15 @@ const TEMPLATE = (() => {
       text: 'Warehouses you run today and places where you could open one.',
       names: ['site', 'facilities', 'facility', 'warehouses', 'warehouse', 'dcs', 'dc'],
       columns: [
-        ['site', 'text', 1, 'Name of the warehouse', 'DC Chicago', '', ['name', 'id', 'warehouse', 'dc', 'facility']],
+        [
+          'site',
+          'text',
+          1,
+          'Name of the warehouse',
+          'DC Chicago',
+          'Its city is used, if there is one',
+          ['name', 'id', 'warehouse', 'dc', 'facility'],
+        ],
         ['capacity', 'number', 1, 'Units it can handle a year', 120000, '', ['throughput', 'annual capacity']],
         ...PLACE('Chicago', 41.88, -87.63, 'US'),
         [
@@ -146,7 +154,7 @@ const TEMPLATE = (() => {
           1,
           'Name of the plant, supplier or port',
           'Plant Monterrey',
-          '',
+          'Its city is used, if there is one',
           ['name', 'id', 'supplier', 'plant', 'port'],
         ],
         ...PLACE('Monterrey', 25.67, -100.31, 'MX'),
@@ -405,7 +413,7 @@ const TEMPLATE = (() => {
         c,
         must ? 'required' : 'optional',
         `${text}. Example: ${example}`,
-        must ? '' : without,
+        without,
       ]),
       ['', '', '', '', ''],
     ]);

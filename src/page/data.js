@@ -52,7 +52,7 @@ APP.data = (() => {
       <div class="table-wrap"><table><thead><tr><th>Column</th><th></th><th>What to enter</th><th>Example</th><th>If you leave it out</th></tr></thead><tbody>${t.columns
         .map(
           ([c, , required, text, example, without]) =>
-            `<tr><td><code>${c}</code></td><td>${required ? '<em class="must">required</em>' : '<span class="hint">optional</span>'}</td><td>${text}</td><td><code>${escape(example)}</code></td><td>${required ? '' : escape(without)}</td></tr>`,
+            `<tr><td><code>${c}</code></td><td>${required ? '<em class="must">required</em>' : '<span class="hint">optional</span>'}</td><td>${text}</td><td><code>${escape(example)}</code></td><td>${escape(without)}</td></tr>`,
         )
         .join('')}</tbody></table></div></div>`;
   }
