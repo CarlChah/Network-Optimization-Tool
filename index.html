@@ -10285,7 +10285,10 @@ const APP = (() => {
     // stepping back over “load another network” leaves nothing to compare with
     const same = ready() && name === S.scenario.net.name;
     S.anchor = same ? S.plan : null;
-    if (!same) S.plan = S.today = S.months = S.points = S.knock = null;
+    if (!same) {
+      S.plan = S.today = S.months = S.points = S.knock = null;
+      loaded = version; // a plan still on its way belongs to the other network
+    }
     if (S.selected && !S.selected.includes('|') && !node(S.selected)) S.selected = null;
     after(false, true);
     if (!same) emit('load');
