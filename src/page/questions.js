@@ -460,7 +460,7 @@ APP.questions = (() => {
         ),
         '',
         r.list.length
-          ? `<table class="rounds"><thead><tr><th>Round</th><th class="num">Full</th><th class="num">Km</th><th class="num">Days</th><th class="num">Cost</th><th class="num">Alone</th></tr></thead><tbody>${r.list.map((x, i) => `<tr data-round="${i}" tabindex="0"><td>${escape([x.site, ...x.stops].map(short).join(' → '))}</td><td class="num">${percent(x.full)}</td><td class="num">${number(x.km)}</td><td class="num">${number(x.days[x.days.length - 1], 1)}</td><td class="num">$${number(x.cost)}</td><td class="num">$${number(x.alone)}</td></tr>`).join('')}</tbody></table><p class="hint">One trip each. Point at a round to see its stops in order.</p>`
+          ? `<table class="rounds"><thead><tr><th>Round</th><th class="num">Full</th><th class="num">Km</th><th class="num">Days</th><th class="num">Cost</th><th class="num">Alone</th></tr></thead><tbody>${r.list.map((x, i) => `<tr data-round="${i}" tabindex="0"><td>From ${escape(short(x.site))}: ${escape(x.stops.map(short).join(' → '))}</td><td class="num">${percent(x.full)}</td><td class="num">${number(x.km)}</td><td class="num">${number(x.days[x.days.length - 1], 1)}</td><td class="num">$${number(x.cost)}</td><td class="num">$${number(x.alone)}</td></tr>`).join('')}</tbody></table><p class="hint">One trip each. Point at a round to see its stops in order.</p>`
           : '',
       );
       const left = plot(body);
