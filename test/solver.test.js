@@ -73,6 +73,11 @@ test('small whole-number problems match trying every combination', () => {
       assert.equal(R.status, 'optimal');
       assert.ok(holds(P, R.x));
       assert.ok(Math.abs(R.obj - best) < 1e-6, `${R.obj} is not ${best}`);
+      // told that close is good enough, it says how close, and that is never better than the truth
+      const near = solve(P, { gap: 0.2 });
+      assert.ok(holds(P, near.x) && near.obj >= best - 1e-6);
+      assert.ok(near.bound <= best + 1e-6, `${near.bound} is above ${best}`);
+      assert.ok(Math.abs(near.obj - near.bound) <= 0.2 * Math.abs(near.obj) + 1e-6);
       solved++;
     }
   }

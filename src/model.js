@@ -672,7 +672,7 @@ const MODEL = (() => {
       const start = relaxed ? withoutSplits(model, relaxed, D.sites, run) : null;
       // while finding out whether customers come out split, keep most of the time for the harder problem that follows
       const scout = D.goals.single && !D.month && !single.size && !opt.fixed;
-      const R = run(model, scout ? { timeLimit: limit * 0.3, gap: 1e-3 } : { start });
+      const R = run(model, scout ? { timeLimit: limit * 0.3, gap: 5e-4 } : { start });
       nodes += R.nodes || 0;
       if (!R.x) {
         if (!best && !relaxed) return { status: R.status === 'time' ? 'time' : 'error', time: Date.now() - started };
@@ -683,7 +683,7 @@ const MODEL = (() => {
       // one site per customer: that takes a yes-or-no decision per customer and site, only stated if some came out split
       if (D.goals.single && !D.month) {
         const split = Object.keys(plan.customers).filter(j => sitesOf(plan, j).length > 1);
-        if ((split.length || R.gap > 1e-4) && !single.size) {
+        if ((split.length || R.status !== 'optimal') && !single.size) {
           for (const j of Object.keys(plan.customers)) single.add(j);
           relaxed = plan;
           continue;

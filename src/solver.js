@@ -216,6 +216,7 @@ const NET_MILP = (() => {
     let plunge = 0;
     let status = 'optimal',
       lp = root.clone();
+    let passed = INF; // the lowest bound among branches dropped for promising less than the tolerance
     while (open.length) {
       if (inc) deadline = t0 + timeLimit;
       if (Date.now() > deadline || nodes >= nodeLimit) {
@@ -246,7 +247,10 @@ const NET_MILP = (() => {
       const node = open[pick];
       open[pick] = open[open.length - 1];
       open.pop();
-      if (inc && node.bound >= incObj - Math.max(absTol, gapTol * Math.abs(incObj))) continue;
+      if (inc && node.bound >= incObj - Math.max(absTol, gapTol * Math.abs(incObj))) {
+        passed = Math.min(passed, node.bound);
+        continue;
+      }
       nodes++;
       // warm start: the previous node's basis stays dual feasible when bounds change
       const want = new Map();
@@ -271,6 +275,7 @@ const NET_MILP = (() => {
         s = lp.reopt(maxIt, deadline, stop);
       }
       iters += Math.max(0, lp.iters - it0);
+      if (s === 'above') passed = Math.min(passed, stop);
       if (s === 'infeasible' || s === 'above') continue;
       if (s !== 'optimal') {
         if (s === 'time') {
@@ -281,10 +286,13 @@ const NET_MILP = (() => {
         continue;
       }
       const obj = lp.objective(cost);
-      if (inc && obj >= incObj - Math.max(absTol, gapTol * Math.abs(incObj))) continue;
       const j = frac(lp);
       if (j < 0) {
         accept(lp);
+        continue;
+      }
+      if (obj >= stop) {
+        passed = Math.min(passed, obj);
         continue;
       }
       if (inc && !opt.inner && nodes >= nextLook && spent < allowance()) {
@@ -329,12 +337,12 @@ const NET_MILP = (() => {
         });
       }
     }
-    let openBound = incObj;
+    let openBound = Math.min(incObj, passed);
     for (const o of open) openBound = Math.min(openBound, o.bound);
     if (!inc) return out(status === 'limit' ? 'time' : 'infeasible');
     const best = realObj(inc),
-      bound = status === 'limit' ? (sgn * Math.min(openBound, incObj)) / cs + P.objConst : best;
-    const gap = status === 'limit' ? Math.abs(best - bound) / Math.max(1e-9, Math.abs(best)) : 0;
+      bound = (sgn * openBound) / cs + P.objConst;
+    const gap = Math.abs(best - bound) / Math.max(1e-9, Math.abs(best));
     return out(status === 'limit' && gap > gapTol ? 'feasible' : 'optimal', {
       obj: best,
       x: inc,
