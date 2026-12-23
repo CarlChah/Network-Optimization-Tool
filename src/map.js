@@ -79,7 +79,8 @@ const NetworkMap = (() => {
     g.lineWidth = 0.8;
     g.stroke();
   }
-  function viewOf(nodes, W, H, pad = [90, 80]) {
+  // show all nodes, clear of what lies over the edges of the map: [sides, top, bottom]
+  function viewOf(nodes, W, H, [side, top, bottom] = [45, 66, 44]) {
     const list = nodes.length
       ? nodes
       : [
@@ -89,8 +90,9 @@ const NetworkMap = (() => {
     const xs = list.map(n => n.lon);
     const ys = list.map(n => mercator(n.lat));
     const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-    const scale = Math.min(120, (W - pad[0]) / Math.max(2, x1 - x0), (H - pad[1]) / Math.max(2, y1 - y0));
-    return { lon: (x0 + x1) / 2, y: (y0 + y1) / 2, scale: Math.max(1.5, scale) };
+    const fits = Math.min((W - 2 * side) / Math.max(2, x1 - x0), (H - top - bottom) / Math.max(2, y1 - y0));
+    const scale = Math.max(1.5, Math.min(120, fits));
+    return { lon: (x0 + x1) / 2, y: (y0 + y1) / 2 + (top - bottom) / 2 / scale, scale };
   }
   // lanes bow a little, so the two directions and near-parallel lanes stay apart
   function bow(ax, ay, bx, by) {
@@ -128,7 +130,7 @@ const NetworkMap = (() => {
     canvas.height = H * ratio;
     const g = canvas.getContext('2d');
     g.setTransform(ratio, 0, 0, ratio, 0, 0);
-    const view = viewOf(net.nodes, W, H, [36, 26]);
+    const view = viewOf(net.nodes, W, H, [18, 13, 13]);
     drawLand(g, basemap, W, H, view);
     const at = n => [W / 2 + (n.lon - view.lon) * view.scale, H / 2 - (mercator(n.lat) - view.y) * view.scale];
     const running = net.nodes.filter(n => net.facilities.some(f => f.id === n.id && +f.existing));
@@ -311,6 +313,7 @@ const NetworkMap = (() => {
     }
     function drawTrucks(focus) {
       const { trucks, time } = M.live;
+      const big = Math.max(0.85, Math.min(1.5, Math.sqrt(160 / (trucks.length + 1)))); // a busy map gets smaller ones
       for (const t of trucks) {
         const p = path(t);
         if (!p) continue;
@@ -319,13 +322,15 @@ const NetworkMap = (() => {
         const y = along(s, p[1], p[3], p[5]);
         const e = Math.min(1, s + 0.01);
         const angle = Math.atan2(along(e, p[1], p[3], p[5]) - y, along(e, p[0], p[2], p[4]) - x);
-        const size = 2.2 + Math.min(2.4, Math.sqrt(t.qty) * 0.22);
+        const size = big * (2.6 + Math.min(2.4, Math.sqrt(t.qty) * 0.22));
         g.globalAlpha = focus && t.from !== focus && t.to !== focus ? 0.15 : 1;
         g.save();
         g.translate(x, y);
         if (s < 1) g.rotate(angle);
         g.fillStyle = DASH[t.kind];
-        g.fillRect(-size, -size * 0.6, size * 2, size * 1.2);
+        g.fillRect(-size * 1.3, -size * 0.55, size * 2, size * 1.1); // the trailer
+        g.fillStyle = COLORS.ink;
+        g.fillRect(size * 0.95, -size * 0.48, size * 0.7, size * 0.96); // and the cab
         g.restore();
       }
       g.globalAlpha = 1;
@@ -437,11 +442,19 @@ const NetworkMap = (() => {
       g.fillRect(x - 3.4, y - 2, 6.8, 5);
     }
     function drawLabels() {
+      const isOpen = n => M.plan && M.plan.sites && M.plan.sites[n.id] && M.plan.sites[n.id].open;
       // open sites and sources first, then customers where there is room
       const boxes = [];
+      // names stay off the sites and sources too
+      const marks = M.nodes
+        .filter(n => n.type !== 'C')
+        .map(n => {
+          const r = n.type === 'W' && isOpen(n) ? 15 : 7;
+          return { id: n.id, box: [X(n.lon) - r, Y(n.lat) - r, 2 * r, 2 * r] };
+        });
+      const apart = (b, o) => b[0] >= o[0] + o[2] || b[0] + b[2] <= o[0] || b[1] >= o[1] + o[3] || b[1] + b[3] <= o[1];
       g.textBaseline = 'middle';
       g.lineJoin = 'round';
-      const isOpen = n => M.plan && M.plan.sites && M.plan.sites[n.id] && M.plan.sites[n.id].open;
       const rank = n => {
         if (n.id === M.selected || (M.hover && M.hover.id === n.id)) return 0;
         return n.ghost ? 0.5 : n.type === 'W' ? (isOpen(n) ? 1 : 3) : n.type === 'S' ? 2 : 4;
@@ -462,10 +475,15 @@ const NetworkMap = (() => {
           [x - gap - w, y],
           [x - w / 2, y - gap - 6],
           [x - w / 2, y + gap + 7],
+          [x + gap * 0.7, y - gap * 0.7 - 5],
+          [x + gap * 0.7, y + gap * 0.7 + 5],
+          [x - gap * 0.7 - w, y - gap * 0.7 - 5],
+          [x - gap * 0.7 - w, y + gap * 0.7 + 5],
         ].map(([a, b]) => [a - 2, b - 7, w + 4, 14]);
-        const clear = b =>
-          !boxes.some(o => b[0] < o[0] + o[2] && b[0] + b[2] > o[0] && b[1] < o[1] + o[3] && b[1] + b[3] > o[1]);
-        const spot = spots.find(b => b[0] > 2 && b[0] + b[2] < W - 2 && clear(b));
+        const free = b => b[0] > 2 && b[0] + b[2] < W - 2 && boxes.every(o => apart(b, o));
+        const clear = b => free(b) && marks.every(m => m.id === n.id || apart(b, m.box));
+        // a running site or a source always gets its name, the others only where it reads well
+        const spot = spots.find(clear) || (rank(n) < 3 && spots.find(free));
         if (!spot) continue;
         boxes.push(spot);
         g.lineWidth = 3.5;

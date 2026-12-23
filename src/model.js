@@ -831,7 +831,7 @@ const MODEL = (() => {
       ['Running the sites', sum([...running, ...down], s => plan.sites[s.id].fixed)],
       // staying open is the reference for a site that runs today: closing it costs, keeping it does not
       [
-        'Opening and closing sites',
+        'Site changes',
         sum(
           sites.filter(s => !s.offline),
           s => {

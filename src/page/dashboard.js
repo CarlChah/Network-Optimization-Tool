@@ -32,7 +32,7 @@ APP.dashboard = (() => {
     }
     return cost;
   }
-  const running = p => p.cost - term(p, 'Opening and closing sites');
+  const running = p => p.cost - term(p, 'Site changes');
   // id: [name, function of (plan, reference) -> [value, note]]
   const NUMBERS = {
     cost: [
