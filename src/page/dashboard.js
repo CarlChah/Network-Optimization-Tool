@@ -688,7 +688,10 @@ APP.dashboard = (() => {
     if (name === 'frontier-speed') drawCharts(['speed']);
     if (name === 'frontier-carbon') drawCharts(['carbon']);
   });
-  APP.on('load', () => (special = null));
+  APP.on('load', () => {
+    special = null;
+    headline();
+  });
   APP.on('busy', is => $('#answer').classList.toggle('busy', is));
   let timer = 0;
   addEventListener('resize', () => {

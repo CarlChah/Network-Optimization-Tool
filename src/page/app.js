@@ -171,7 +171,12 @@ const APP = (() => {
     function send(job) {
       if (current) {
         waiting = job;
-        if (performance.now() - started < patience || !worker) return;
+        if (!worker) return;
+        if (performance.now() - started < patience) {
+          // most jobs end soon, and a new worker has to warm up again; but one that drags on is not waited for
+          setTimeout(() => waiting === job && send(job), 3 * patience);
+          return;
+        }
         stop();
       }
       current = job;
