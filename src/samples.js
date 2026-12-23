@@ -1,125 +1,54 @@
-// Starting networks and the city list used to name places dropped on the map.
+// Starting networks, and what a new place starts with.
 // All figures are illustrative planning assumptions, not quotes. Every one of them can be edited in the tool.
 const SAMPLES = (() => {
-  // name, country, latitude, longitude, metro population in millions (rounded)
-  const CITIES = [
-    ['New York', 'US', 40.71, -74.01, 19.5],
-    ['Los Angeles', 'US', 34.05, -118.24, 12.9],
-    ['Chicago', 'US', 41.88, -87.63, 9.3],
-    ['Dallas', 'US', 32.78, -96.8, 8.1],
-    ['Houston', 'US', 29.76, -95.37, 7.5],
-    ['Washington', 'US', 38.91, -77.04, 6.3],
-    ['Philadelphia', 'US', 39.95, -75.17, 6.2],
-    ['Atlanta', 'US', 33.75, -84.39, 6.3],
-    ['Miami', 'US', 25.76, -80.19, 6.2],
-    ['Phoenix', 'US', 33.45, -112.07, 5.1],
-    ['Boston', 'US', 42.36, -71.06, 4.9],
-    ['San Francisco', 'US', 37.77, -122.42, 4.6],
-    ['Riverside', 'US', 33.95, -117.4, 4.7],
-    ['Detroit', 'US', 42.33, -83.05, 4.3],
-    ['Seattle', 'US', 47.61, -122.33, 4.0],
-    ['Minneapolis', 'US', 44.98, -93.27, 3.7],
-    ['San Diego', 'US', 32.72, -117.16, 3.3],
-    ['Tampa', 'US', 27.95, -82.46, 3.3],
-    ['Denver', 'US', 39.74, -104.99, 3.0],
-    ['Baltimore', 'US', 39.29, -76.61, 2.8],
-    ['St. Louis', 'US', 38.63, -90.2, 2.8],
-    ['Orlando', 'US', 28.54, -81.38, 2.8],
-    ['Charlotte', 'US', 35.23, -80.84, 2.8],
-    ['San Antonio', 'US', 29.42, -98.49, 2.7],
-    ['Portland', 'US', 45.52, -122.68, 2.5],
-    ['Austin', 'US', 30.27, -97.74, 2.5],
-    ['Pittsburgh', 'US', 40.44, -80.0, 2.4],
-    ['Sacramento', 'US', 38.58, -121.49, 2.4],
-    ['Las Vegas', 'US', 36.17, -115.14, 2.3],
-    ['Cincinnati', 'US', 39.1, -84.51, 2.3],
-    ['Kansas City', 'US', 39.1, -94.58, 2.2],
-    ['Columbus', 'US', 39.96, -83.0, 2.2],
-    ['Cleveland', 'US', 41.5, -81.69, 2.2],
-    ['Indianapolis', 'US', 39.77, -86.16, 2.1],
-    ['Nashville', 'US', 36.16, -86.78, 2.1],
-    ['Virginia Beach', 'US', 36.85, -75.98, 1.8],
-    ['Jacksonville', 'US', 30.33, -81.66, 1.7],
-    ['Milwaukee', 'US', 43.04, -87.91, 1.6],
-    ['Raleigh', 'US', 35.78, -78.64, 1.5],
-    ['Oklahoma City', 'US', 35.47, -97.52, 1.5],
-    ['Louisville', 'US', 38.25, -85.76, 1.4],
-    ['Richmond', 'US', 37.54, -77.44, 1.3],
-    ['Memphis', 'US', 35.15, -90.05, 1.3],
-    ['Salt Lake City', 'US', 40.76, -111.89, 1.3],
-    ['Birmingham', 'US', 33.52, -86.8, 1.2],
-    ['Buffalo', 'US', 42.89, -78.88, 1.2],
-    ['Fresno', 'US', 36.74, -119.79, 1.2],
-    ['Tulsa', 'US', 36.15, -95.99, 1.0],
-    ['Tucson', 'US', 32.22, -110.97, 1.1],
-    ['New Orleans', 'US', 29.95, -90.07, 1.0],
-    ['Omaha', 'US', 41.26, -95.93, 1.0],
-    ['El Paso', 'US', 31.76, -106.49, 0.9],
-    ['Albuquerque', 'US', 35.08, -106.65, 0.9],
-    ['Knoxville', 'US', 35.96, -83.92, 0.9],
-    ['Albany', 'US', 42.65, -73.76, 0.9],
-    ['Boise', 'US', 43.62, -116.2, 0.8],
-    ['Des Moines', 'US', 41.59, -93.62, 0.7],
-    ['Harrisburg', 'US', 40.27, -76.88, 0.6],
-    ['Spokane', 'US', 47.66, -117.43, 0.6],
-    ['Little Rock', 'US', 34.75, -92.29, 0.8],
-    ['Savannah', 'US', 32.08, -81.09, 0.4],
-    ['Reno', 'US', 39.53, -119.81, 0.5],
-    ['Fargo', 'US', 46.88, -96.79, 0.3],
-    ['Billings', 'US', 45.78, -108.5, 0.2],
-    ['Anchorage', 'US', 61.22, -149.9, 0.4],
-    ['Toronto', 'CA', 43.65, -79.38, 6.8],
-    ['Montréal', 'CA', 45.5, -73.57, 4.5],
-    ['Vancouver', 'CA', 49.28, -123.12, 2.9],
-    ['Calgary', 'CA', 51.05, -114.07, 1.7],
-    ['Edmonton', 'CA', 53.55, -113.49, 1.6],
-    ['Ottawa', 'CA', 45.42, -75.7, 1.5],
-    ['Winnipeg', 'CA', 49.9, -97.14, 0.9],
-    ['Québec City', 'CA', 46.81, -71.21, 0.8],
-    ['Hamilton', 'CA', 43.26, -79.87, 0.8],
-    ['Halifax', 'CA', 44.65, -63.57, 0.5],
-    ['Saskatoon', 'CA', 52.13, -106.67, 0.3],
-    ['Regina', 'CA', 50.45, -104.62, 0.3],
-    ['Thunder Bay', 'CA', 48.38, -89.25, 0.1],
-    ['Mexico City', 'MX', 19.43, -99.13, 22.0],
-    ['Monterrey', 'MX', 25.69, -100.32, 5.3],
-    ['Guadalajara', 'MX', 20.66, -103.35, 5.3],
-    ['Tijuana', 'MX', 32.51, -117.04, 2.2],
-    ['Laredo', 'US', 27.51, -99.51, 0.3],
-  ].map(([name, country, lat, lon, pop]) => ({ name, country, lat, lon, pop }));
-  const city = name => CITIES.find(c => c.name === name);
+  const PLACES = typeof CITIES !== 'undefined' ? CITIES : require('./cities.js');
+  const city = name => PLACES.find(c => c.name === name);
 
   const PRODUCTS = [
     { id: 'Packaged', value: 900, capacity_use: 1, cost_factor: 1 },
     { id: 'Bulk', value: 450, capacity_use: 1.4, cost_factor: 1.15 },
   ];
-  // cost_per_unit and handling_days are charged once per lane: rail pays for the drayage and terminal time at both ends
+  // A mode can charge per vehicle (trip and km), per unit (flat and km), or both. Trucks are priced at what one costs to
+  // run, about $1.45 a km; small orders are cheaper as a part load, which is priced per pallet.
   const MODES = [
     {
       id: 'truck',
-      cost_per_unit_km: 0.11,
-      cost_per_unit: 0,
+      cost_per_km: 1.45,
+      cost_per_trip: 140,
+      vehicle_units: 26,
       speed_km_per_day: 650,
       handling_days: 0.5,
-      ef_kg_per_unit_km: 0.06,
+      ef_kg_per_km: 1.05,
+      outbound: 1,
+    },
+    {
+      id: 'part load',
+      cost_per_unit: 38,
+      cost_per_unit_km: 0.13,
+      min_charge: 95,
+      speed_km_per_day: 520,
+      handling_days: 1,
+      ef_kg_per_unit_km: 0.08,
       outbound: 1,
     },
     {
       id: 'rail',
-      cost_per_unit_km: 0.05,
-      cost_per_unit: 28,
+      cost_per_km: 0.8,
+      cost_per_trip: 900,
+      vehicle_units: 26,
       speed_km_per_day: 500,
-      handling_days: 2,
-      ef_kg_per_unit_km: 0.02,
+      handling_days: 2.5,
+      ef_kg_per_km: 0.32,
       outbound: 0,
     },
     {
       id: 'express',
-      cost_per_unit_km: 0.2,
-      cost_per_unit: 4,
+      cost_per_unit: 45,
+      cost_per_unit_km: 0.24,
+      min_charge: 120,
       speed_km_per_day: 1300,
       handling_days: 0.25,
-      ef_kg_per_unit_km: 0.07,
+      ef_kg_per_unit_km: 0.09,
       outbound: 1,
     },
   ];
@@ -127,6 +56,14 @@ const SAMPLES = (() => {
     { from_country: 'CN', to_country: 'US', rate: 0.1, fee: 6 },
     { from_country: 'CN', to_country: 'CA', rate: 0.08, fee: 6 },
     { from_country: 'CN', to_country: 'MX', rate: 0.1, fee: 6 },
+    { from_country: 'CN', to_country: 'EU', rate: 0.06, fee: 6 },
+    { from_country: 'CN', to_country: 'GB', rate: 0.05, fee: 6 },
+    { from_country: 'TR', to_country: 'EU', rate: 0, fee: 5 },
+    { from_country: 'TR', to_country: 'GB', rate: 0, fee: 7 },
+    { from_country: 'EU', to_country: 'GB', rate: 0, fee: 9 },
+    { from_country: 'GB', to_country: 'EU', rate: 0, fee: 9 },
+    { from_country: 'EU', to_country: 'CH', rate: 0, fee: 7 },
+    { from_country: 'EU', to_country: 'NO', rate: 0, fee: 8 },
     { from_country: 'US', to_country: 'CA', rate: 0, fee: 4 },
     { from_country: 'CA', to_country: 'US', rate: 0, fee: 4 },
     { from_country: 'MX', to_country: 'US', rate: 0, fee: 5 },
@@ -149,11 +86,14 @@ const SAMPLES = (() => {
     return products.map((p, i) => ({ customer: id, product: p.id, qty: Math.round(total * mix[i]) }));
   };
 
-  function network(name, sources, sites, customers, perMillion) {
+  // sites: city, runs today, capacity (thousand a year), fixed cost ($ thousand a year), handling ($ per unit)
+  // sources: [product, supply (thousand a year), price ($)]. Demand follows population: units per million people.
+  function network({ name, sources, sites, customers, perMillion }) {
     const at = (cityName, id, type, country) => {
       const c = city(cityName);
       return { id, type, country: country || c.country, lat: c.lat, lon: c.lon };
     };
+    const markets = customers.split(',').map(c => c.trim());
     return {
       name,
       unit: 'pallets',
@@ -163,7 +103,7 @@ const SAMPLES = (() => {
       nodes: [
         ...sources.map(s => at(s.at, s.id, 'S', s.country)),
         ...sites.map(s => at(s[0], 'DC ' + s[0], 'W')),
-        ...customers.map(c => at(c, c, 'C')),
+        ...markets.map(c => at(c, c, 'C')),
       ],
       facilities: sites.map(([c, existing, cap, fixed, handling]) =>
         newSite('DC ' + c, existing, cap * 1000, fixed * 1000, handling),
@@ -171,14 +111,16 @@ const SAMPLES = (() => {
       supply: sources.flatMap(s =>
         s.makes.map(([product, qty, price]) => ({ supplier: s.id, product, qty: qty * 1000, purchase_price: price })),
       ),
-      demand: customers.flatMap(c => newDemand(c, Math.round((city(c).pop * perMillion) / 100) * 100, PRODUCTS)),
+      demand: markets.flatMap(c =>
+        newDemand(c, Math.max(100, Math.round((city(c).pop * perMillion) / 100) * 100), PRODUCTS),
+      ),
     };
   }
 
   const northAmerica = () =>
-    network(
-      'North America',
-      [
+    network({
+      name: 'North America',
+      sources: [
         {
           id: 'Plant Columbus',
           at: 'Columbus',
@@ -207,8 +149,7 @@ const SAMPLES = (() => {
         },
         { id: 'Port of Savannah', at: 'Savannah', country: 'CN', makes: [['Bulk', 70, 330]] },
       ],
-      [
-        // city, runs today, capacity (thousand a year), fixed cost ($ thousand a year), handling $ per unit
+      sites: [
         ['Atlanta', 1, 120, 1300, 7.5],
         ['Chicago', 1, 150, 1600, 8],
         ['Riverside', 1, 150, 1900, 9],
@@ -221,60 +162,19 @@ const SAMPLES = (() => {
         ['Denver', 0, 55, 850, 7.6],
         ['Seattle', 0, 55, 950, 8.6],
       ],
-      [
-        'New York',
-        'Los Angeles',
-        'Chicago',
-        'Dallas',
-        'Houston',
-        'Washington',
-        'Philadelphia',
-        'Atlanta',
-        'Miami',
-        'Phoenix',
-        'Boston',
-        'San Francisco',
-        'Detroit',
-        'Seattle',
-        'Minneapolis',
-        'San Diego',
-        'Tampa',
-        'Denver',
-        'St. Louis',
-        'Orlando',
-        'Charlotte',
-        'San Antonio',
-        'Portland',
-        'Pittsburgh',
-        'Sacramento',
-        'Las Vegas',
-        'Cincinnati',
-        'Kansas City',
-        'Cleveland',
-        'Nashville',
-        'Jacksonville',
-        'Raleigh',
-        'Oklahoma City',
-        'Salt Lake City',
-        'New Orleans',
-        'Omaha',
-        'Albuquerque',
-        'Boise',
-        'Toronto',
-        'Montréal',
-        'Vancouver',
-        'Calgary',
-        'Edmonton',
-        'Winnipeg',
-        'Halifax',
-      ],
-      2100,
-    );
+      customers:
+        'New York, Los Angeles, Chicago, Dallas, Houston, Washington, Philadelphia, Atlanta, Miami, Phoenix, Boston, ' +
+        'San Francisco, Detroit, Seattle, Minneapolis, San Diego, Tampa, Denver, St. Louis, Orlando, Charlotte, ' +
+        'San Antonio, Portland, Pittsburgh, Sacramento, Las Vegas, Cincinnati, Kansas City, Cleveland, Nashville, ' +
+        'Jacksonville, Raleigh, Oklahoma City, Salt Lake City, New Orleans, Omaha, Albuquerque, Boise, Toronto, ' +
+        'Montréal, Vancouver, Calgary, Edmonton, Winnipeg, Halifax',
+      perMillion: 2100,
+    });
 
   const east = () =>
-    network(
-      'Eastern distributor',
-      [
+    network({
+      name: 'Eastern distributor',
+      sources: [
         {
           id: 'Plant Columbus',
           at: 'Columbus',
@@ -286,7 +186,7 @@ const SAMPLES = (() => {
         { id: 'Plant Hamilton', at: 'Hamilton', makes: [['Packaged', 110, 800]] },
         { id: 'Port of Savannah', at: 'Savannah', country: 'CN', makes: [['Bulk', 90, 330]] },
       ],
-      [
+      sites: [
         ['Atlanta', 1, 150, 1500, 7.5],
         ['Chicago', 1, 160, 1700, 8],
         ['Toronto', 1, 90, 1150, 8.5],
@@ -296,41 +196,105 @@ const SAMPLES = (() => {
         ['Charlotte', 0, 110, 1200, 7],
         ['Albany', 0, 90, 1250, 7.6],
       ],
-      [
-        'New York',
-        'Philadelphia',
-        'Boston',
-        'Washington',
-        'Pittsburgh',
-        'Buffalo',
-        'Cleveland',
-        'Detroit',
-        'Cincinnati',
-        'Chicago',
-        'Milwaukee',
-        'Minneapolis',
-        'St. Louis',
-        'Louisville',
-        'Nashville',
-        'Memphis',
-        'Atlanta',
-        'Charlotte',
-        'Raleigh',
-        'Richmond',
-        'Jacksonville',
-        'Orlando',
-        'Tampa',
-        'Miami',
-        'Birmingham',
-        'New Orleans',
-        'Toronto',
-        'Montréal',
-        'Ottawa',
-        'Québec City',
-        'Halifax',
+      customers:
+        'New York, Philadelphia, Boston, Washington, Pittsburgh, Buffalo, Cleveland, Detroit, Cincinnati, Chicago, ' +
+        'Milwaukee, Minneapolis, St. Louis, Louisville, Nashville, Memphis, Atlanta, Charlotte, Raleigh, Richmond, ' +
+        'Jacksonville, Orlando, Tampa, Miami, Birmingham, New Orleans, Toronto, Montréal, Ottawa, Québec City, Halifax',
+      perMillion: 3000,
+    });
+
+  const europe = () =>
+    network({
+      name: 'Europe',
+      sources: [
+        { id: 'Plant Stuttgart', at: 'Stuttgart', makes: [['Packaged', 120, 860]] },
+        {
+          id: 'Plant Katowice',
+          at: 'Katowice',
+          makes: [
+            ['Packaged', 130, 780],
+            ['Bulk', 60, 410],
+          ],
+        },
+        {
+          id: 'Plant Zaragoza',
+          at: 'Zaragoza',
+          makes: [
+            ['Packaged', 80, 800],
+            ['Bulk', 40, 420],
+          ],
+        },
+        {
+          id: 'Port of Rotterdam',
+          at: 'Rotterdam',
+          country: 'CN',
+          makes: [
+            ['Packaged', 90, 720],
+            ['Bulk', 90, 340],
+          ],
+        },
+        { id: 'Plant Istanbul', at: 'Istanbul', makes: [['Bulk', 70, 370]] },
       ],
-      3000,
-    );
+      sites: [
+        ['Frankfurt', 1, 175, 1900, 8.5],
+        ['Lyon', 1, 105, 1250, 8.2],
+        ['Birmingham UK', 1, 90, 1300, 8.8],
+        ['Venlo', 0, 140, 1500, 7.4],
+        ['Poznan', 0, 110, 850, 5.4],
+        ['Bratislava', 0, 90, 780, 5.6],
+        ['Verona', 0, 80, 1050, 7.2],
+        ['Zaragoza', 0, 80, 820, 6],
+        ['Gothenburg', 0, 50, 900, 8.9],
+        ['Lille', 0, 100, 1250, 7.8],
+      ],
+      customers:
+        'London, Paris, Madrid, Barcelona, Milan, Berlin, Rome, Athens, Hamburg, Birmingham UK, Lisbon, Budapest, ' +
+        'Naples, Manchester, Munich, Warsaw, Vienna, Stockholm, Stuttgart, Brussels, Frankfurt, Dortmund, Amsterdam, ' +
+        'Copenhagen, Prague, Bucharest, Lyon, Marseille, Valencia, Turin, Dublin, Glasgow, Helsinki, Oslo, Zurich, ' +
+        'Toulouse, Bordeaux, Seville, Porto, Krakow, Gdansk, Sofia',
+      perMillion: 2200,
+    });
+
+  // one site, small orders and fast growth: when to open the next ones is the question
+  const growing = () =>
+    network({
+      name: 'Growing brand',
+      sources: [
+        {
+          id: 'Port of Los Angeles',
+          at: 'Los Angeles',
+          country: 'CN',
+          makes: [
+            ['Packaged', 60, 640],
+            ['Bulk', 30, 310],
+          ],
+        },
+        {
+          id: 'Port of Savannah',
+          at: 'Savannah',
+          country: 'CN',
+          makes: [
+            ['Packaged', 45, 655],
+            ['Bulk', 20, 320],
+          ],
+        },
+        { id: 'Plant Monterrey', at: 'Monterrey', makes: [['Packaged', 40, 700]] },
+      ],
+      sites: [
+        ['Louisville', 1, 60, 850, 8],
+        ['Reno', 0, 30, 380, 7.6],
+        ['Dallas', 0, 35, 430, 7],
+        ['Harrisburg', 0, 40, 520, 7.2],
+        ['Atlanta', 0, 35, 460, 7.4],
+        ['Riverside', 0, 40, 640, 9],
+        ['Joliet', 0, 40, 540, 7.8],
+      ],
+      customers:
+        'New York, Los Angeles, Chicago, Dallas, Houston, Washington, Philadelphia, Atlanta, Miami, Phoenix, Boston, ' +
+        'San Francisco, Detroit, Seattle, Minneapolis, San Diego, Tampa, Denver, St. Louis, Charlotte, Portland, ' +
+        'Las Vegas, Kansas City, Nashville, Austin, Salt Lake City',
+      perMillion: 260,
+    });
 
   const blank = () => ({
     name: 'My network',
@@ -344,6 +308,47 @@ const SAMPLES = (() => {
     demand: [],
   });
 
-  return { CITIES, MODES, DUTIES, newSite, newDemand, templates: { northAmerica, east, blank } };
+  // what the start screen offers; growth is the yearly demand growth the long-term plan starts with
+  const list = [
+    {
+      id: 'northAmerica',
+      name: 'North America',
+      text: 'Three warehouses serve 45 markets. Plants in three countries, two ports.',
+      make: northAmerica,
+      growth: 5,
+    },
+    {
+      id: 'europe',
+      name: 'Europe',
+      text: 'Cheaper labor in the east, customs at the edges, 42 markets.',
+      make: europe,
+      growth: 4,
+    },
+    {
+      id: 'east',
+      name: 'Eastern distributor',
+      text: 'A denser network where most orders arrive the next day.',
+      make: east,
+      growth: 3,
+    },
+    {
+      id: 'growing',
+      name: 'Growing brand',
+      text: 'One warehouse, small orders, 20% growth a year. What opens next?',
+      make: growing,
+      growth: 20,
+    },
+  ];
+
+  return {
+    CITIES: PLACES,
+    MODES,
+    DUTIES,
+    PRODUCTS,
+    newSite,
+    newDemand,
+    list,
+    templates: { northAmerica, east, europe, growing, blank },
+  };
 })();
 if (typeof module !== 'undefined') module.exports = SAMPLES;

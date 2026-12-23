@@ -8,8 +8,36 @@ const { feature, mesh } = require('topojson-client');
 const { presimplify, simplify } = require('topojson-simplify');
 
 const load = (topology, minWeight) => simplify(presimplify(topology), minWeight);
-const detailed = new Set(['840', '124', '484']); // United States, Canada, Mexico: drawn at 1:50m, the rest at 1:110m
-const ISO2 = { 840: 'US', 124: 'CA', 484: 'MX' };
+// North America and Europe are drawn at 1:50m, the rest at 1:110m
+const NORTH_AMERICA = new Set(['United States of America', 'Canada', 'Mexico']);
+const EU =
+  'Austria Belgium Bulgaria Croatia Cyprus Czechia Denmark Estonia Finland France Germany Greece Hungary Ireland Italy Latvia Lithuania Luxembourg Malta Netherlands Poland Portugal Romania Slovakia Slovenia Spain Sweden'.split(
+    ' ',
+  );
+const EUROPE = new Set([
+  ...EU,
+  ...['United Kingdom', 'Norway', 'Switzerland', 'Iceland', 'Albania', 'Bosnia and Herz.', 'Macedonia', 'Serbia'],
+  ...['Montenegro', 'Kosovo', 'Moldova', 'Ukraine', 'Belarus', 'Turkey'],
+]);
+const detailed = new Set([...NORTH_AMERICA, ...EUROPE]);
+// the code a place on the map gets, used for duties. The EU is one customs area, so its members share a code.
+const CODES = {
+  'United States of America': 'US',
+  Canada: 'CA',
+  Mexico: 'MX',
+  'United Kingdom': 'GB',
+  Switzerland: 'CH',
+  Norway: 'NO',
+  Turkey: 'TR',
+  China: 'CN',
+  India: 'IN',
+  Japan: 'JP',
+  'South Korea': 'KR',
+  Vietnam: 'VN',
+  Brazil: 'BR',
+  Australia: 'AU',
+  ...Object.fromEntries(EU.map(name => [name, 'EU'])),
+};
 const flat = ring => ring.flatMap(([x, y]) => [+x.toFixed(2), +y.toFixed(2)]);
 const area = ring =>
   Math.abs(
@@ -26,7 +54,7 @@ const outlines = (file, minWeight, keep, minArea) => {
   return feature(world, world.objects.countries)
     .features.filter(keep)
     .map(f => ({
-      code: ISO2[f.id] || f.properties.name,
+      code: CODES[f.properties.name] || f.properties.name,
       rings: polygons(f.geometry)
         .flatMap(p => p.filter((ring, i) => (i === 0 ? area(ring) > minArea : area(ring) > 0.2)))
         .map(flat),
@@ -39,11 +67,11 @@ const lines = mesh(states, states.objects.states, (a, b) => a !== b).coordinates
 const basemap = {
   source: 'Natural Earth (world-atlas) and US Census Bureau (us-atlas), public domain',
   countries: [
-    ...outlines('world-atlas/countries-50m.json', 0.01, f => detailed.has(f.id), 0.05),
+    ...outlines('world-atlas/countries-50m.json', 0.01, f => detailed.has(f.properties.name), 0.05),
     ...outlines(
       'world-atlas/countries-110m.json',
       0.1,
-      f => !detailed.has(f.id) && f.properties.name !== 'Antarctica',
+      f => !detailed.has(f.properties.name) && f.properties.name !== 'Antarctica',
       0.3,
     ),
   ],
