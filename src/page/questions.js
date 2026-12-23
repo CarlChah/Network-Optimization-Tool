@@ -435,7 +435,7 @@ APP.questions = (() => {
       ].filter(Boolean);
       const text = r.list.length
         ? `<b>${now === most ? 'Sharing trucks saves' : 'Sharing trucks would save'} ${money(r.gain)} a year.</b> ${count(r.list.length, 'round')} ${r.list.length > 1 ? 'reach' : 'reaches'} ${count(shared, 'customer')} whose orders do not fill a truck. ${r.alone.length ? `The other ${number(r.alone.length)} ${r.alone.length > 1 ? 'are' : 'is'} cheaper alone.` : ''}${sites.length ? ` The plan would then ${sites.join(' and ')}.` : now === most ? '' : ' The sites stay the same.'}`
-        : `<b>Sharing trucks would save nothing here.</b> Most orders fill a truck by themselves, or their customers are too far apart. With smaller, more frequent deliveries this can change.`;
+        : `<b>Sharing trucks would save nothing here.</b> Most orders fill a truck by themselves, go as parcels or part loads, or their customers are too far apart. With smaller, more frequent deliveries this can change.`;
       layout(
         body,
         say(

@@ -18,7 +18,7 @@ const MODEL = (() => {
   const sum = (list, f = x => x) => list.reduce((total, x) => total + f(x), 0);
   const WEEKS = 52;
   const REVIEW_DAYS = 7; // sites reorder once a week
-  const MISSED_TARGET_COST = 400; // steering cost per unit short of the delivery target (below any lost sale)
+  const MISSED_TARGET = 4 / 15; // steering cost per unit short of the delivery target, as a share of a lost sale
   const AUTO_ROOM = 1.25; // automated storage fits a quarter more into the same building
   const STOP_DAYS = 0.05; // what every stop on a round adds before the next one is reached: a bit over an hour
   const RENT_FEE = 0.2; // a contract warehouse's yearly fee, as a share of what running your own would cost
@@ -149,11 +149,23 @@ const MODEL = (() => {
   }
 
   /* ---------------- freight ---------------- */
+  // Parcels are priced by distance zone: "240: 7.9, 480: 8.4" is $7.90 up to 240 km and $8.40 beyond that.
+  const readZones = {};
+  const zonesOf = text =>
+    (readZones[text] ??= String(text)
+      .split(/[,;\n]+/)
+      .map(z => z.split(/[:=]/).map(v => parseFloat(v.replace(/[^\d.]/g, ''))))
+      .filter(([km, price]) => km >= 0 && price >= 0)
+      .sort((a, b) => a[0] - b[0]));
+  function zonePrice(mode, km) {
+    const zones = mode.zones ? zonesOf(mode.zones) : [];
+    return zones.length ? (zones.find(z => km <= z[0]) || zones[zones.length - 1])[1] : 0;
+  }
   // A mode charges per unit, per vehicle, or both. "space" is how many standard unit places one shipment takes.
   // Vehicles are shared by what is in the shipment, so a small order pays for the empty part of its truck.
   function price(mode, km, space, fill) {
     const perUnit = Math.max(
-      (+mode.cost_per_unit || 0) + km * (+mode.cost_per_unit_km || 0),
+      (+mode.cost_per_unit || 0) + zonePrice(mode, km) + km * (+mode.cost_per_unit_km || 0),
       space ? (+mode.min_charge || 0) / space : 0,
     );
     const room = +mode.vehicle_units || 0;
@@ -395,7 +407,7 @@ const MODEL = (() => {
       const own = agreed[key(from, to)] || [];
       const rate = goals.freight * C.freight(from, to);
       return net.modes
-        .filter(m => +m.outbound !== 0 && +m.vehicle_units && !+m.cost_per_unit && !+m.cost_per_unit_km)
+        .filter(m => +m.outbound !== 0 && +m.vehicle_units && !+m.cost_per_unit && !+m.cost_per_unit_km && !m.zones)
         .filter(m => !own.some(r => !r.mode || r.mode === m.id))
         .map(m => ({
           mode: m.id,
@@ -735,7 +747,7 @@ const MODEL = (() => {
           );
     }
     if (goals.fastShare > 0 && outbound.length) {
-      const short = P.addVar({ obj: MISSED_TARGET_COST, name: 'short_of_target' });
+      const short = P.addVar({ obj: MISSED_TARGET * goals.lostSale, name: 'short_of_target' });
       P.addRow(
         [...outbound.filter(a => a.fast).map(a => [a.x, 1]), [short, 1]],
         '>',
@@ -1301,6 +1313,8 @@ const MODEL = (() => {
     stateOf,
     normalQuantile,
     homeOf,
+    zonesOf,
+    zonePrice,
   };
 })();
 if (typeof module !== 'undefined') module.exports = MODEL;

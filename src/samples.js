@@ -90,7 +90,18 @@ const SAMPLES = (() => {
   // sites: city, runs today, capacity (thousand a year), fixed cost ($ thousand a year), handling ($ per unit), and
   // what it can hold if that is not everything
   // sources: [product, supply (thousand a year), price ($)]. Demand follows population: units per million people.
-  function network({ name, sources, sites, customers, perMillion, products = PRODUCTS, mix }) {
+  function network({
+    name,
+    unit = 'pallets',
+    sources,
+    sites,
+    customers,
+    perMillion,
+    products = PRODUCTS,
+    mix,
+    modes = MODES,
+    duties = DUTIES,
+  }) {
     const at = (cityName, id, type, country) => {
       const c = city(cityName);
       return { id, type, country: country || c.country, lat: c.lat, lon: c.lon };
@@ -98,10 +109,10 @@ const SAMPLES = (() => {
     const markets = customers.split(',').map(c => c.trim());
     return {
       name,
-      unit: 'pallets',
+      unit,
       products: structuredClone(products),
-      modes: structuredClone(MODES),
-      duties: structuredClone(DUTIES),
+      modes: structuredClone(modes),
+      duties: structuredClone(duties),
       nodes: [
         ...sources.map(s => at(s.at, s.id, 'S', s.country)),
         ...sites.map(s => at(s[0], 'DC ' + s[0], 'W')),
@@ -372,6 +383,92 @@ const SAMPLES = (() => {
       perMillion: 4000,
     });
 
+  // orders that go to people's homes, one box at a time: the price follows the distance zone, and a region that orders
+  // enough gets a truck to a local hub first ("zone skip")
+  const online = () =>
+    network({
+      name: 'Online shop',
+      unit: 'orders',
+      products: [
+        { id: 'Small box', value: 45, capacity_use: 1, cost_factor: 1 },
+        { id: 'Large box', value: 120, capacity_use: 3, cost_factor: 1.7 },
+      ],
+      mix: [0.8, 0.2],
+      modes: [
+        { ...MODES[0], vehicle_units: 1600, outbound: 0 },
+        { ...MODES[2], vehicle_units: 1600 },
+        {
+          id: 'ground parcel',
+          zones: '240: 7.9, 480: 8.4, 965: 9.1, 1600: 9.9, 2250: 10.8, 2900: 12.1, 9999: 13.6',
+          speed_km_per_day: 800,
+          handling_days: 1,
+          ef_kg_per_unit_km: 0.0013,
+          outbound: 1,
+        },
+        {
+          id: 'zone skip',
+          cost_per_km: 1.45,
+          cost_per_trip: 140,
+          vehicle_units: 1600,
+          cost_per_unit: 7.4,
+          speed_km_per_day: 650,
+          handling_days: 1.25,
+          ef_kg_per_km: 1.05,
+          outbound: 1,
+        },
+        {
+          id: 'two-day air',
+          zones: '240: 14, 480: 15, 965: 17.5, 1600: 21, 2250: 24.5, 2900: 27, 9999: 30',
+          speed_km_per_day: 3000,
+          handling_days: 0.5,
+          ef_kg_per_unit_km: 0.006,
+          outbound: 1,
+        },
+      ],
+      duties: DUTIES.map(d => ({ ...d, fee: +(d.fee / 50).toFixed(2) })),
+      sources: [
+        {
+          id: 'Port of Los Angeles',
+          at: 'Los Angeles',
+          country: 'CN',
+          makes: [
+            ['Small box', 3000, 17],
+            ['Large box', 700, 44],
+          ],
+        },
+        { id: 'Port of Savannah', at: 'Savannah', country: 'CN', makes: [['Small box', 1800, 17.5]] },
+        {
+          id: 'Plant Monterrey',
+          at: 'Monterrey',
+          makes: [
+            ['Small box', 1200, 19],
+            ['Large box', 600, 48],
+          ],
+        },
+        { id: 'Plant Greensboro', at: 'Greensboro', makes: [['Large box', 500, 55]] },
+      ],
+      sites: [
+        ['Columbus', 1, 5200, 5200, 2.9],
+        ['Reno', 0, 1800, 2100, 2.8],
+        ['Riverside', 0, 2000, 3000, 3.2],
+        ['Phoenix', 0, 1800, 2200, 2.7],
+        ['Dallas', 0, 2000, 2300, 2.6],
+        ['Kansas City', 0, 1600, 1800, 2.5],
+        ['Indianapolis', 0, 2000, 2200, 2.6],
+        ['Atlanta', 0, 2000, 2200, 2.6],
+        ['Harrisburg', 0, 2200, 2700, 2.9],
+        ['Orlando', 0, 1400, 1800, 2.7],
+        ['Seattle', 0, 1200, 1900, 3.3],
+      ],
+      customers:
+        'New York, Los Angeles, Chicago, Dallas, Houston, Washington, Philadelphia, Atlanta, Miami, Phoenix, Boston, ' +
+        'San Francisco, Riverside, Detroit, Seattle, Minneapolis, San Diego, Tampa, Denver, Baltimore, St. Louis, ' +
+        'Charlotte, Orlando, San Antonio, Portland, Pittsburgh, Austin, Sacramento, Las Vegas, Cincinnati, Kansas City, ' +
+        'Columbus, Cleveland, Indianapolis, Nashville, Raleigh, Milwaukee, Jacksonville, Oklahoma City, Memphis, ' +
+        'Louisville, New Orleans, Buffalo, Salt Lake City, Albuquerque, Omaha, Boise, Billings',
+      perMillion: 15000,
+    });
+
   const blank = () => ({
     name: 'My network',
     unit: 'pallets',
@@ -389,37 +486,45 @@ const SAMPLES = (() => {
     {
       id: 'northAmerica',
       name: 'North America',
-      text: 'Three warehouses serve 45 markets. Plants in three countries, two ports.',
+      text: '45 markets, plants in three countries and two ports.',
       make: northAmerica,
       growth: 5,
     },
     {
       id: 'europe',
       name: 'Europe',
-      text: 'Cheaper labor in the east, customs at the edges, 42 markets.',
+      text: 'Cheaper labor in the east, customs at the edges.',
       make: europe,
       growth: 4,
     },
     {
       id: 'east',
       name: 'Eastern distributor',
-      text: 'A denser network where most orders arrive the next day.',
+      text: 'Dense, and most orders arrive the next day.',
       make: east,
       growth: 3,
     },
     {
       id: 'growing',
       name: 'Growing brand',
-      text: 'One warehouse, small orders, 20% growth a year. What opens next?',
+      text: 'Small orders, 20% growth a year. What opens next?',
       make: growing,
       growth: 20,
     },
     {
       id: 'retailer',
       name: 'National retailer',
-      text: '106 markets, 22 possible sites, and chilled food that needs cold rooms.',
+      text: '106 markets, and chilled food that needs cold rooms.',
       make: retailer,
       growth: 3,
+    },
+    {
+      id: 'online',
+      name: 'Online shop',
+      text: 'Parcels to homes, priced by zone. How close is enough?',
+      make: online,
+      growth: 15,
+      goals: { lostSale: 110, deliveries: 6 },
     },
   ];
 
@@ -431,7 +536,7 @@ const SAMPLES = (() => {
     newSite,
     newDemand,
     list,
-    templates: { northAmerica, east, europe, growing, retailer, blank },
+    templates: { northAmerica, east, europe, growing, retailer, online, blank },
   };
 })();
 if (typeof module !== 'undefined') module.exports = SAMPLES;

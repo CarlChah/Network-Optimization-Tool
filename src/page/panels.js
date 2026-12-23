@@ -1,6 +1,6 @@
 // The controls on the left: goals, events and the setup of the study.
 APP.panels = (() => {
-  const { $, S, change, net, goals, node, ofType, demandOf, short, ready } = APP;
+  const { $, S, change, net, goals, node, ofType, demandOf, short, sum, ready } = APP;
   const { escape, number, MONTHS } = CHARTS;
   const signed = (v, unit) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v) + unit;
   const off = (v, text, none = 'off') => (+v ? text : none);
@@ -44,7 +44,7 @@ APP.panels = (() => {
       0,
       60,
       2,
-      v => off(v, `$${v} a unit`),
+      v => off(v, `$${number(v, v < 10 ? 1 : 0)} a unit`),
       'Steers the plan; not booked as a cost.',
     ],
   ];
@@ -104,7 +104,26 @@ APP.panels = (() => {
     ['discount', 'Discount rate', 0, 20, 1, v => v + '%'],
   ];
   const ALL = Object.fromEntries([...TARGETS, ...MARKET, ...RUNNING, ...OPERATIONS].map(g => [g[0], g]));
-  const slider = ([key, text, min, max, step, read, help], value, attr = 'goal') =>
+  // Amounts per unit are set for pallets worth about $900. For anything much smaller or larger the sliders and styles
+  // that count in $ per unit are scaled along: 0.05 for a $45 parcel, 20 for a $20,000 machine.
+  function unitScale(n = net()) {
+    const qty = sum(n.demand, d => +d.qty || 0);
+    const value = Object.fromEntries(n.products.map(p => [p.id, +p.value || 0]));
+    const by = sum(n.demand, d => (+d.qty || 0) * (value[d.product] || 0)) / Math.max(1, qty) / 900;
+    if (!(by > 0) || (by > 0.4 && by < 2.5)) return 1;
+    const ten = 10 ** Math.floor(Math.log10(by));
+    return +(
+      [1, 2, 5, 10].reduce((a, b) => (Math.abs(Math.log(by / ten / b)) < Math.abs(Math.log(by / ten / a)) ? b : a)) *
+      ten
+    ).toPrecision(1);
+  }
+  const PER_UNIT = ['dayValue', 'lostSale'];
+  const scaled = ([key, text, min, max, step, ...more]) => {
+    const by = PER_UNIT.includes(key) ? unitScale() : 1;
+    return [key, text, ...[min, max, step].map(v => +(v * by).toPrecision(3)), ...more];
+  };
+  const slider = (spec, value, attr = 'goal') => sliderOf(scaled(spec), value, attr);
+  const sliderOf = ([key, text, min, max, step, read, help], value, attr) =>
     `<label class="control"${help ? ` title="${escape(help)}"` : ''}>${text}<output>${read(value)}</output><input type="range" data-${attr}="${key}" min="${min}" max="${max}" step="${step}" value="${value}"></label>`;
 
   /* ---------------- goals ---------------- */
@@ -125,10 +144,15 @@ APP.panels = (() => {
     'maxCountry',
     'spare',
   ];
-  const isStyle = set => STEERING.every(k => goals()[k] === (set[k] ?? MODEL.GOALS[k]));
+  // the goals behind a style, for what a unit is worth in this network
+  const goalsOf = (set, n) => ({
+    ...set,
+    ...(set.dayValue && { dayValue: +(set.dayValue * unitScale(n)).toPrecision(3) }),
+  });
+  const isStyle = set => STEERING.every(k => goals()[k] === (goalsOf(set)[k] ?? MODEL.GOALS[k]));
   const styleName = () => (STYLES.find(([, , set]) => isStyle(set)) || ['My mix'])[0];
   const setStyle = name => {
-    const [, , set] = STYLES.find(s => s[0] === name);
+    const set = goalsOf(STYLES.find(s => s[0] === name)[2]);
     change(name, s => STEERING.forEach(k => (s.goals[k] = set[k] ?? MODEL.GOALS[k])), { panels: true });
   };
   const setCount = (n, exactly = true) => {
@@ -566,6 +590,7 @@ APP.panels = (() => {
     situation,
     styleName,
     setStyle,
+    goalsOf,
     setScope,
     setCount,
     settings: () => Object.values(ALL).map(([k, t, , , , read]) => [t, String(read(goals()[k]))]),

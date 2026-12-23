@@ -199,6 +199,15 @@ const TEMPLATE = (() => {
         ['units_per_vehicle', 'number', 0, 'Units on a full vehicle', 26, 'Priced per unit only', ['vehicle units']],
         ['cost_per_unit_km', 'number', 0, 'Per unit and km ($)', 0.13, '0', []],
         ['cost_per_unit', 'number', 0, 'Per unit ($)', 38, '0', []],
+        [
+          'zones',
+          'text',
+          0,
+          'Per unit by distance, for parcels: up to km, price ($)',
+          '240: 7.9, 480: 8.4',
+          'No zones',
+          ['zone prices'],
+        ],
         ['min_charge', 'number', 0, 'Least per shipment ($)', 95, '0', ['minimum charge']],
         ['km_per_day', 'number', 0, 'Distance covered in a day', 650, '600', ['speed km per day', 'speed']],
         ['extra_days', 'number', 0, 'Loading, border and waiting time', 0.5, '0.5', ['handling days']],
@@ -344,6 +353,7 @@ const TEMPLATE = (() => {
         units_per_vehicle: m.vehicle_units,
         cost_per_unit_km: m.cost_per_unit_km,
         cost_per_unit: m.cost_per_unit,
+        zones: m.zones,
         min_charge: m.min_charge,
         km_per_day: m.speed_km_per_day,
         extra_days: m.handling_days,
@@ -724,6 +734,7 @@ const TEMPLATE = (() => {
       vehicle_units: r.units_per_vehicle || (r.cost_per_km || r.cost_per_trip ? perVehicle : 0),
       cost_per_unit_km: r.cost_per_unit_km || 0,
       cost_per_unit: r.cost_per_unit || 0,
+      ...(r.zones ? { zones: String(r.zones) } : {}),
       min_charge: r.min_charge || 0,
       speed_km_per_day: r.km_per_day || 600,
       handling_days: r.extra_days ?? 0.5,
@@ -731,6 +742,14 @@ const TEMPLATE = (() => {
       ef_kg_per_unit_km: r.co2_per_unit_km || 0,
       outbound: r.to_customers ?? 1,
     }));
+    const zone = /^\s*\d+(\.\d+)?\s*[:=]\s*\$?\s*\d+(\.\d+)?\s*$/; // "240: 7.9"
+    for (const m of modes)
+      if (m.zones && !m.zones.split(/[,;\n]+/).every(z => !z.trim() || zone.test(z)))
+        R.error(
+          'zones',
+          `The zone prices of “${m.id}” cannot be read: ${m.zones}`,
+          'Write them as km: price, without thousands separators, such as 240: 7.9, 480: 8.4.',
+        );
     if (!modes.length) {
       const fit = m => ({
         ...m,

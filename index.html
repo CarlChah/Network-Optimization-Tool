@@ -1380,7 +1380,7 @@ h2 + .event {
 }
 .nets {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(6, 1fr);
   gap: 9px;
 }
 .nets.own {
@@ -3356,7 +3356,7 @@ const MODEL = (() => {
   const sum = (list, f = x => x) => list.reduce((total, x) => total + f(x), 0);
   const WEEKS = 52;
   const REVIEW_DAYS = 7; // sites reorder once a week
-  const MISSED_TARGET_COST = 400; // steering cost per unit short of the delivery target (below any lost sale)
+  const MISSED_TARGET = 4 / 15; // steering cost per unit short of the delivery target, as a share of a lost sale
   const AUTO_ROOM = 1.25; // automated storage fits a quarter more into the same building
   const STOP_DAYS = 0.05; // what every stop on a round adds before the next one is reached: a bit over an hour
   const RENT_FEE = 0.2; // a contract warehouse's yearly fee, as a share of what running your own would cost
@@ -3487,11 +3487,23 @@ const MODEL = (() => {
   }
 
   /* ---------------- freight ---------------- */
+  // Parcels are priced by distance zone: "240: 7.9, 480: 8.4" is $7.90 up to 240 km and $8.40 beyond that.
+  const readZones = {};
+  const zonesOf = text =>
+    (readZones[text] ??= String(text)
+      .split(/[,;\n]+/)
+      .map(z => z.split(/[:=]/).map(v => parseFloat(v.replace(/[^\d.]/g, ''))))
+      .filter(([km, price]) => km >= 0 && price >= 0)
+      .sort((a, b) => a[0] - b[0]));
+  function zonePrice(mode, km) {
+    const zones = mode.zones ? zonesOf(mode.zones) : [];
+    return zones.length ? (zones.find(z => km <= z[0]) || zones[zones.length - 1])[1] : 0;
+  }
   // A mode charges per unit, per vehicle, or both. "space" is how many standard unit places one shipment takes.
   // Vehicles are shared by what is in the shipment, so a small order pays for the empty part of its truck.
   function price(mode, km, space, fill) {
     const perUnit = Math.max(
-      (+mode.cost_per_unit || 0) + km * (+mode.cost_per_unit_km || 0),
+      (+mode.cost_per_unit || 0) + zonePrice(mode, km) + km * (+mode.cost_per_unit_km || 0),
       space ? (+mode.min_charge || 0) / space : 0,
     );
     const room = +mode.vehicle_units || 0;
@@ -3733,7 +3745,7 @@ const MODEL = (() => {
       const own = agreed[key(from, to)] || [];
       const rate = goals.freight * C.freight(from, to);
       return net.modes
-        .filter(m => +m.outbound !== 0 && +m.vehicle_units && !+m.cost_per_unit && !+m.cost_per_unit_km)
+        .filter(m => +m.outbound !== 0 && +m.vehicle_units && !+m.cost_per_unit && !+m.cost_per_unit_km && !m.zones)
         .filter(m => !own.some(r => !r.mode || r.mode === m.id))
         .map(m => ({
           mode: m.id,
@@ -4073,7 +4085,7 @@ const MODEL = (() => {
           );
     }
     if (goals.fastShare > 0 && outbound.length) {
-      const short = P.addVar({ obj: MISSED_TARGET_COST, name: 'short_of_target' });
+      const short = P.addVar({ obj: MISSED_TARGET * goals.lostSale, name: 'short_of_target' });
       P.addRow(
         [...outbound.filter(a => a.fast).map(a => [a.x, 1]), [short, 1]],
         '>',
@@ -4639,6 +4651,8 @@ const MODEL = (() => {
     stateOf,
     normalQuantile,
     homeOf,
+    zonesOf,
+    zonePrice,
   };
 })();
 
@@ -4841,6 +4855,7 @@ const ANALYSIS = (() => {
     const vehicles = !room ? 0 : Math.max(space ? 1 / space : 0, 1 / (room * (goals.fill / 100)));
     return (
       (+m.cost_per_unit || 0) +
+      M.zonePrice(m, km) +
       km * (+m.cost_per_unit_km || 0) +
       vehicles * ((+m.cost_per_trip || 0) + km * (+m.cost_per_km || 0))
     );
@@ -6117,7 +6132,18 @@ const SAMPLES = (() => {
   // sites: city, runs today, capacity (thousand a year), fixed cost ($ thousand a year), handling ($ per unit), and
   // what it can hold if that is not everything
   // sources: [product, supply (thousand a year), price ($)]. Demand follows population: units per million people.
-  function network({ name, sources, sites, customers, perMillion, products = PRODUCTS, mix }) {
+  function network({
+    name,
+    unit = 'pallets',
+    sources,
+    sites,
+    customers,
+    perMillion,
+    products = PRODUCTS,
+    mix,
+    modes = MODES,
+    duties = DUTIES,
+  }) {
     const at = (cityName, id, type, country) => {
       const c = city(cityName);
       return { id, type, country: country || c.country, lat: c.lat, lon: c.lon };
@@ -6125,10 +6151,10 @@ const SAMPLES = (() => {
     const markets = customers.split(',').map(c => c.trim());
     return {
       name,
-      unit: 'pallets',
+      unit,
       products: structuredClone(products),
-      modes: structuredClone(MODES),
-      duties: structuredClone(DUTIES),
+      modes: structuredClone(modes),
+      duties: structuredClone(duties),
       nodes: [
         ...sources.map(s => at(s.at, s.id, 'S', s.country)),
         ...sites.map(s => at(s[0], 'DC ' + s[0], 'W')),
@@ -6399,6 +6425,92 @@ const SAMPLES = (() => {
       perMillion: 4000,
     });
 
+  // orders that go to people's homes, one box at a time: the price follows the distance zone, and a region that orders
+  // enough gets a truck to a local hub first ("zone skip")
+  const online = () =>
+    network({
+      name: 'Online shop',
+      unit: 'orders',
+      products: [
+        { id: 'Small box', value: 45, capacity_use: 1, cost_factor: 1 },
+        { id: 'Large box', value: 120, capacity_use: 3, cost_factor: 1.7 },
+      ],
+      mix: [0.8, 0.2],
+      modes: [
+        { ...MODES[0], vehicle_units: 1600, outbound: 0 },
+        { ...MODES[2], vehicle_units: 1600 },
+        {
+          id: 'ground parcel',
+          zones: '240: 7.9, 480: 8.4, 965: 9.1, 1600: 9.9, 2250: 10.8, 2900: 12.1, 9999: 13.6',
+          speed_km_per_day: 800,
+          handling_days: 1,
+          ef_kg_per_unit_km: 0.0013,
+          outbound: 1,
+        },
+        {
+          id: 'zone skip',
+          cost_per_km: 1.45,
+          cost_per_trip: 140,
+          vehicle_units: 1600,
+          cost_per_unit: 7.4,
+          speed_km_per_day: 650,
+          handling_days: 1.25,
+          ef_kg_per_km: 1.05,
+          outbound: 1,
+        },
+        {
+          id: 'two-day air',
+          zones: '240: 14, 480: 15, 965: 17.5, 1600: 21, 2250: 24.5, 2900: 27, 9999: 30',
+          speed_km_per_day: 3000,
+          handling_days: 0.5,
+          ef_kg_per_unit_km: 0.006,
+          outbound: 1,
+        },
+      ],
+      duties: DUTIES.map(d => ({ ...d, fee: +(d.fee / 50).toFixed(2) })),
+      sources: [
+        {
+          id: 'Port of Los Angeles',
+          at: 'Los Angeles',
+          country: 'CN',
+          makes: [
+            ['Small box', 3000, 17],
+            ['Large box', 700, 44],
+          ],
+        },
+        { id: 'Port of Savannah', at: 'Savannah', country: 'CN', makes: [['Small box', 1800, 17.5]] },
+        {
+          id: 'Plant Monterrey',
+          at: 'Monterrey',
+          makes: [
+            ['Small box', 1200, 19],
+            ['Large box', 600, 48],
+          ],
+        },
+        { id: 'Plant Greensboro', at: 'Greensboro', makes: [['Large box', 500, 55]] },
+      ],
+      sites: [
+        ['Columbus', 1, 5200, 5200, 2.9],
+        ['Reno', 0, 1800, 2100, 2.8],
+        ['Riverside', 0, 2000, 3000, 3.2],
+        ['Phoenix', 0, 1800, 2200, 2.7],
+        ['Dallas', 0, 2000, 2300, 2.6],
+        ['Kansas City', 0, 1600, 1800, 2.5],
+        ['Indianapolis', 0, 2000, 2200, 2.6],
+        ['Atlanta', 0, 2000, 2200, 2.6],
+        ['Harrisburg', 0, 2200, 2700, 2.9],
+        ['Orlando', 0, 1400, 1800, 2.7],
+        ['Seattle', 0, 1200, 1900, 3.3],
+      ],
+      customers:
+        'New York, Los Angeles, Chicago, Dallas, Houston, Washington, Philadelphia, Atlanta, Miami, Phoenix, Boston, ' +
+        'San Francisco, Riverside, Detroit, Seattle, Minneapolis, San Diego, Tampa, Denver, Baltimore, St. Louis, ' +
+        'Charlotte, Orlando, San Antonio, Portland, Pittsburgh, Austin, Sacramento, Las Vegas, Cincinnati, Kansas City, ' +
+        'Columbus, Cleveland, Indianapolis, Nashville, Raleigh, Milwaukee, Jacksonville, Oklahoma City, Memphis, ' +
+        'Louisville, New Orleans, Buffalo, Salt Lake City, Albuquerque, Omaha, Boise, Billings',
+      perMillion: 15000,
+    });
+
   const blank = () => ({
     name: 'My network',
     unit: 'pallets',
@@ -6416,37 +6528,45 @@ const SAMPLES = (() => {
     {
       id: 'northAmerica',
       name: 'North America',
-      text: 'Three warehouses serve 45 markets. Plants in three countries, two ports.',
+      text: '45 markets, plants in three countries and two ports.',
       make: northAmerica,
       growth: 5,
     },
     {
       id: 'europe',
       name: 'Europe',
-      text: 'Cheaper labor in the east, customs at the edges, 42 markets.',
+      text: 'Cheaper labor in the east, customs at the edges.',
       make: europe,
       growth: 4,
     },
     {
       id: 'east',
       name: 'Eastern distributor',
-      text: 'A denser network where most orders arrive the next day.',
+      text: 'Dense, and most orders arrive the next day.',
       make: east,
       growth: 3,
     },
     {
       id: 'growing',
       name: 'Growing brand',
-      text: 'One warehouse, small orders, 20% growth a year. What opens next?',
+      text: 'Small orders, 20% growth a year. What opens next?',
       make: growing,
       growth: 20,
     },
     {
       id: 'retailer',
       name: 'National retailer',
-      text: '106 markets, 22 possible sites, and chilled food that needs cold rooms.',
+      text: '106 markets, and chilled food that needs cold rooms.',
       make: retailer,
       growth: 3,
+    },
+    {
+      id: 'online',
+      name: 'Online shop',
+      text: 'Parcels to homes, priced by zone. How close is enough?',
+      make: online,
+      growth: 15,
+      goals: { lostSale: 110, deliveries: 6 },
     },
   ];
 
@@ -6458,7 +6578,7 @@ const SAMPLES = (() => {
     newSite,
     newDemand,
     list,
-    templates: { northAmerica, east, europe, growing, retailer, blank },
+    templates: { northAmerica, east, europe, growing, retailer, online, blank },
   };
 })();
 
@@ -7149,6 +7269,15 @@ const TEMPLATE = (() => {
         ['units_per_vehicle', 'number', 0, 'Units on a full vehicle', 26, 'Priced per unit only', ['vehicle units']],
         ['cost_per_unit_km', 'number', 0, 'Per unit and km ($)', 0.13, '0', []],
         ['cost_per_unit', 'number', 0, 'Per unit ($)', 38, '0', []],
+        [
+          'zones',
+          'text',
+          0,
+          'Per unit by distance, for parcels: up to km, price ($)',
+          '240: 7.9, 480: 8.4',
+          'No zones',
+          ['zone prices'],
+        ],
         ['min_charge', 'number', 0, 'Least per shipment ($)', 95, '0', ['minimum charge']],
         ['km_per_day', 'number', 0, 'Distance covered in a day', 650, '600', ['speed km per day', 'speed']],
         ['extra_days', 'number', 0, 'Loading, border and waiting time', 0.5, '0.5', ['handling days']],
@@ -7294,6 +7423,7 @@ const TEMPLATE = (() => {
         units_per_vehicle: m.vehicle_units,
         cost_per_unit_km: m.cost_per_unit_km,
         cost_per_unit: m.cost_per_unit,
+        zones: m.zones,
         min_charge: m.min_charge,
         km_per_day: m.speed_km_per_day,
         extra_days: m.handling_days,
@@ -7674,6 +7804,7 @@ const TEMPLATE = (() => {
       vehicle_units: r.units_per_vehicle || (r.cost_per_km || r.cost_per_trip ? perVehicle : 0),
       cost_per_unit_km: r.cost_per_unit_km || 0,
       cost_per_unit: r.cost_per_unit || 0,
+      ...(r.zones ? { zones: String(r.zones) } : {}),
       min_charge: r.min_charge || 0,
       speed_km_per_day: r.km_per_day || 600,
       handling_days: r.extra_days ?? 0.5,
@@ -7681,6 +7812,14 @@ const TEMPLATE = (() => {
       ef_kg_per_unit_km: r.co2_per_unit_km || 0,
       outbound: r.to_customers ?? 1,
     }));
+    const zone = /^\s*\d+(\.\d+)?\s*[:=]\s*\$?\s*\d+(\.\d+)?\s*$/; // "240: 7.9"
+    for (const m of modes)
+      if (m.zones && !m.zones.split(/[,;\n]+/).every(z => !z.trim() || zone.test(z)))
+        R.error(
+          'zones',
+          `The zone prices of “${m.id}” cannot be read: ${m.zones}`,
+          'Write them as km: price, without thousands separators, such as 240: 7.9, 480: 8.4.',
+        );
     if (!modes.length) {
       const fit = m => ({
         ...m,
@@ -10804,7 +10943,7 @@ APP.place = (() => {
 
 // The controls on the left: goals, events and the setup of the study.
 APP.panels = (() => {
-  const { $, S, change, net, goals, node, ofType, demandOf, short, ready } = APP;
+  const { $, S, change, net, goals, node, ofType, demandOf, short, sum, ready } = APP;
   const { escape, number, MONTHS } = CHARTS;
   const signed = (v, unit) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v) + unit;
   const off = (v, text, none = 'off') => (+v ? text : none);
@@ -10848,7 +10987,7 @@ APP.panels = (() => {
       0,
       60,
       2,
-      v => off(v, `$${v} a unit`),
+      v => off(v, `$${number(v, v < 10 ? 1 : 0)} a unit`),
       'Steers the plan; not booked as a cost.',
     ],
   ];
@@ -10908,7 +11047,26 @@ APP.panels = (() => {
     ['discount', 'Discount rate', 0, 20, 1, v => v + '%'],
   ];
   const ALL = Object.fromEntries([...TARGETS, ...MARKET, ...RUNNING, ...OPERATIONS].map(g => [g[0], g]));
-  const slider = ([key, text, min, max, step, read, help], value, attr = 'goal') =>
+  // Amounts per unit are set for pallets worth about $900. For anything much smaller or larger the sliders and styles
+  // that count in $ per unit are scaled along: 0.05 for a $45 parcel, 20 for a $20,000 machine.
+  function unitScale(n = net()) {
+    const qty = sum(n.demand, d => +d.qty || 0);
+    const value = Object.fromEntries(n.products.map(p => [p.id, +p.value || 0]));
+    const by = sum(n.demand, d => (+d.qty || 0) * (value[d.product] || 0)) / Math.max(1, qty) / 900;
+    if (!(by > 0) || (by > 0.4 && by < 2.5)) return 1;
+    const ten = 10 ** Math.floor(Math.log10(by));
+    return +(
+      [1, 2, 5, 10].reduce((a, b) => (Math.abs(Math.log(by / ten / b)) < Math.abs(Math.log(by / ten / a)) ? b : a)) *
+      ten
+    ).toPrecision(1);
+  }
+  const PER_UNIT = ['dayValue', 'lostSale'];
+  const scaled = ([key, text, min, max, step, ...more]) => {
+    const by = PER_UNIT.includes(key) ? unitScale() : 1;
+    return [key, text, ...[min, max, step].map(v => +(v * by).toPrecision(3)), ...more];
+  };
+  const slider = (spec, value, attr = 'goal') => sliderOf(scaled(spec), value, attr);
+  const sliderOf = ([key, text, min, max, step, read, help], value, attr) =>
     `<label class="control"${help ? ` title="${escape(help)}"` : ''}>${text}<output>${read(value)}</output><input type="range" data-${attr}="${key}" min="${min}" max="${max}" step="${step}" value="${value}"></label>`;
 
   /* ---------------- goals ---------------- */
@@ -10929,10 +11087,15 @@ APP.panels = (() => {
     'maxCountry',
     'spare',
   ];
-  const isStyle = set => STEERING.every(k => goals()[k] === (set[k] ?? MODEL.GOALS[k]));
+  // the goals behind a style, for what a unit is worth in this network
+  const goalsOf = (set, n) => ({
+    ...set,
+    ...(set.dayValue && { dayValue: +(set.dayValue * unitScale(n)).toPrecision(3) }),
+  });
+  const isStyle = set => STEERING.every(k => goals()[k] === (goalsOf(set)[k] ?? MODEL.GOALS[k]));
   const styleName = () => (STYLES.find(([, , set]) => isStyle(set)) || ['My mix'])[0];
   const setStyle = name => {
-    const [, , set] = STYLES.find(s => s[0] === name);
+    const set = goalsOf(STYLES.find(s => s[0] === name)[2]);
     change(name, s => STEERING.forEach(k => (s.goals[k] = set[k] ?? MODEL.GOALS[k])), { panels: true });
   };
   const setCount = (n, exactly = true) => {
@@ -11370,6 +11533,7 @@ APP.panels = (() => {
     situation,
     styleName,
     setStyle,
+    goalsOf,
     setScope,
     setCount,
     settings: () => Object.values(ALL).map(([k, t, , , , read]) => [t, String(read(goals()[k]))]),
@@ -11406,6 +11570,7 @@ APP.tables = (() => {
       ['vehicle_units', 'Units per vehicle'],
       ['cost_per_unit_km', '$ per unit km'],
       ['cost_per_unit', '$ per unit'],
+      ['zones', '$ per unit by km (240: 7.9, 480: 8.4)', 'text'],
       ['min_charge', 'Least per shipment ($)'],
       ['speed_km_per_day', 'km a day'],
       ['handling_days', 'Extra days'],
@@ -12828,7 +12993,7 @@ APP.questions = (() => {
       ].filter(Boolean);
       const text = r.list.length
         ? `<b>${now === most ? 'Sharing trucks saves' : 'Sharing trucks would save'} ${money(r.gain)} a year.</b> ${count(r.list.length, 'round')} ${r.list.length > 1 ? 'reach' : 'reaches'} ${count(shared, 'customer')} whose orders do not fill a truck. ${r.alone.length ? `The other ${number(r.alone.length)} ${r.alone.length > 1 ? 'are' : 'is'} cheaper alone.` : ''}${sites.length ? ` The plan would then ${sites.join(' and ')}.` : now === most ? '' : ' The sites stay the same.'}`
-        : `<b>Sharing trucks would save nothing here.</b> Most orders fill a truck by themselves, or their customers are too far apart. With smaller, more frequent deliveries this can change.`;
+        : `<b>Sharing trucks would save nothing here.</b> Most orders fill a truck by themselves, go as parcels or part loads, or their customers are too far apart. With smaller, more frequent deliveries this can change.`;
       layout(
         body,
         say(
@@ -13658,7 +13823,8 @@ APP.data = (() => {
     }
     if (b.dataset.use != null) {
       box.close();
-      const own = { ...settings, goals: { ...MODEL.GOALS, ...settings.goals, lostSale: lostSale(result.net) } };
+      const chosen = APP.panels.goalsOf(settings.goals || {}, result.net);
+      const own = { ...settings, goals: { ...MODEL.GOALS, ...chosen, lostSale: lostSale(result.net) } };
       APP.load(APP.fresh(result.net, own), 'Here is the best plan for your network');
     }
   });
@@ -14080,11 +14246,12 @@ APP.start = (() => {
     render();
   }
   // the study settings chosen here, for whatever network they are used with
-  function settings() {
+  function settings(net) {
     const [, , set] = APP.panels.STYLES.find(s => s[0] === pick.style);
+    const sample = SAMPLES.list.find(s => s.id === pick.network) || {};
     return {
       scope: pick.scope,
-      goals: { ...MODEL.GOALS, ...set },
+      goals: { ...MODEL.GOALS, ...sample.goals, ...(net ? APP.panels.goalsOf(set, net) : set) },
       longTerm: { ...APP.LONG_TERM, years: pick.years, growth: pick.growth },
     };
   }
@@ -14093,7 +14260,7 @@ APP.start = (() => {
     box.close();
     if (pick.network === 'own') return APP.data.open(settings());
     const net = SAMPLES.templates[pick.network]();
-    APP.load(APP.fresh(net, settings()), 'Here is the best network');
+    APP.load(APP.fresh(net, settings(net)), 'Here is the best network');
     if (pick.network === 'blank') APP.place.setTool('W');
   }
   box.addEventListener('click', e => {

@@ -197,6 +197,7 @@ const ANALYSIS = (() => {
     const vehicles = !room ? 0 : Math.max(space ? 1 / space : 0, 1 / (room * (goals.fill / 100)));
     return (
       (+m.cost_per_unit || 0) +
+      M.zonePrice(m, km) +
       km * (+m.cost_per_unit_km || 0) +
       vehicles * ((+m.cost_per_trip || 0) + km * (+m.cost_per_km || 0))
     );

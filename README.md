@@ -6,6 +6,8 @@ Which warehouses should run, where should the next one go, and when? This tool a
 
 It is one page that runs entirely in the browser. No account, no server, nothing to install.
 
+Six made-up networks to start from: pallets across North America, Europe with its customs borders, a regional distributor, a growing brand, a national retailer with chilled food, and an online shop that ships parcels.
+
 New to it? Press **Show me around**. Nine short stops let you try each part on a sample network, and put everything back afterwards.
 
 ![The best plan on the map, with its cost, investment, service and risk below](docs/screenshot.jpg)
@@ -54,7 +56,7 @@ The tool shows every column it reads, with an example. It can also hand you an e
 It is one mixed-integer program that picks the sites, their size, how each one is run, the sources and every flow at the same time.
 
 - **Costs:** running, opening and closing sites, handling, freight in and out, stock at the sites and in transit, duties and border fees, purchase price differences, source contracts, lost sales.
-- **Freight as it is charged:** trucks and rail per vehicle, part loads and express per unit with a minimum charge. Small orders pay for the empty part of the truck, so delivery frequency matters. Agreed rates replace the formula on their lanes.
+- **Freight as it is charged:** trucks and rail per vehicle, part loads and express per unit with a minimum charge, parcels by distance zone. Small orders pay for the empty part of the truck, so delivery frequency matters. Agreed rates replace the formula on their lanes.
 - **Stock that depends on the network:** more sites need more safety stock, longer supply lines need more too.
 - **Rules:** capacity with room to spare, number of sites, largest share through one site, one site per customer, least volume per site, contract minimums, products per site, delivery promises, closed lanes, direct shipping from the source.
 - **Three ways to run a site:** your own building, the same building automated (more investment, less labor per unit), or a contract warehouse (a small yearly fee, a price per unit, nothing to build). The plan can mix them, and shows from what volume each one pays.

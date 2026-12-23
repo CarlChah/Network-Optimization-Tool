@@ -209,7 +209,8 @@ APP.data = (() => {
     }
     if (b.dataset.use != null) {
       box.close();
-      const own = { ...settings, goals: { ...MODEL.GOALS, ...settings.goals, lostSale: lostSale(result.net) } };
+      const chosen = APP.panels.goalsOf(settings.goals || {}, result.net);
+      const own = { ...settings, goals: { ...MODEL.GOALS, ...chosen, lostSale: lostSale(result.net) } };
       APP.load(APP.fresh(result.net, own), 'Here is the best plan for your network');
     }
   });

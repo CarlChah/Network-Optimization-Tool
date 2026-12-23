@@ -36,11 +36,12 @@ APP.start = (() => {
     render();
   }
   // the study settings chosen here, for whatever network they are used with
-  function settings() {
+  function settings(net) {
     const [, , set] = APP.panels.STYLES.find(s => s[0] === pick.style);
+    const sample = SAMPLES.list.find(s => s.id === pick.network) || {};
     return {
       scope: pick.scope,
-      goals: { ...MODEL.GOALS, ...set },
+      goals: { ...MODEL.GOALS, ...sample.goals, ...(net ? APP.panels.goalsOf(set, net) : set) },
       longTerm: { ...APP.LONG_TERM, years: pick.years, growth: pick.growth },
     };
   }
@@ -49,7 +50,7 @@ APP.start = (() => {
     box.close();
     if (pick.network === 'own') return APP.data.open(settings());
     const net = SAMPLES.templates[pick.network]();
-    APP.load(APP.fresh(net, settings()), 'Here is the best network');
+    APP.load(APP.fresh(net, settings(net)), 'Here is the best network');
     if (pick.network === 'blank') APP.place.setTool('W');
   }
   box.addEventListener('click', e => {

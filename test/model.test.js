@@ -215,3 +215,24 @@ test('every sample network solves to a proven plan that beats today', () => {
     assert.ok(plan.cost < today.cost, id);
   }
 });
+
+test('a parcel costs what its distance zone says, whatever the volume', () => {
+  const online = SAMPLES.list.find(s => s.id === 'online');
+  const net = online.make();
+  const ground = net.modes.find(m => m.id === 'ground parcel');
+  assert.equal(MODEL.zonePrice(ground, 0), 7.9);
+  assert.equal(MODEL.zonePrice(ground, 240), 7.9);
+  assert.equal(MODEL.zonePrice(ground, 241), 8.4);
+  assert.equal(MODEL.zonePrice(ground, 20000), 13.6); // beyond the last zone its price holds
+  assert.deepEqual(MODEL.zonesOf('480 = $8.40; 240: 7.9'), [
+    [240, 7.9],
+    [480, 8.4],
+  ]);
+  const plan = MODEL.solve({ net, goals: online.goals, sites: {}, blocked: [], events: [] });
+  assert.equal(plan.status, 'optimal');
+  assert.equal(plan.unmet, 0);
+  const factor = Object.fromEntries(net.products.map(p => [p.id, p.cost_factor]));
+  const parcels = plan.lanes.filter(l => l.mode === 'ground parcel');
+  assert.ok(parcels.length > 0);
+  for (const l of parcels) close(l.freight, MODEL.zonePrice(ground, l.km) * factor[l.product], 1e-9);
+});

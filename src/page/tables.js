@@ -28,6 +28,7 @@ APP.tables = (() => {
       ['vehicle_units', 'Units per vehicle'],
       ['cost_per_unit_km', '$ per unit km'],
       ['cost_per_unit', '$ per unit'],
+      ['zones', '$ per unit by km (240: 7.9, 480: 8.4)', 'text'],
       ['min_charge', 'Least per shipment ($)'],
       ['speed_km_per_day', 'km a day'],
       ['handling_days', 'Extra days'],
