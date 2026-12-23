@@ -474,12 +474,12 @@ const TEMPLATE = (() => {
   }
 
   /* ---------------- tables -> network ---------------- */
-  const BY_CITY = { customers: '', sites: 'DC ', sources: 'Source ' };
+  const PREFIX = { customers: '', sites: 'DC ', sources: 'Source ' };
   function rowsOf(R, name, sheet) {
     // without a column of names, a place goes by its city: customers as “Dallas”, sites as “DC Dallas”
     const has = c => sheet.headers.some(h => [c[0], ...(c[6] || [])].some(x => CHECK.norm(h) === CHECK.norm(x)));
     const places = TABLES[name].columns.find(c => c[0] === 'city');
-    const named = !(name in BY_CITY) || has(TABLES[name].columns[0]) || !has(places);
+    const named = !(name in PREFIX) || has(TABLES[name].columns[0]) || !has(places);
     const must = (c, yes) => [...c.slice(0, 2), yes, ...c.slice(3)];
     const spec = TABLES[name].columns.map((c, i) => (named || (i && c !== places) ? c : must(c, i ? 1 : 0)));
     if (!named) R.note(`${name}: there is no column of names, so each one is called after its city.`);
@@ -521,10 +521,10 @@ const TEMPLATE = (() => {
           }
         }
       }
-      if (!named && o.city) o[spec[0][0]] = BY_CITY[name] + o.city;
+      if (!named && o.city) o[spec[0][0]] = o.city;
       out.push(o);
     });
-    if (!named) out.byCity = true;
+    out.byCity = !named;
     const say = {
       empty: ['empty', 'Fill in the cells, or delete the rows.'],
       number: ['not a number', 'Enter a plain number such as 1200 or 12.5.'],
@@ -534,6 +534,45 @@ const TEMPLATE = (() => {
     for (const [kind, keys] of Object.entries(bad))
       for (const [key, rows] of Object.entries(keys)) R.rows('error', kind, name, key, rows, ...say[kind]);
     return out;
+  }
+
+  // A site often has the name of the city it serves. Places of two kinds that share a name are told apart by a prefix,
+  // in the other tables too: “Dallas” the site becomes “DC Dallas”.
+  function keepApart(R, t) {
+    const taken = new Set(t.customers.map(r => r.customer));
+    const now = { sites: {}, sources: {} };
+    for (const [table, key] of [
+      ['sites', 'site'],
+      ['sources', 'source'],
+    ]) {
+      const mine = new Set();
+      for (const r of t[table]) {
+        const name = r[key];
+        if (!name) continue;
+        const again = table === 'sites' && t.sites.byCity && mine.has(name);
+        if (!again && now[table][name]) r[key] = now[table][name];
+        else if (again || taken.has(name) || t[table].byCity) {
+          const first = PREFIX[table] + name;
+          let id = first;
+          for (let i = 2; taken.has(id) || mine.has(id); i++) id = `${first} ${i}`;
+          r[key] = id;
+          now[table][name] ||= id;
+        }
+        mine.add(name).add(r[key]);
+      }
+      const renamed = Object.values(now[table]);
+      if (renamed.length && !t[table].byCity)
+        R.note(`${table}: a name that other places have too got a prefix, such as “${renamed[0]}”.`);
+      for (const r of t[table]) taken.add(r[key]);
+    }
+    const { sites, sources } = now;
+    for (const r of t.customers) r.current_site = sites[r.current_site] || r.current_site;
+    for (const r of t.sizes || []) r.site = sites[r.site] || r.site;
+    for (const r of t.rates || []) {
+      const bySource = sources[r.from] && (!sites[r.from] || sites[r.to]);
+      r.from = (bySource ? sources[r.from] : sites[r.from]) || r.from;
+      if (t.sources.some(s => s.source === r.from)) r.to = sites[r.to] || r.to;
+    }
   }
 
   // tables: { name: { headers, rows: [{ header: value }] } } from a workbook, CSV files or pasted cells
@@ -575,12 +614,7 @@ const TEMPLATE = (() => {
     const cents = v => Math.round(v * scale * 100) / 100;
     const dollars = v => '$' + (Number.isInteger(cents(v)) ? cents(v) : cents(v).toFixed(2));
 
-    // sites called after their city are meant by that city in the other tables too
-    if (t.sites.byCity) {
-      const dc = Object.fromEntries(t.sites.map(r => [r.city, r.site]));
-      for (const r of t.customers) r.current_site = dc[r.current_site] || r.current_site;
-      for (const r of t.sizes || []) r.site = dc[r.site] || r.site;
-    }
+    keepApart(R, t);
 
     /* places */
     const nodes = [];
@@ -594,15 +628,13 @@ const TEMPLATE = (() => {
     ];
     for (const [table, key, type] of kinds) {
       const off = [];
-      const taken = [];
       const twice = [];
       for (const r of t[table]) {
         const id = r[key];
         const old = known[id];
         if (old) {
-          if (old.type !== type) taken.push(r.row);
-          else if (type === 'W') twice.push(r.row);
-          if (old.type === type) for (const k of ['max_days', 'orders_per_week']) if (r[k] != null) old[k] ??= r[k];
+          if (type === 'W') twice.push(r.row);
+          for (const k of ['max_days', 'orders_per_week']) if (r[k] != null) old[k] ??= r[k];
           continue;
         }
         const from = country(r.country);
@@ -626,15 +658,6 @@ const TEMPLATE = (() => {
         off,
         'not a position on the map',
         'Latitude runs from -90 to 90, longitude from -180 to 180. Check that they are not swapped.',
-      );
-      R.rows(
-        'error',
-        'name',
-        table,
-        key,
-        taken,
-        'a name that another kind of place already has',
-        'Give every place its own name, for example “DC Dallas” and “Dallas stores”.',
       );
       R.rows('error', 'duplicate', table, key, twice, 'a name used further up', 'Give every site one row.');
     }

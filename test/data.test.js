@@ -106,7 +106,6 @@ test('mistakes are named with their table, column and row', () => {
   assert.match(wrong({ customers: 'customer\nDallas' }), /missing the column "demand"/);
   assert.match(wrong({ sites: 'site,capacity,runs_today\nDC Memphis,20000,maybe' }), /neither yes nor no/);
   assert.match(wrong({ sites: 'site,capacity\nDC Memphis,2\nDC Memphis,3' }), /a name used further up on row 3/);
-  assert.match(wrong({ sites: 'site,capacity\nDallas,2' }), /another kind of place/);
   assert.match(wrong({ rates: 'from,to,cost_per_unit\nDC Memphis,Boston,3' }), /rates, column "to"/);
   assert.match(wrong({ months: 'month,demand\nJuli,3\nSmarch,4' }), /not a month on row 3/);
   assert.match(
@@ -146,4 +145,31 @@ test('places without a column of names go by their city', () => {
     [true, false],
   );
   assert.match(report.notes.join(' '), /called after its city/);
+});
+
+test('a site with the name of a customer is told apart, wherever it is named', () => {
+  const rows = (...list) => ({ headers: Object.keys(list[0]), rows: list });
+  const { report, net } = TEMPLATE.read({
+    customers: rows({ customer: 'Dallas', demand: 5000, current_site: 'Dallas' }),
+    sites: rows({ site: 'Dallas', capacity: 20000 }, { site: 'Reno', capacity: 9000 }),
+    sources: rows({ source: 'Savannah', supply: 50000 }),
+    rates: rows(
+      { from: 'Dallas', to: 'Dallas', cost_per_unit: 9 },
+      { from: 'Savannah', to: 'Dallas', cost_per_unit: 20 },
+    ),
+    sizes: rows({ site: 'Dallas', size: 'large', capacity: 30000, running_cost: 400000 }),
+  });
+  assert.equal(report.ok, true, JSON.stringify(report.errors));
+  assert.deepEqual(
+    net.nodes.map(n => n.id),
+    ['Dallas', 'DC Dallas', 'Reno', 'Savannah'],
+  );
+  assert.deepEqual(
+    net.rates.map(r => [r.from, r.to]),
+    [
+      ['DC Dallas', 'Dallas'],
+      ['Savannah', 'DC Dallas'],
+    ],
+  );
+  assert.equal(net.sizes[0].site, 'DC Dallas');
 });
