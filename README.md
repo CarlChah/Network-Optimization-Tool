@@ -22,6 +22,7 @@ New to it? Press **Show me around**. Nine short stops let you try each part on a
 | Own, automate or rent? | How to run each site, and from what volume each way pays |
 | Which orders share a truck? | The actual delivery rounds on the map, stop by stop, what they save, and the network planned with them |
 | Will it hold up? | 200 random futures, and what losing any site or source would cost |
+| Do we depend on one country? | What a stop of the largest foreign origin would cost, and whether buying less there, extra stock or neither is the cheapest answer at the risk you expect |
 | What could change the answer? | Every assumption 20% lower and higher, and what sticking to the plan would then cost |
 | What do speed and carbon cost? | The price of each step towards faster or greener delivery |
 | Does it work day to day? | A live run with random orders, late trucks and stock. Take a warehouse down and watch |

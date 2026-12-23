@@ -189,6 +189,30 @@ const CHARTS = (() => {
     refocus();
   }
 
+  /* ---------------- rows of bars in two parts ---------------- */
+  // rows: { label, parts: [a, b], text, tip }; names and colors of the parts are the same in every row
+  function stacked(root, rows, { names, colors, pick }) {
+    const most = Math.max(1e-9, ...rows.map(r => r.parts.reduce((t, v) => t + v, 0)));
+    const refocus = draw(
+      root,
+      `<p class="keys">${names.map((n, i) => `<span><i style="background:${colors[i]}"></i>${escape(n)}</span>`).join('')}</p>` +
+        rows
+          .map(
+            (
+              r,
+              i,
+            ) => `<div class="bar-row${pick ? ' pick' : ''}" data-i="${i}" tabindex="0" ${pick ? 'role="button"' : ''}>
+            <span class="name">${escape(r.label)}</span>
+            <span class="track parts">${r.parts.map((v, j) => (v > 0 ? `<i style="width:${((100 * v) / most).toFixed(1)}%;background:${colors[j]}"></i>` : '')).join('')}</span>
+            <span class="num">${r.text}</span>
+          </div>`,
+          )
+          .join(''),
+    );
+    hover(root, i => rows[i].tip || '', pick && (i => pick(rows[i])));
+    refocus();
+  }
+
   /* ---------------- the year by month ---------------- */
   function year(root, months, bands, current, pick) {
     const [W, H] = size(root);
@@ -553,6 +577,7 @@ const CHARTS = (() => {
     percent,
     curve,
     bars,
+    stacked,
     year,
     columns,
     tradeoff,

@@ -120,6 +120,7 @@ const APP = (() => {
       return ANALYSIS.sensitivity(scenario, plan, options, (r, n, of) => post({ ...r, n, of }));
     if (kind === 'frontier') return ANALYSIS.frontier(scenario, options.kind, post);
     if (kind === 'roadmap') return ANALYSIS.roadmap(scenario, options, (n, of) => post({ n, of }));
+    if (kind === 'sourcing') return ANALYSIS.sourcing(scenario, plan, (r, n, of) => post({ ...r, n, of }));
     if (kind === 'rounds') return ANALYSIS.rounds(scenario, plan, options.stops, (r, n, of) => post({ ...r, n, of }));
     if (kind === 'ways') return ANALYSIS.ways(scenario, plan);
     if (kind === 'why') return ANALYSIS.why(scenario, plan, job.id, (r, n, of) => post({ ...r, n, of }));

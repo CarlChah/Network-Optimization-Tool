@@ -932,6 +932,32 @@ input[type='range']:hover::-webkit-slider-thumb {
   width: 2px;
   background: var(--ink);
 }
+.bar-row .track.parts {
+  display: flex;
+  gap: 2px;
+}
+.bar-row .track.parts i {
+  position: static;
+  border-radius: 0;
+}
+.bar-row .track.parts i:last-child {
+  border-radius: 0 4px 4px 0;
+}
+.keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.keys i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 2px;
+}
 .bar-row .num {
   white-space: nowrap;
 }

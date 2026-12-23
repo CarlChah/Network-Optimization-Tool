@@ -15,6 +15,7 @@ APP.questions = (() => {
     ['ways', 'Own, automate or rent?', 'How to run each site, and from what volume it pays'],
     ['rounds', 'Which orders share a truck?', 'Rounds with several stops, and what they save'],
     ['robust', 'Will it hold up?', '200 random futures, and losing any site or source'],
+    ['source', 'Do we depend on one country?', 'What a stop there would cost, and what it takes to be ready'],
     ['matters', 'What could change the answer?', 'Every assumption 20% lower and higher'],
     ['trade', 'What do speed and carbon cost?', 'The price of faster or greener delivery'],
     ['daily', 'Does it work day to day?', 'A live run with random orders, late trucks and stock'],
@@ -105,6 +106,22 @@ APP.questions = (() => {
   const layout = (body, text, left, right) =>
     (body.innerHTML = `${text}<div class="finding"><div class="plot" data-left>${left || ''}</div><div class="facts" data-right>${right || ''}</div></div>`);
   const plot = body => body.querySelector('[data-left]');
+
+  const stop = { months: 3, every: 10 }; // how long the largest foreign origin stops, and how often
+  const names = new Intl.DisplayNames(['en'], { type: 'region' });
+  function nation(code) {
+    try {
+      return names.of(code) || code;
+    } catch {
+      return code; // a name typed by the user instead of a two-letter code
+    }
+  }
+  const setCountry = cap =>
+    change(
+      cap >= 100 ? 'No limit on buying abroad' : `At most ${cap}% bought in one foreign country`,
+      s => (s.goals.maxCountry = cap),
+      { panels: true },
+    );
 
   let waysOf = null; // the site whose curves are drawn
   let roundsOf = 0; // customers per truck looked at, 0 = what the plan uses
@@ -503,6 +520,92 @@ APP.questions = (() => {
       );
     },
 
+    /* ---- depending on one country ---- */
+    source(body) {
+      const a = APP.ask('sourcing', { kind: 'sourcing' });
+      const r = a.result;
+      if (a.state !== 'done') return (body.innerHTML = progress(a, 'Planning with less from abroad…'));
+      if (!r) return APP.dashboard.show('strategy');
+      if (!r.country)
+        return (body.innerHTML = say(
+          '<b>No. This plan buys nothing abroad.</b> Its sources are all in the country where most of the demand is.',
+        ));
+      const from = nation(r.country);
+      const [free] = r.rows;
+      const now = r.rows.find(x => x.cap === r.now) || free;
+      const short = r.products.filter(p => p.cover < 0.95).sort((x, y) => x.cover - y.cover);
+      const [months, years] = [stop.months, stop.every];
+      const loss = x => (x.month * months) / years; // a year, on average
+      const extra = x => x.cost - free.cost;
+      const ways = [
+        ...r.rows.map(x => ({
+          name: x.cap === 100 ? 'No limit' : x.cap ? `At most ${x.cap}%` : 'Nothing',
+          cap: x.cap,
+          share: x.share,
+          extra: Math.max(0, extra(x)),
+          stop: x.month * months,
+          loss: loss(x),
+        })),
+        {
+          name: `${months} month${months > 1 ? 's' : ''} of extra stock`,
+          share: free.share,
+          extra: r.reserve * months,
+          stop: 0,
+          loss: 0,
+        },
+      ];
+      const total = x => x.extra + x.loss;
+      const best = ways.reduce((x, y) => (total(y) < total(x) ? y : x));
+      const what =
+        best.cap == null
+          ? `keeping ${best.name}`
+          : best.cap
+            ? `buying at most ${best.cap}% there`
+            : 'buying nothing there';
+      const advice =
+        best.cap === 100
+          ? 'At this risk, being ready for it would cost more than it saves.'
+          : `At this risk, <b>${what} is the cheapest answer</b>. It costs ${money(best.extra)} a year and takes the expected loss from ${money(ways[0].loss)} to ${money(best.loss)}.`;
+      const gap = short.length
+        ? ` The other sources can deliver ${short[0].cover < 0.005 ? 'no' : `only ${percent(short[0].cover)} of the`} ${escape(short[0].id)}${short[0].cover < 0.005 ? '' : ' needed'}, so buying less there helps little until ${short[0].cover < 0.005 ? 'one of them can' : 'they can do more'}.`
+        : '';
+      const choice = (key, list, read) =>
+        `<select data-stop="${key}">${list.map(v => `<option value="${v}"${stop[key] === v ? ' selected' : ''}>${read(v)}</option>`).join('')}</select>`;
+      layout(
+        body,
+        say(
+          `<b>${escape(from)} supplies ${percent(r.shares[r.country] || 0)} of what you sell.</b> ${now.month < 1000 ? 'The other sources could take over at once.' : `Every month without it would cost ${money(now.month)}${now.lost > 0.005 ? `, and ${percent(now.lost)} of demand would go unserved` : ''}.`}${gap} ${advice}`,
+          `<div class="knobs"><label>A stop of ${choice('months', [1, 2, 3, 6, 12], v => (v > 1 ? v + ' months' : '1 month'))}</label><label>once every ${choice('every', [2, 3, 5, 10, 20, 50], v => v + ' years')}</label>${short.length ? '<button class="btn small" data-closer>Try a source closer to home</button>' : ''}</div>`,
+        ),
+        '',
+        `<table><thead><tr><th>Bought in ${escape(from)}</th><th class="num">Share</th><th class="num">Costs more a year</th><th class="num">A stop costs</th><th></th></tr></thead><tbody>${ways
+          .map(
+            x =>
+              `<tr${x.cap === r.now ? ' class="now"' : ''}><td>${x.name}</td><td class="num">${percent(x.share)}</td><td class="num">${x.extra < 500 ? '–' : money(x.extra)}</td><td class="num">${x.stop < 500 ? '–' : money(x.stop)}</td><td>${x.cap == null || x.cap === r.now ? '' : `<button class="btn small" data-country="${x.cap}">Use</button>`}</td></tr>`,
+          )
+          .join('')}</tbody></table>
+          <p class="hint">In a stop, only sources the plan already buys from can step in, up to what they can deliver. A lost sale costs $${number({ ...MODEL.GOALS, ...S.scenario.goals }.lostSale)} a unit. Extra stock is priced at what holding it costs, without the space.</p>`,
+      );
+      const left = plot(body);
+      left.innerHTML = '<h3>What each answer costs a year at this risk</h3><div class="plot"></div>';
+      left.classList.add('stack');
+      CHARTS.stacked(
+        left.querySelector('.plot'),
+        ways.map(x => ({
+          ...x,
+          label: x.name,
+          parts: [x.extra, x.loss],
+          text: money(total(x)) + (x === best ? ' ✓' : ''),
+          tip: `<b>${x.name}</b><br>${money(x.extra)} a year for being ready<br>${money(x.loss)} a year lost on average<br>${money(total(x))} together`,
+        })),
+        {
+          names: ['Being ready', 'Expected loss'],
+          colors: [CHARTS.BLUE, CHARTS.ORANGE],
+          pick: x => x.cap != null && x.cap !== r.now && setCountry(x.cap),
+        },
+      );
+    },
+
     /* ---- what matters ---- */
     matters(body) {
       const a = APP.ask('sensitivity', { kind: 'sensitivity', options: {} });
@@ -564,6 +667,8 @@ APP.questions = (() => {
       waysOf = b.dataset.wayOf;
       APP.dashboard.render();
     }
+    if (b.dataset.closer !== undefined) APP.panels.situation('Bring production closer');
+    if (b.dataset.country) setCountry(+b.dataset.country);
     if (b.dataset.stops) {
       const n = +b.dataset.stops;
       roundsOf = n > 1 ? 0 : roundsAsked;
@@ -607,6 +712,10 @@ APP.questions = (() => {
   for (const kind of ['mouseover', 'focusin', 'mouseleave']) $('#dock').addEventListener(kind, point);
   $('#dock').addEventListener('change', e => {
     if (e.target.dataset.rounds !== undefined) return pickRounds(+e.target.value);
+    if (e.target.dataset.stop) {
+      stop[e.target.dataset.stop] = +e.target.value;
+      return APP.dashboard.render();
+    }
     const k = e.target.dataset.long;
     if (!k || e.target.tagName !== 'SELECT') return;
     S.scenario.longTerm[k] = +e.target.value;

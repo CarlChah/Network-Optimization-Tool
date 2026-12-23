@@ -92,6 +92,25 @@ test('why a site is in the plan, or not: the other way round costs more, and say
   }
 });
 
+test('buying less in one country costs more a year, and extra stock is priced at what it costs to hold', () => {
+  const scenario = { net: SAMPLES.templates.growing(), goals: {}, sites: {}, blocked: [], events: [] };
+  const plan = MODEL.solve(scenario);
+  const r = ANALYSIS.sourcing(scenario, plan);
+  assert.equal(r.country, 'CN');
+  assert.equal(r.home, 'US');
+  assert.equal(r.products.find(p => p.id === 'Bulk').cover, 0); // nobody else sells it
+  for (let i = 1; i < r.rows.length; i++) {
+    assert.ok(r.rows[i].cost >= r.rows[i - 1].cost && r.rows[i].month <= r.rows[i - 1].month * 1.001);
+    assert.ok(r.rows[i].most <= r.rows[i].cap / 100 + 1e-6 && r.rows[i].unmet < 1);
+  }
+  const value = Object.fromEntries(scenario.net.products.map(p => [p.id, p.value]));
+  const at = Object.fromEntries(scenario.net.nodes.map(n => [n.id, n.country]));
+  const bought = plan.lanes.filter(l => at[l.from] === 'CN').reduce((t, l) => t + l.qty * value[l.product], 0);
+  close(r.reserve, (bought / 12) * 0.25, 1e-6);
+  const home = ANALYSIS.sourcing(sample(), MODEL.solve(sample()));
+  assert.ok(home.share > 0 && home.country !== home.home);
+});
+
 test('faster and greener plans cost more, step by step', () => {
   for (const kind of ['speed', 'carbon']) {
     const points = ANALYSIS.frontier(sample(), kind);

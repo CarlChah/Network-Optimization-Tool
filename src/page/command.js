@@ -105,6 +105,10 @@
       out.push(goal('automate', 1, 'Let the plan automate sites where it pays'));
     if ((m = /(\d+)\s*(?:stops|customers|drops)\b/.exec(s)) && +m[1] >= 1 && +m[1] <= 8)
       out.push(goal('stops', +m[1], +m[1] > 1 ? `Up to ${m[1]} customers per truck` : 'One customer per truck'));
+    if ((m = /(\d+)\s*%\s*(?:from|in)\s*(?:one|a single|any)\s*(?:foreign )?country/.exec(s)))
+      out.push(
+        goal('maxCountry', Math.min(100, +m[1]), `At most ${Math.min(100, +m[1])}% bought in one foreign country`),
+      );
     if (/^(rounds?|routes?|routing|milk runs?|share trucks?)\b/.test(s))
       out.push({ text: 'Which orders share a truck?', run: () => APP.questions.ask('rounds') });
     if (/^(rent|contract|3pl|outsource)\b/.test(s))

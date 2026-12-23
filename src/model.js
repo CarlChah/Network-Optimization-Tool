@@ -37,6 +37,7 @@ const MODEL = (() => {
     fastDays: 2,
     fastShare: 0, // "fastShare % of demand delivered within fastDays"
     maxShare: 100, // most demand through one site, %
+    maxCountry: 100, // most of what is sold that may be bought in one foreign country, %
     spare: 10, // capacity kept free, %
     // worth of speed and carbon: they steer the plan and are not booked as cost
     dayValue: 0, // $ per unit and day
@@ -95,6 +96,14 @@ const MODEL = (() => {
       ((((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + 2.506628277459239) * q) /
       (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1)
     );
+  }
+
+  // the country with most of the demand; everything bought elsewhere comes from abroad
+  function homeOf(net) {
+    const at = Object.fromEntries(net.nodes.map(n => [n.id, n.country || '']));
+    const by = {};
+    for (const d of net.demand) by[at[d.customer]] = (by[at[d.customer]] || 0) + (+d.qty || 0);
+    return Object.keys(by).reduce((a, b) => (by[b] > (by[a] || 0) ? b : a), '');
   }
 
   /* ---------------- events ---------------- */
@@ -531,6 +540,7 @@ const MODEL = (() => {
       stock,
       month,
       late: customers.filter(j => late[j]),
+      home: homeOf(net),
       weeks: WEEKS,
       running: running.map(s => s.id),
       order,
@@ -713,6 +723,17 @@ const MODEL = (() => {
     const count = sites.map(s => [s.y, 1]);
     if (free && goals.maxSites) P.addRow(count, '<', Math.max(goals.maxSites, must), 'max_sites');
     if (free && goals.minSites) P.addRow(count, '>', Math.min(goals.minSites, running.length), 'min_sites');
+    if (goals.maxCountry < 100) {
+      const bought = [...inbound, ...outbound.filter(a => a.kind === 'direct')];
+      for (const [country, list] of Object.entries(group(bought, a => D.N[a.from].country || '')))
+        if (country && country !== D.home)
+          P.addRow(
+            list.map(a => [a.x, 1]),
+            '<',
+            (total * goals.maxCountry) / 100,
+            `country[${country}]`,
+          );
+    }
     if (goals.fastShare > 0 && outbound.length) {
       const short = P.addVar({ obj: MISSED_TARGET_COST, name: 'short_of_target' });
       P.addRow(
@@ -1074,6 +1095,19 @@ const MODEL = (() => {
             `no site may carry more than ${goals.maxShare}% of demand, which needs at least ${Math.ceil(100 / goals.maxShare)} sites`,
           );
       }
+      if (goals.maxCountry < 100) {
+        const at = i => D.N[i].country || '';
+        const most = {}; // what every foreign country can deliver, up to the limit
+        for (const s of sources) {
+          const have = sum(products, k => supply[key(s.id, k)] || 0);
+          if (at(s.id) && at(s.id) !== D.home) most[at(s.id)] = (most[at(s.id)] || 0) + have;
+        }
+        const cap = (plan.demand * goals.maxCountry) / 100;
+        if (Object.values(most).some(v => v > cap))
+          why.push(
+            `no foreign country may supply more than ${goals.maxCountry}%, and the other sources cannot make up for it`,
+          );
+      }
       const promised = customers.filter(j => plan.customers[j].late && plan.customers[j].demand > 0);
       if (promised.length)
         why.push(
@@ -1266,6 +1300,7 @@ const MODEL = (() => {
     sizesOf,
     stateOf,
     normalQuantile,
+    homeOf,
   };
 })();
 if (typeof module !== 'undefined') module.exports = MODEL;

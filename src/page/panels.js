@@ -27,6 +27,15 @@ APP.panels = (() => {
       v => (v >= 100 ? 'no limit' : v + '%'),
       'Spreads the risk of losing a site.',
     ],
+    [
+      'maxCountry',
+      'Most bought in one foreign country',
+      0,
+      100,
+      5,
+      v => (v >= 100 ? 'no limit' : v + '%'),
+      'Spreads the risk of a trade war or a closed port.',
+    ],
     ['spare', 'Capacity kept free', 0, 50, 5, v => v + '%', 'Room for busy months and growth.'],
     ['carbonPrice', 'Carbon price', 0, 600, 20, v => off(v, `$${v} a tonne`), 'Steers the plan; not booked as a cost.'],
     [
@@ -105,7 +114,17 @@ APP.panels = (() => {
     ['Low carbon', 'Pays up to $400 to avoid a tonne of CO₂', { carbonPrice: 400 }],
     ['Low risk', 'No site carries more than 25%, a quarter stays free', { maxShare: 25, spare: 25 }],
   ];
-  const STEERING = ['minSites', 'maxSites', 'fastDays', 'fastShare', 'dayValue', 'carbonPrice', 'maxShare', 'spare'];
+  const STEERING = [
+    'minSites',
+    'maxSites',
+    'fastDays',
+    'fastShare',
+    'dayValue',
+    'carbonPrice',
+    'maxShare',
+    'maxCountry',
+    'spare',
+  ];
   const isStyle = set => STEERING.every(k => goals()[k] === (set[k] ?? MODEL.GOALS[k]));
   const styleName = () => (STYLES.find(([, , set]) => isStyle(set)) || ['My mix'])[0];
   const setStyle = name => {

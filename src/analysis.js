@@ -11,6 +11,9 @@ const ANALYSIS = (() => {
   const quick = { rounds: 1, timeLimit: 3000 };
   const withGoals = (scenario, more) => ({ ...scenario, goals: { ...M.GOALS, ...scenario.goals, ...more } });
 
+  // rules for a normal year that nobody keeps to while a site or a source is down
+  const EMERGENCY = { maxShare: 100, maxCountry: 100 };
+
   // repeatable random numbers: the same seed always gives the same futures
   function random(seed) {
     let a = seed >>> 0;
@@ -234,8 +237,9 @@ const ANALYSIS = (() => {
     for (let run = 0; run < o.count; run++) {
       const overall = rnd.factor(o.demand / 100);
       const local = Object.fromEntries(customers.map(id => [id, rnd.factor(o.local / 100)]));
-      const goals = { ...base.goals, freight: base.goals.freight * rnd.factor(o.freight / 100) };
+      const freight = base.goals.freight * rnd.factor(o.freight / 100);
       const down = places.filter(() => rnd.uniform() < o.outage / 100);
+      const goals = { ...base.goals, freight, ...(down.length && EMERGENCY) };
       const net = {
         ...scenario.net,
         demand: scenario.net.demand.map(d => ({ ...d, qty: (+d.qty || 0) * overall * (local[d.customer] || 1) })),
@@ -294,7 +298,7 @@ const ANALYSIS = (() => {
         ...(scenario.events || []),
         { kind: 'outage', target: t.id, size: 100, from: 1, to: 12, on: true },
       ];
-      const p = M.solve({ ...base, events }, { fixed, rounds: 1 });
+      const p = M.solve(withGoals({ ...base, events }, EMERGENCY), { fixed, rounds: 1 });
       rows.push({
         ...t,
         share:
@@ -714,6 +718,78 @@ const ANALYSIS = (() => {
     return result;
   }
 
+  /* ---------------- depending on one country ---------------- */
+  // What it costs to buy less in the foreign country that supplies most, and what a stop there would then do. Only the
+  // sources a plan already buys from can step in: finding a new one takes longer than most stops last.
+  function sourcing(scenario, plan, each) {
+    const N = Object.fromEntries(scenario.net.nodes.map(n => [n.id, n]));
+    const home = M.homeOf(scenario.net);
+    const free = goal(scenario, 'maxCountry') < 100 ? M.solve(withGoals(scenario, { maxCountry: 100 }), quick) : plan;
+    if (!free.lanes) return null;
+    const bought = p => {
+      const by = {};
+      for (const [id, s] of Object.entries(p.sources))
+        if (s.used) by[N[id].country || ''] = (by[N[id].country || ''] || 0) + s.units / Math.max(1, p.served);
+      return by;
+    };
+    const abroad = Object.entries(bought(free))
+      .filter(([c]) => c && c !== home)
+      .sort((a, b) => b[1] - a[1]);
+    const [country, share] = abroad[0] || ['', 0];
+    const result = { home, country, share, shares: bought(plan), now: goal(scenario, 'maxCountry'), rows: [] };
+    if (!country) return result;
+    // what the other countries could deliver of every product, against what is wanted
+    const wanted = {};
+    const elsewhere = {};
+    for (const d of scenario.net.demand) wanted[d.product] = (wanted[d.product] || 0) + (+d.qty || 0);
+    for (const s of scenario.net.supply)
+      if (N[s.supplier] && N[s.supplier].country !== country && (scenario.sites || {})[s.supplier] !== 'closed')
+        elsewhere[s.product] = (elsewhere[s.product] || 0) + (+s.qty || 0);
+    const grown = goal(scenario, 'demand');
+    result.products = Object.keys(wanted)
+      .filter(k => wanted[k] > 0)
+      .map(id => ({ id, cover: Math.min(1, (elsewhere[id] || 0) / (wanted[id] * grown)) }));
+    // extra stock is the other way through a stop: what it costs a year to keep a month of these goods in reserve
+    const value = Object.fromEntries(scenario.net.products.map(p => [p.id, +p.value || 0]));
+    const month = p =>
+      sum(
+        p.lanes.filter(l => l.kind !== 'out' && N[l.from].country === country),
+        l => l.qty * value[l.product],
+      ) / 12;
+    result.reserve = (month(free) * goal(scenario, 'holding')) / 100;
+    const stopped = scenario.net.nodes
+      .filter(n => n.type === 'S' && n.country === country)
+      .map(n => ({ kind: 'outage', target: n.id, size: 100, from: 1, to: 12, on: true }));
+    const steps = [100, 80, 70, 60, 50, 40, 30, 20, 10, 0].filter(cap => cap === 100 || cap < share * 100 - 1);
+    steps.forEach((cap, i) => {
+      const s = withGoals(scenario, { maxCountry: cap });
+      const p = cap === 100 ? free : cap === result.now ? plan : M.solve(s, quick);
+      if (!p.lanes) return;
+      const fixed = M.keep(p);
+      const calm = withGoals(s, { spare: 0, single: 0 });
+      const normal = M.solve(calm, { fixed, rounds: 1 });
+      const events = [...(scenario.events || []), ...stopped];
+      const stop = M.solve(withGoals({ ...calm, events }, EMERGENCY), { fixed, rounds: 1 });
+      const row = {
+        cap,
+        cost: p.cost,
+        unmet: p.unmet,
+        share: bought(p)[country] || 0,
+        most: Math.max(0, ...Object.entries(bought(p)).map(([c, v]) => (c && c !== home ? v : 0))),
+        month: Math.max(0, stop.cost - normal.cost) / 12, // what a month without that country costs
+        lost: Math.max(0, stop.unmet - normal.unmet) / Math.max(1, stop.demand),
+        open: p.open,
+        sources: Object.keys(p.sources).filter(id => p.sources[id].used),
+      };
+      // a tighter limit that changes nothing, or that leaves orders undelivered in a normal year, is not worth a line
+      if (row.unmet > free.unmet + p.demand * 1e-4) return;
+      const last = result.rows[result.rows.length - 1];
+      if (!last || Math.abs(last.cost - row.cost) > free.cost * 1e-6) result.rows.push(row);
+      if (each) each(result, i + 1, steps.length);
+    });
+    return result;
+  }
+
   /* ---------------- which orders share a truck? ---------------- */
   // The best network for every number of customers a truck may visit, and the actual rounds for one of them.
   function rounds(scenario, plan, most, each) {
@@ -849,6 +925,7 @@ const ANALYSIS = (() => {
     frontier,
     roadmap,
     ROADMAP,
+    sourcing,
     rounds,
     ways,
     why,

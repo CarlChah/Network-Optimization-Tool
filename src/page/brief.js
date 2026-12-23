@@ -26,6 +26,7 @@ APP.brief = (() => {
       G.maxSites && G.minSites !== G.maxSites && `at most ${count(G.maxSites, 'site')}`,
       G.fastShare && `${G.fastShare}% of demand within ${G.fastDays} days`,
       G.maxShare < 100 && `at most ${G.maxShare}% of demand through one site`,
+      G.maxCountry < 100 && `at most ${G.maxCountry}% bought in one foreign country`,
       G.spare && `${G.spare}% of capacity kept free`,
       G.single && 'one site per customer',
       G.direct && `up to ${G.direct}% shipped directly from the sources`,
