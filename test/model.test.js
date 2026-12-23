@@ -158,6 +158,19 @@ test('contracts, promises and agreed rates are kept', () => {
   close(MODEL.solve(quoted).lanes.find(l => l.from === lane.from && l.to === lane.to).freight, 1, 1e-9);
 });
 
+test('holes in the numbers count as zero and spoil nothing else', () => {
+  const scenario = sample();
+  const full = MODEL.solve(scenario);
+  const [gone] = scenario.net.demand;
+  const lost = gone.qty;
+  gone.qty = undefined;
+  scenario.net.supply[0].qty = '';
+  const plan = MODEL.solve(scenario);
+  assert.equal(plan.status, 'optimal');
+  close(plan.demand, full.demand - lost);
+  assert.ok(Number.isFinite(plan.cost));
+});
+
 test('events change the period they cover', () => {
   const base = MODEL.solve(sample());
   const site = base.open[0];

@@ -237,7 +237,7 @@ const ANALYSIS = (() => {
       const down = places.filter(() => rnd.uniform() < o.outage / 100);
       const net = {
         ...scenario.net,
-        demand: scenario.net.demand.map(d => ({ ...d, qty: d.qty * overall * (local[d.customer] || 1) })),
+        demand: scenario.net.demand.map(d => ({ ...d, qty: (+d.qty || 0) * overall * (local[d.customer] || 1) })),
       };
       const events = [
         ...(scenario.events || []),
@@ -535,7 +535,7 @@ const ANALYSIS = (() => {
     const room = sites =>
       sum(Object.entries(sites), ([id, size]) => (sizes(id).find(s => s.name === size) || sizes(id)[0]).capacity);
     const load =
-      sum(net.demand, d => d.qty * (+(net.products.find(p => p.id === d.product) || {}).capacity_use || 1)) *
+      sum(net.demand, d => (+d.qty || 0) * (+(net.products.find(p => p.id === d.product) || {}).capacity_use || 1)) *
       goal(scenario, 'demand');
     const runs = Array.from({ length: o.years }, () => new Map());
     let done = 0;

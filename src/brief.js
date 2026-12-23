@@ -119,12 +119,12 @@ const BRIEF = (() => {
     y += mapH + 36;
 
     // where the money changes
-    if (today) {
-      const rows = plan.terms
-        .map(t => [t.label, t.cost - (today.terms.find(x => x.label === t.label) || { cost: 0 }).cost, t.cost])
-        .filter(r => Math.abs(r[1]) > Math.max(500, plan.cost * 2e-4))
-        .sort((a, b) => a[1] - b[1])
-        .slice(0, 9);
+    const rows = (today ? plan.terms : [])
+      .map(t => [t.label, t.cost - (today.terms.find(x => x.label === t.label) || { cost: 0 }).cost, t.cost])
+      .filter(r => Math.abs(r[1]) > Math.max(500, plan.cost * 2e-4))
+      .sort((a, b) => a[1] - b[1])
+      .slice(0, 9);
+    if (rows.length) {
       heading(LEFT, y, saving > 0 ? 'Where the saving comes from' : 'What changes in the cost');
       p.text(right, y, 'change a year, and the cost under the plan', { size: 8, color: SOFT, align: 'right' });
       y += 9;
@@ -269,7 +269,7 @@ const BRIEF = (() => {
           ? `Keeping this plan would cost up to ${money(Math.max(...turns.flatMap(x => [x.low.stick, x.high.stick])))} a year if ${turns.length === 1 ? 'that turns' : 'those turn'} out ${s.by}% different.`
           : `With any of these assumptions ${s.by}% lower or higher, keeping it stays within 0.1% of the best.`,
       ]);
-      const most = Math.max(...rows.map(x => x.swing));
+      const most = Math.max(1, ...rows.map(x => x.swing));
       const x0 = LEFT + 128;
       const zero = (x0 + right) / 2;
       const reach = (right - x0) / 2 - 46;

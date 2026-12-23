@@ -258,7 +258,7 @@ const MODEL = (() => {
     for (const d of net.demand)
       if (N[d.customer] && P[d.product]) {
         const at = key(d.customer, d.product);
-        const base = d.qty * goals.demand;
+        const base = (+d.qty || 0) * goals.demand;
         demand[at] = (demand[at] || 0) + base * C.demand(d.customer) * period * season;
         yearly[d.customer] = (yearly[d.customer] || 0) + base * use(d.product);
       }
@@ -293,7 +293,7 @@ const MODEL = (() => {
       if (N[s.supplier] && P[s.product] && buys.has(s.supplier)) {
         const at = key(s.supplier, s.product);
         // sources can run up to 25% above their average month
-        supply[at] = (supply[at] || 0) + s.qty * C.output(s.supplier) * period * (month ? 1.25 : 1);
+        supply[at] = (supply[at] || 0) + (+s.qty || 0) * C.output(s.supplier) * period * (month ? 1.25 : 1);
         cost[at] = s.purchase_price != null && s.purchase_price !== '' ? +s.purchase_price : value(s.product);
         cheapest[s.product] = Math.min(cheapest[s.product] ?? Infinity, cost[at]);
       }

@@ -3302,7 +3302,7 @@ const MODEL = (() => {
     for (const d of net.demand)
       if (N[d.customer] && P[d.product]) {
         const at = key(d.customer, d.product);
-        const base = d.qty * goals.demand;
+        const base = (+d.qty || 0) * goals.demand;
         demand[at] = (demand[at] || 0) + base * C.demand(d.customer) * period * season;
         yearly[d.customer] = (yearly[d.customer] || 0) + base * use(d.product);
       }
@@ -3337,7 +3337,7 @@ const MODEL = (() => {
       if (N[s.supplier] && P[s.product] && buys.has(s.supplier)) {
         const at = key(s.supplier, s.product);
         // sources can run up to 25% above their average month
-        supply[at] = (supply[at] || 0) + s.qty * C.output(s.supplier) * period * (month ? 1.25 : 1);
+        supply[at] = (supply[at] || 0) + (+s.qty || 0) * C.output(s.supplier) * period * (month ? 1.25 : 1);
         cost[at] = s.purchase_price != null && s.purchase_price !== '' ? +s.purchase_price : value(s.product);
         cheapest[s.product] = Math.min(cheapest[s.product] ?? Infinity, cost[at]);
       }
@@ -4402,7 +4402,7 @@ const ANALYSIS = (() => {
       const down = places.filter(() => rnd.uniform() < o.outage / 100);
       const net = {
         ...scenario.net,
-        demand: scenario.net.demand.map(d => ({ ...d, qty: d.qty * overall * (local[d.customer] || 1) })),
+        demand: scenario.net.demand.map(d => ({ ...d, qty: (+d.qty || 0) * overall * (local[d.customer] || 1) })),
       };
       const events = [
         ...(scenario.events || []),
@@ -4700,7 +4700,7 @@ const ANALYSIS = (() => {
     const room = sites =>
       sum(Object.entries(sites), ([id, size]) => (sizes(id).find(s => s.name === size) || sizes(id)[0]).capacity);
     const load =
-      sum(net.demand, d => d.qty * (+(net.products.find(p => p.id === d.product) || {}).capacity_use || 1)) *
+      sum(net.demand, d => (+d.qty || 0) * (+(net.products.find(p => p.id === d.product) || {}).capacity_use || 1)) *
       goal(scenario, 'demand');
     const runs = Array.from({ length: o.years }, () => new Map());
     let done = 0;
@@ -8695,12 +8695,12 @@ const BRIEF = (() => {
     y += mapH + 36;
 
     // where the money changes
-    if (today) {
-      const rows = plan.terms
-        .map(t => [t.label, t.cost - (today.terms.find(x => x.label === t.label) || { cost: 0 }).cost, t.cost])
-        .filter(r => Math.abs(r[1]) > Math.max(500, plan.cost * 2e-4))
-        .sort((a, b) => a[1] - b[1])
-        .slice(0, 9);
+    const rows = (today ? plan.terms : [])
+      .map(t => [t.label, t.cost - (today.terms.find(x => x.label === t.label) || { cost: 0 }).cost, t.cost])
+      .filter(r => Math.abs(r[1]) > Math.max(500, plan.cost * 2e-4))
+      .sort((a, b) => a[1] - b[1])
+      .slice(0, 9);
+    if (rows.length) {
       heading(LEFT, y, saving > 0 ? 'Where the saving comes from' : 'What changes in the cost');
       p.text(right, y, 'change a year, and the cost under the plan', { size: 8, color: SOFT, align: 'right' });
       y += 9;
@@ -8845,7 +8845,7 @@ const BRIEF = (() => {
           ? `Keeping this plan would cost up to ${money(Math.max(...turns.flatMap(x => [x.low.stick, x.high.stick])))} a year if ${turns.length === 1 ? 'that turns' : 'those turn'} out ${s.by}% different.`
           : `With any of these assumptions ${s.by}% lower or higher, keeping it stays within 0.1% of the best.`,
       ]);
-      const most = Math.max(...rows.map(x => x.swing));
+      const most = Math.max(1, ...rows.map(x => x.swing));
       const x0 = LEFT + 128;
       const zero = (x0 + right) / 2;
       const reach = (right - x0) / 2 - 46;
