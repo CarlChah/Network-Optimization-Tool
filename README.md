@@ -52,7 +52,7 @@ It is one mixed-integer program that picks the sites, their size, the sources an
 ## How far to trust it
 
 - The solver is written from scratch in JavaScript: a bounded simplex with branch and bound. It proves its plan is within 0.01% of the best possible, or shows the gap that is left.
-- One test compares the chosen sites with every possible combination. Random networks were also solved with [HiGHS](https://highs.dev), an established open-source solver, and came out the same to within 0.1%.
+- One test compares the chosen sites with every possible combination. Random networks were also solved with [HiGHS](https://highs.dev), an established open-source solver: every plan this tool calls proven came out the same there.
 - The live run is a separate day-by-day simulation with random orders and delays, so it checks the plan instead of repeating it. On the sample networks about 95% of units arrive on time, with stock close to what the plan expects.
 - Distances are straight lines times 1.2, not road routes.
 - The sample networks are made up. Truck costs start from the American Transportation Research Institute's cost per mile, and emissions from the US EPA's SmartWay factors. All of it can be edited.

@@ -10595,7 +10595,11 @@ APP.data = (() => {
   let perVehicle = 26;
 
   /* ---------------- files out ---------------- */
-  function save(name, blob) {
+  // a page shown inside Claude may not start downloads itself: there the viewer offers the file
+  const viewer = window.claude && window.claude.use ? window.claude.use('downloads') : null;
+  async function save(name, blob) {
+    const offer = viewer && (await viewer);
+    if (offer) return offer.save({ filename: name, data: blob }).catch(() => {}); // declined
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = name;
