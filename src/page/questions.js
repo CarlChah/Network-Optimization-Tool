@@ -32,6 +32,7 @@ APP.questions = (() => {
     if (!ready() && id !== 'where') return;
     if (APP.live.on() && id !== 'daily') APP.live.stop();
     place.map.ghosts([]);
+    showYear(0);
     mark(id);
     if (id === 'best') return APP.dashboard.show('strategy');
     if (id === 'daily') return APP.live.begin();
@@ -41,6 +42,42 @@ APP.questions = (() => {
     const b = e.target.closest('[data-q]');
     if (b) askQuestion(b.dataset.q);
   });
+
+  /* ---------------- the years of the long-term plan, on the map ---------------- */
+  let year = 0;
+  let playing = 0;
+  function showYear(n) {
+    const a = n && APP.answerTo('roadmap');
+    const step = a && a.state === 'done' && a.result && a.result.steps[n - 1];
+    year = step ? n : 0;
+    if (!step) stopPlaying();
+    const sites = step && Object.keys(step.sites).length;
+    place.look(
+      step && step.plan,
+      step && `<span><b>Year ${n}</b>, ${count(sites, 'site')}, ${money(step.run)} to run</span>`,
+    );
+    for (const c of document.querySelectorAll('[data-year]')) c.setAttribute('aria-pressed', +c.dataset.year === year);
+  }
+  function stopPlaying() {
+    clearInterval(playing);
+    playing = 0;
+    const b = $('#playYears');
+    if (b) b.textContent = '▶ Play the years';
+  }
+  function play() {
+    if (playing) return stopPlaying();
+    showYear(1);
+    $('#playYears').textContent = 'Pause';
+    playing = setInterval(() => (year && year < S.scenario.longTerm.years ? showYear(year + 1) : stopPlaying()), 1800);
+  }
+  $('#dock').addEventListener('click', e => {
+    if (e.target.id === 'playYears') play();
+    const card = e.target.closest('[data-year]');
+    if (!card) return;
+    stopPlaying();
+    showYear(+card.dataset.year === year ? 0 : +card.dataset.year);
+  });
+  APP.on('look', () => showYear(0));
 
   /* ---------------- pieces ---------------- */
   const say = (text, more = '') => `<p class="say">${text}</p>${more}`;
@@ -145,14 +182,14 @@ APP.questions = (() => {
           ? `Nothing needs to change until year ${all[0][2]}.`
           : 'Today’s sites stay the right ones.';
       const high = Math.max(...r.steps.map(s => s.run));
-      const year = s => {
+      const card = s => {
         const line = (list, tone, what) =>
           list.map(id => `<li><em class="${tone}">${what}</em> ${escape(short(id))}</li>`).join('');
         const moves =
           line(s.opened, 'open', 'Open') + line(s.extended, 'open', 'Extend') + line(s.closed, 'close', 'Close');
-        return `<div class="year-card"><h4>Year ${s.year}</h4><ul class="moves">${moves || '<li class="hint">No moves</li>'}</ul>
+        return `<button class="year-card" data-year="${s.year}" aria-pressed="${s.year === year}" title="Show year ${s.year} on the map"><h4>Year ${s.year}</h4><ul class="moves">${moves || '<li class="hint">No moves</li>'}</ul>
           <div class="mini"><i style="height:${((100 * s.run) / high).toFixed(0)}%"></i></div>
-          <dl><dt>Running</dt><dd>${money(s.run)}</dd><dt>Investment</dt><dd>${s.cost ? money(s.cost) : '–'}</dd><dt>Sites</dt><dd>${Object.keys(s.sites).length}, ${percent(s.used)} full</dd>${s.unmet > 1 ? `<dt class="worse">Not delivered</dt><dd class="worse">${number(s.unmet)}</dd>` : ''}</dl></div>`;
+          <dl><dt>Running</dt><dd>${money(s.run)}</dd><dt>Investment</dt><dd>${s.cost ? money(s.cost) : '–'}</dd><dt>Sites</dt><dd>${Object.keys(s.sites).length}, ${percent(s.used)} full</dd>${s.unmet > 1 ? `<dt class="worse">Not delivered</dt><dd class="worse">${number(s.unmet)}</dd>` : ''}</dl></button>`;
       };
       const knobs = [
         ['growth', 'Growth a year', [-5, 0, 3, 5, 10, 15, 20, 30], '%'],
@@ -170,9 +207,9 @@ APP.questions = (() => {
       body.innerHTML =
         say(
           `<b>${start}</b> ${all.length ? `${count(all.length, 'move')} over ${o.years} years, ${money(invest)} invested.` : ''} ${r.stay ? (saves > 0 ? `Worth ${money(saves)} in today’s money against keeping today’s sites${r.stay.unmet ? `, which would leave ${percent(r.stay.unmet)} of demand undelivered` : ''}.` : '') : ''} ${r.once.total < r.total - 1e4 ? `Doing everything in year 1 would gain ${money(r.total - r.once.total)} more, if you can handle it.` : r.once.total > r.total + 1e4 ? `Spreading the moves out beats doing everything in year 1 by ${money(r.once.total - r.total)}.` : ''}`,
-          `<div class="knobs">${knobs.join('')}</div>`,
+          `<div class="knobs"><button class="btn small" id="playYears">▶ Play the years</button>${knobs.join('')}</div>`,
         ) +
-        `<div class="years">${r.steps.map(year).join('')}</div><p class="hint">Demand grows ${o.growth}% and costs ${o.inflation}% a year; future money is discounted at ${o.discount}%. Capacity kept free: ${APP.goals().spare}%. Change these in Setup.</p>`;
+        `<div class="years">${r.steps.map(card).join('')}</div><p class="hint">Demand grows ${o.growth}% and costs ${o.inflation}% a year; future money is discounted at ${o.discount}%. Capacity kept free: ${APP.goals().spare}%. Change these in Setup.</p>`;
     },
 
     /* ---- robust ---- */
@@ -189,7 +226,9 @@ APP.questions = (() => {
       const text =
         calmest === plan
           ? '<b>Yes. This plan also has the mildest bad years of the networks tested.</b>'
-          : `<b>Mostly. ${escape(calmest.name)} would soften the worst years by ${money(plan.worst - calmest.worst)}</b>, for ${money(Math.max(0, calmest.mean - plan.mean))} more on average.`;
+          : calmest.mean > plan.mean
+            ? `<b>Mostly. ${escape(calmest.name)} would soften the worst years by ${money(plan.worst - calmest.worst)}</b>, for ${money(calmest.mean - plan.mean)} more on average.`
+            : `<b>Not as well as it could. ${escape(calmest.name)} would soften the worst years by ${money(plan.worst - calmest.worst)}</b> and cost ${money(plan.mean - calmest.mean)} less on average, because an ordinary year leaves this plan little room.`;
       layout(
         body,
         say(
@@ -291,10 +330,12 @@ APP.questions = (() => {
   APP.on('answer', refresh);
   APP.on('curve', () => current === 'count' && refresh());
   APP.on('long', () => {
+    showYear(0);
     if (current !== 'when' || !APP.dashboard.isSpecial() || !ready()) return;
     APP.ask('roadmap', { kind: 'roadmap', options: { ...S.scenario.longTerm } }, { again: true });
     refresh();
   });
+  APP.on('leave', () => showYear(0));
   APP.on('leave', () => mark(APP.dashboard.isSpecial() ? current : S.view === 'strategy' ? 'best' : null));
   APP.on('load', () => mark('best'));
   mark('best');

@@ -191,11 +191,14 @@ APP.place = (() => {
     map.setNodes(nodes, S.scenario.blocked);
   }
 
+  let looking = null;
+  const seen = () => (looking ? looking.plan : shown()); // the plan on the map
+
   /* ---------------- coloring the customers ---------------- */
   const DAY_STEPS = ['up to 1 day', '1 to 2', '2 to 3', '3 to 4', 'over 4 days'];
   function paint() {
     const by = $('#paint').value;
-    const p = shown();
+    const p = seen();
     if (!by || !p) {
       map.paint(null);
       return null;
@@ -240,7 +243,7 @@ APP.place = (() => {
   function about(n) {
     const live = APP.live && APP.live.about(n);
     if (live) return live;
-    const p = shown();
+    const p = seen();
     const u = escape(unit());
     if (n.type === 'C') {
       const c = p && p.customers[n.id];
@@ -277,7 +280,7 @@ APP.place = (() => {
       : 'Not used: the plan is better without it';
   }
   function aboutLane(key) {
-    const p = shown();
+    const p = seen();
     const rows = p ? p.lanes.filter(l => l.from + '|' + l.to === key) : [];
     if (!rows.length) return S.scenario.blocked.includes(key) ? 'Closed by you' : 'Not used in this plan';
     const q = sum(rows, l => l.qty);
@@ -471,17 +474,30 @@ APP.place = (() => {
     map.fit();
   });
   function refresh() {
-    map.setPlan(shown());
+    map.setPlan(seen());
     sync();
     renderLegend();
     liveInspector();
   }
-  APP.on('plan', refresh);
+  // show another plan on the map for a while, such as a year of the long-term plan
+  function look(plan, text) {
+    if (!plan && !looking) return;
+    looking = plan ? { plan } : null;
+    $('#looking').hidden = !plan;
+    $('#looking').innerHTML = plan ? `${text}<button class="btn small" data-back>Back to the best plan</button>` : '';
+    refresh();
+  }
+  $('#looking').addEventListener('click', e => e.target.dataset.back !== undefined && APP.emit('look', null));
+  APP.on('plan', () => {
+    look(null);
+    refresh();
+  });
   APP.on('month', refresh);
   setTool('move');
 
   return {
     map,
+    look,
     add,
     addAt: add,
     remove,

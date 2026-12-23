@@ -573,6 +573,7 @@ const ANALYSIS = (() => {
       total: best.cost,
       steps: best.steps.map(({ plan, ...s }) => ({
         ...s,
+        plan,
         demand: plan.demand,
         unmet: plan.unmet,
         days: plan.days,
