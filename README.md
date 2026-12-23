@@ -62,6 +62,8 @@ It is one mixed-integer program that picks the sites, their size, how each one i
 - **Three ways to run a site:** your own building, the same building automated (more investment, less labor per unit), or a contract warehouse (a small yearly fee, a price per unit, nothing to build). The plan can mix them, and shows from what volume each one pays.
 - **Scope:** redesign everything, only add sites, or only consolidate the ones you have.
 
+![Customers who share a truck, stop by stop, and what that saves](docs/rounds.jpg)
+
 ![Five years of moves with their investment](docs/roadmap.jpg)
 
 ## How far to trust it
