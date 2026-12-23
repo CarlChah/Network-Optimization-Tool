@@ -14346,9 +14346,11 @@ APP.tour = (() => {
   const isSite = id => !!id && !!facility(id);
   // the warehouse the tour talks about: the selected one, or else the busiest new one
   const aSite = () => {
-    if (isSite(S.selected) && S.plan.sites[S.selected].open) return S.selected;
-    const by = [...S.plan.open].sort((a, b) => S.plan.sites[b].units - S.plan.sites[a].units);
-    return by.find(id => !S.plan.sites[id].existing) || by[0] || S.scenario.net.facilities[0].id;
+    const { sites = {}, open = [] } = S.plan || {};
+    if (isSite(S.selected) && sites[S.selected] && sites[S.selected].open) return S.selected;
+    const by = open.filter(isSite).sort((a, b) => sites[b].units - sites[a].units);
+    const any = S.scenario.net.facilities[0];
+    return by.find(id => !sites[id].existing) || by[0] || (any ? any.id : null);
   };
   const told = () => escape(S.told || 'The plan was worked out again.');
 
@@ -14368,7 +14370,8 @@ APP.tour = (() => {
       show: () => place.select(aSite()),
       done: () => isSite(S.selected),
       after() {
-        const s = S.plan.sites[S.selected];
+        if (!isSite(S.selected)) return 'A click opens its card, with its costs and size. You can change them there.';
+        const s = S.plan && S.plan.sites && S.plan.sites[S.selected];
         const name = escape(short(S.selected));
         return s && s.open
           ? `${name} handles ${number(s.units)} ${escape(unit())} a year and is ${percent(s.used)} full. Its costs and size are in the card, and you can change them there. “Why?” shows what the plan would cost without it.`
@@ -14381,7 +14384,7 @@ APP.tour = (() => {
       go: () => place.select(aSite()),
       text: () =>
         'You know things the model does not, such as a lease you cannot leave. Keep a warehouse open or close it, and the plan is worked out around your decision.',
-      task: () => `Press “Close” for ${escape(short(S.selected || aSite()))}.`,
+      task: () => `Press “Close” for ${escape(short(S.selected || aSite() || 'a warehouse'))}.`,
       show() {
         const id = aSite();
         place.setMode(id, 'closed');
@@ -14549,11 +14552,13 @@ APP.tour = (() => {
   }
   function begin() {
     if (at >= 0) return;
-    waiting = !ready();
+    const { facilities, nodes } = S.scenario.net;
+    const bare = !facilities.length || !nodes.some(n => n.type === 'C');
+    waiting = bare || !ready();
     if (waiting) {
       home ||= clone(S.scenario);
       // an empty map has nothing to show, so borrow a network for the tour
-      if (!S.scenario.net.facilities.length || !S.scenario.net.nodes.some(n => n.type === 'C')) {
+      if (bare) {
         moving = true;
         APP.load(APP.fresh(SAMPLES.templates.northAmerica()), 'A network to look around in');
         moving = false;
