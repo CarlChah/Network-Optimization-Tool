@@ -15,8 +15,10 @@ APP.start = (() => {
       <header><div><h2 class="big">Design a distribution network</h2><p>Which warehouses to run, where the next one goes, and when. Three choices to start; everything can change later.</p></div>${S.first ? '' : '<button class="x" data-close aria-label="Close">×</button>'}</header>
       <h3><i>1</i> The network</h3>
       <div class="nets">${SAMPLES.list.map(s => tile(s.id, s.name, s.text, `<canvas data-preview="${s.id}"></canvas>`)).join('')}
-        ${tile('own', 'Your own data', 'Excel or CSV. See what is needed first.', '<div class="glyph"><svg viewBox="0 0 48 48" width="42" height="42" fill="none" stroke="currentColor" stroke-width="2"><path d="M24 32V10m0 0l-8 8m8-8l8 8M10 30v8h28v-8"/></svg></div>')}
-        ${tile('blank', 'Empty map', 'Click your sites and customers onto it.', '<div class="glyph"><svg viewBox="0 0 48 48" width="42" height="42" fill="none" stroke="currentColor" stroke-width="2"><path d="M24 12v24M12 24h24"/></svg></div>')}</div>
+      </div>
+      <div class="nets own">
+        ${tile('own', 'Your own data', 'Excel or CSV. See what is needed first.', '<div class="glyph"><svg viewBox="0 0 48 48" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2"><path d="M24 32V10m0 0l-8 8m8-8l8 8M10 30v8h28v-8"/></svg></div>')}
+        ${tile('blank', 'Empty map', 'Click your sites and customers onto it.', '<div class="glyph"><svg viewBox="0 0 48 48" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2"><path d="M24 12v24M12 24h24"/></svg></div>')}</div>
       <h3><i>2</i> The decision</h3>
       <div class="cards three">${APP.panels.SCOPES.map(([id, name, text]) => card('scope', id, name, text)).join('')}</div>
       <div class="knobs"><label>Plan ahead <select data-years>${[3, 5, 7, 10].map(v => `<option value="${v}" ${v === pick.years ? 'selected' : ''}>${v} years</option>`).join('')}</select></label>

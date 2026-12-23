@@ -1303,8 +1303,30 @@ h2 + .event {
 }
 .nets {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 9px;
+}
+.nets.own {
+  grid-template-columns: repeat(2, 1fr);
+  margin-top: 9px;
+}
+.nets.own .net {
+  display: grid;
+  grid-template-columns: 52px 1fr;
+  padding: 0;
+  align-items: center;
+}
+.nets.own .glyph {
+  grid-row: 1 / 3;
+  height: 100%;
+  min-height: 54px;
+  margin: 0;
+}
+.nets.own b {
+  align-self: end;
+}
+.nets.own span {
+  align-self: start;
 }
 .net {
   text-align: left;

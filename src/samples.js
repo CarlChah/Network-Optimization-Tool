@@ -81,14 +81,16 @@ const SAMPLES = (() => {
     existing,
     handling_cost: handling,
   });
-  const newDemand = (id, total, products) => {
-    const mix = products.length === 1 ? [1] : products.map((_, i) => (i === 0 ? 0.7 : 0.3 / (products.length - 1)));
+  const newDemand = (id, total, products, split) => {
+    const mix =
+      split || (products.length === 1 ? [1] : products.map((_, i) => (i === 0 ? 0.7 : 0.3 / (products.length - 1))));
     return products.map((p, i) => ({ customer: id, product: p.id, qty: Math.round(total * mix[i]) }));
   };
 
-  // sites: city, runs today, capacity (thousand a year), fixed cost ($ thousand a year), handling ($ per unit)
+  // sites: city, runs today, capacity (thousand a year), fixed cost ($ thousand a year), handling ($ per unit), and
+  // what it can hold if that is not everything
   // sources: [product, supply (thousand a year), price ($)]. Demand follows population: units per million people.
-  function network({ name, sources, sites, customers, perMillion }) {
+  function network({ name, sources, sites, customers, perMillion, products = PRODUCTS, mix }) {
     const at = (cityName, id, type, country) => {
       const c = city(cityName);
       return { id, type, country: country || c.country, lat: c.lat, lon: c.lon };
@@ -97,7 +99,7 @@ const SAMPLES = (() => {
     return {
       name,
       unit: 'pallets',
-      products: structuredClone(PRODUCTS),
+      products: structuredClone(products),
       modes: structuredClone(MODES),
       duties: structuredClone(DUTIES),
       nodes: [
@@ -105,14 +107,15 @@ const SAMPLES = (() => {
         ...sites.map(s => at(s[0], 'DC ' + s[0], 'W')),
         ...markets.map(c => at(c, c, 'C')),
       ],
-      facilities: sites.map(([c, existing, cap, fixed, handling]) =>
-        newSite('DC ' + c, existing, cap * 1000, fixed * 1000, handling),
-      ),
+      facilities: sites.map(([c, existing, cap, fixed, handling, only]) => ({
+        ...newSite('DC ' + c, existing, cap * 1000, fixed * 1000, handling),
+        ...(only && { products: only }),
+      })),
       supply: sources.flatMap(s =>
         s.makes.map(([product, qty, price]) => ({ supplier: s.id, product, qty: qty * 1000, purchase_price: price })),
       ),
       demand: markets.flatMap(c =>
-        newDemand(c, Math.max(100, Math.round((city(c).pop * perMillion) / 100) * 100), PRODUCTS),
+        newDemand(c, Math.max(100, Math.round((city(c).pop * perMillion) / 100) * 100), products, mix),
       ),
     };
   }
@@ -296,6 +299,79 @@ const SAMPLES = (() => {
       perMillion: 260,
     });
 
+  // every larger market in the country, and food that only fits in a site with cold rooms
+  const retailer = () =>
+    network({
+      name: 'National retailer',
+      products: [
+        { id: 'Household', value: 700, capacity_use: 1, cost_factor: 1 },
+        { id: 'Bulky', value: 520, capacity_use: 1.5, cost_factor: 1.2 },
+        { id: 'Chilled food', value: 1100, capacity_use: 1.2, cost_factor: 1.3 },
+      ],
+      mix: [0.55, 0.2, 0.25],
+      sources: [
+        {
+          id: 'Port of Los Angeles',
+          at: 'Los Angeles',
+          country: 'CN',
+          makes: [
+            ['Household', 330, 480],
+            ['Bulky', 90, 350],
+          ],
+        },
+        {
+          id: 'Port of Savannah',
+          at: 'Savannah',
+          country: 'CN',
+          makes: [
+            ['Household', 180, 490],
+            ['Bulky', 60, 355],
+          ],
+        },
+        { id: 'Port of Newark', at: 'Newark', country: 'CN', makes: [['Household', 160, 500]] },
+        {
+          id: 'Plant Monterrey',
+          at: 'Monterrey',
+          makes: [
+            ['Household', 110, 530],
+            ['Bulky', 110, 380],
+          ],
+        },
+        { id: 'Plant Greenville', at: 'Greenville', makes: [['Bulky', 80, 410]] },
+        { id: 'Food Fresno', at: 'Fresno', makes: [['Chilled food', 130, 760]] },
+        { id: 'Food Madison', at: 'Madison', makes: [['Chilled food', 120, 740]] },
+        { id: 'Food Allentown', at: 'Allentown', makes: [['Chilled food', 80, 790]] },
+      ],
+      sites: [
+        ['Riverside', 1, 300, 3900, 8.6],
+        ['Joliet', 1, 300, 3500, 7.8],
+        ['Allentown', 1, 260, 3300, 7.9],
+        ['Atlanta', 1, 260, 2900, 7.2],
+        ['Fort Worth', 1, 220, 2500, 6.9],
+        ['Memphis', 0, 240, 2200, 6.3, 'Household, Bulky'],
+        ['Indianapolis', 0, 240, 2400, 6.5],
+        ['Columbus', 0, 220, 2300, 6.6],
+        ['Greensboro', 0, 200, 2000, 6.6],
+        ['Savannah', 0, 220, 2000, 6.6, 'Household, Bulky'],
+        ['Orlando', 0, 160, 1900, 7.1],
+        ['Harrisburg', 0, 220, 2500, 7],
+        ['Albany', 0, 140, 1800, 7.4],
+        ['Kansas City', 0, 200, 2000, 6.5],
+        ['Minneapolis', 0, 140, 1700, 7.4],
+        ['Denver', 0, 140, 1800, 7.5],
+        ['Salt Lake City', 0, 150, 1700, 7.1],
+        ['Phoenix', 0, 180, 2100, 7.3],
+        ['Reno', 0, 160, 1700, 7.2, 'Household, Bulky'],
+        ['Stockton', 0, 160, 2200, 8.2],
+        ['Seattle', 0, 140, 2100, 8.5],
+        ['San Antonio', 0, 160, 1800, 6.8],
+      ],
+      customers: PLACES.filter(c => c.country === 'US' && !['Honolulu', 'Anchorage'].includes(c.name))
+        .map(c => c.name)
+        .join(','),
+      perMillion: 4000,
+    });
+
   const blank = () => ({
     name: 'My network',
     unit: 'pallets',
@@ -338,6 +414,13 @@ const SAMPLES = (() => {
       make: growing,
       growth: 20,
     },
+    {
+      id: 'retailer',
+      name: 'National retailer',
+      text: '106 markets, 22 possible sites, and chilled food that needs cold rooms.',
+      make: retailer,
+      growth: 3,
+    },
   ];
 
   return {
@@ -348,7 +431,7 @@ const SAMPLES = (() => {
     newSite,
     newDemand,
     list,
-    templates: { northAmerica, east, europe, growing, blank },
+    templates: { northAmerica, east, europe, growing, retailer, blank },
   };
 })();
 if (typeof module !== 'undefined') module.exports = SAMPLES;
