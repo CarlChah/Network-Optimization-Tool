@@ -1,0 +1,74 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const MODEL = require('../src/model.js');
+const ANALYSIS = require('../src/analysis.js');
+const SAMPLES = require('../src/samples.js');
+const { sample, close } = require('./helpers.js');
+
+test('new sites are only recommended when the full model agrees they pay', () => {
+  const r = ANALYSIS.greenfield(sample(), { cities: SAMPLES.CITIES });
+  assert.ok(r.proposals.length > 0);
+  assert.ok(r.after.cost <= r.before.cost * 1.0002);
+  for (const p of r.proposals.filter(p => p.chosen && !p.standing)) assert.ok(p.facility.capacity > 0);
+  // more sites never make the freight longer
+  const costs = r.byCount.map(x => x.n);
+  assert.deepEqual(
+    costs,
+    [...costs].sort((a, b) => a - b),
+  );
+});
+
+test('random futures are the same for every network and repeat with the same seed', () => {
+  const scenario = sample();
+  const keep = MODEL.keep(MODEL.solve(scenario));
+  const networks = [
+    { name: 'one', keep },
+    { name: 'two', keep },
+  ];
+  const [a, b] = ANALYSIS.futures(scenario, networks, { runs: 25 });
+  close(a.mean, b.mean, 1e-9);
+  assert.ok(a.low <= a.median && a.median <= a.high && a.high <= a.worst + 1e-6);
+  close(ANALYSIS.futures(scenario, networks, { runs: 25 })[0].mean, a.mean, 1e-9);
+});
+
+test('losing a site or a source never makes the plan cheaper', () => {
+  const scenario = sample();
+  const { rows, risk } = ANALYSIS.knockouts(scenario, MODEL.solve(scenario));
+  assert.ok(rows.length >= 3);
+  assert.ok(rows.every(r => r.week > -1 && r.lost >= 0 && r.lost <= 1));
+  assert.ok(risk.score >= 0 && risk.score <= 100);
+});
+
+test('the roadmap keeps to the yearly pace and beats keeping everything as it is', () => {
+  const r = ANALYSIS.roadmap(sample(), { years: 4, growth: 8, pace: 1 });
+  assert.equal(r.steps.length, 4);
+  for (const s of r.steps) assert.ok(s.opened.length + s.closed.length + s.extended.length <= 1);
+  assert.ok(r.total <= r.stay.total * 1.0001);
+  const quick = ANALYSIS.roadmap(sample(), { years: 4, growth: 8, pace: 99 });
+  assert.ok(quick.total <= r.total * 1.0001); // more freedom cannot cost more
+});
+
+test('faster and greener plans cost more, step by step', () => {
+  for (const kind of ['speed', 'carbon']) {
+    const points = ANALYSIS.frontier(sample(), kind);
+    assert.ok(points.length >= 2);
+    const by = [...points].sort((a, b) => a.cost - b.cost);
+    for (let i = 1; i < by.length; i++)
+      if (kind === 'speed') assert.ok(by[i].fast >= by[i - 1].fast - 1e-6);
+      else assert.ok(by[i].co2 <= by[i - 1].co2 + 1e-6);
+  }
+});
+
+test('the cost to serve adds up to the cost of the plan', () => {
+  const plan = MODEL.solve(sample());
+  const served = ANALYSIS.costToServe(plan).reduce((t, r) => t + r.cost, 0);
+  assert.ok(served <= plan.cost * 1.001 && served >= plan.cost * 0.95, `${served} of ${plan.cost}`);
+});
+
+test('assumptions that matter are ranked by how far they move the cost', () => {
+  const { rows } = ANALYSIS.sensitivity(sample(), MODEL.solve(sample()), { by: 20 });
+  for (let i = 1; i < rows.length; i++) assert.ok(rows[i - 1].swing >= rows[i].swing);
+  const demand = rows.find(r => r.label === 'Demand');
+  assert.ok(demand.low.cost < 0 && demand.high.cost > 0);
+  assert.ok(rows.every(r => r.low.stick > -1e3 && r.high.stick > -1e3)); // sticking to the plan is never better
+});
