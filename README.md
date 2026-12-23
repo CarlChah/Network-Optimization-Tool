@@ -96,5 +96,5 @@ npm test         # Node 20 or newer, no packages to install
 | `src/map.js`, `src/charts.js` | The map and the charts |
 | `src/brief.js`, `src/paper.js` | The decision brief, and the small PDF writer behind it |
 | `src/page/` | The page: start screen, guided tour, questions, controls, dashboards, tables, command line |
-| `src/samples.js`, `src/cities.js` | The sample networks and the cities the tool knows |
+| `src/samples.js`, `src/cities.js`, `src/states.js` | The sample networks, and the cities and US states the tool knows |
 | `data/basemap.json` | Outlines from Natural Earth and the US Census Bureau (public domain), built by `scripts/make-basemap.js` |

@@ -2,6 +2,7 @@
 // Excel file or CSV tables into a network. Only a few columns are required; everything left out gets a stated default.
 const TEMPLATE = (() => {
   const CHECK = typeof UPLOAD_CHECK !== 'undefined' ? UPLOAD_CHECK : require('./validate.js');
+  const STATES = typeof US_STATES !== 'undefined' ? US_STATES : require('./states.js');
   const DEFAULTS = typeof SAMPLES !== 'undefined' ? SAMPLES : require('./samples.js');
   const YEAR = (typeof MODEL !== 'undefined' ? MODEL : require('./model.js')).SEASON;
 
@@ -9,6 +10,7 @@ const TEMPLATE = (() => {
   // column: [name, type, required, what to enter, example, what happens when it is left out, other names it goes by]
   const PLACE = (example, lat, lon, country) => [
     ['city', 'text', 0, 'City, instead of coordinates', example, 'The name is looked up', ['town', 'location']],
+    ['state', 'text', 0, 'US state, when two cities share a name', '', 'The larger city is taken', ['st']],
     ['lat', 'coordinate', 0, 'Latitude in decimal degrees', lat, 'Looked up from the city', ['latitude']],
     [
       'lon',
@@ -295,12 +297,23 @@ const TEMPLATE = (() => {
     if (UNION.includes(c) || c === 'european union' || c === 'czech republic') return 'EU';
     return COUNTRIES[c] || (c.length <= 3 ? c.toUpperCase() : String(v).trim());
   }
-  // a city by name, with or without its state or country behind a comma; the country decides between two of one name
-  function city(name, where) {
-    const [first] = String(name ?? '').split(/[,(]/);
+  // A city by name, with or without its state or country behind a comma. The country and the state decide between two of
+  // one name, and a city that is only known in another state is not taken for the one that is meant.
+  function city(name, where, state) {
+    const [first, more = ''] = String(name ?? '').split(/[,(]/);
     const wanted = plain(first).replace(/^(dc|warehouse|plant|port|store|hub)\s+(of\s+)?/, '');
-    const hits = DEFAULTS.CITIES.filter(c => plain(c.name) === wanted);
-    return hits.find(c => !where || c.country === where) || null;
+    const abroad = where && where !== 'US';
+    const st = abroad ? null : STATES.find(state) || STATES.find(more);
+    const here = DEFAULTS.CITIES.filter(c => !where || c.country === where);
+    const named = text => here.filter(c => plain(c.name) === text);
+    if (!st) return named(wanted)[0] || null;
+    const inState = [...named(`${wanted} ${st.code.toLowerCase()}`), ...named(wanted)];
+    // “CA” behind a comma may also be Canada
+    return (
+      inState.find(c => c.country === 'US' && STATES.holds(st, c)) ||
+      inState.find(c => c.country === country(more)) ||
+      null
+    );
   }
 
   /* ---------------- network -> workbook ---------------- */
@@ -308,7 +321,7 @@ const TEMPLATE = (() => {
     const at = Object.fromEntries(net.nodes.map(n => [n.id, n]));
     const terms = Object.fromEntries((net.sources || []).map(s => [s.id, s]));
     const now = Object.fromEntries((net.current || []).map(c => [c.customer, c.site]));
-    const place = id => ({ city: '', lat: at[id].lat, lon: at[id].lon, country: at[id].country });
+    const place = id => ({ city: '', state: '', lat: at[id].lat, lon: at[id].lon, country: at[id].country });
     const yes = v => (v ? 'yes' : 'no');
     const once = {}; // the columns that belong to the place itself are written on its first row only
     const first = (id, more) => (once[id] ? {} : ((once[id] = 1), more));
@@ -640,7 +653,7 @@ const TEMPLATE = (() => {
         const from = country(r.country);
         const n = { id, type, country: from, lat: r.lat, lon: r.lon };
         if (r.lat == null || r.lon == null) {
-          const c = (r.city && city(r.city, from)) || city(id, from);
+          const c = (r.city && city(r.city, from, r.state)) || city(id, from, r.state);
           if (c) {
             Object.assign(n, { lat: c.lat, lon: c.lon, country: from || c.country });
             looked.push(id);
@@ -666,7 +679,7 @@ const TEMPLATE = (() => {
       R.error(
         'city',
         `No position for ${unknown.length === 1 ? 'one place' : `${unknown.length} places`}: ${names.join(', ')}${unknown.length > 5 ? '…' : ''}.`,
-        `Add lat and lon in ${[...new Set(unknown.map(u => u[0]))].join(' and ')}, or use the name of a large city nearby. The tool knows ${DEFAULTS.CITIES.length} cities; the country column helps when two share a name.`,
+        `Add lat and lon in ${[...new Set(unknown.map(u => u[0]))].join(' and ')}, or use the name of a large city nearby. The tool knows ${DEFAULTS.CITIES.length} cities; the state and country columns help when two share a name.`,
       );
     }
 

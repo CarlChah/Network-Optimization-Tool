@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const MODEL = require('../src/model.js');
 const SAMPLES = require('../src/samples.js');
 const TEMPLATE = require('../src/template.js');
+const US_STATES = require('../src/states.js');
 const XLSX = require('../src/xlsx.js');
 const { close } = require('./helpers.js');
 
@@ -172,4 +173,28 @@ test('a site with the name of a customer is told apart, wherever it is named', (
     ],
   );
   assert.equal(net.sizes[0].site, 'DC Dallas');
+});
+
+test('the state decides between two cities of one name', () => {
+  const at = (place, column = 'city') => {
+    const [customer, state = ''] = place.split('/');
+    const { net } = TEMPLATE.read({
+      customers: { headers: [column, 'state', 'demand'], rows: [{ [column]: customer, state, demand: 5 }] },
+      sites: { headers: ['site', 'capacity'], rows: [{ site: 'Dallas', capacity: 9 }] },
+      sources: { headers: ['source', 'supply'], rows: [{ source: 'Savannah', supply: 9 }] },
+    });
+    return net && Math.round(net.nodes[0].lon);
+  };
+  assert.equal(at('Portland'), -123);
+  assert.equal(at('Portland/ME'), -70);
+  assert.equal(at('Portland/Oregon'), -123);
+  assert.equal(at('Portland, ME', 'customer'), -70);
+  assert.equal(at('Columbus, OH'), -83);
+  assert.equal(at('Columbus (GA)'), undefined); // the tool only knows the one in Ohio, so it asks
+  assert.equal(at('Toronto, CA'), -79); // Canada, not California
+  assert.equal(at('Berlin, Germany'), 13);
+  const states = SAMPLES.CITIES.filter(c => c.country === 'US').map(c =>
+    US_STATES.list.filter(s => US_STATES.holds(s, c)),
+  );
+  assert.ok(states.every(s => s.length > 0));
 });

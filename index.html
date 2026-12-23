@@ -6040,6 +6040,43 @@ const CITIES = (() => {
     .map(([name, country, lat, lon, pop]) => ({ name, country, lat: +lat, lon: +lon, pop: +pop }));
 })();
 
+// The US states and the box each one fits in (south, north, west, east), rounded outwards. Enough to tell Portland in
+// Oregon from Portland in Maine, and to notice when the only city known by a name lies in another state.
+const US_STATES = (() => {
+  const text = `
+    AL,Alabama,30.1,35.1,-88.6,-84.8; AK,Alaska,51,71.5,-180,-129; AZ,Arizona,31.3,37.1,-114.9,-109;
+    AR,Arkansas,33,36.6,-94.7,-89.6; CA,California,32.5,42.1,-124.5,-114.1; CO,Colorado,36.9,41.1,-109.1,-102;
+    CT,Connecticut,40.9,42.1,-73.8,-71.7; DE,Delaware,38.4,39.9,-75.8,-75; DC,District of Columbia,38.7,39.1,-77.2,-76.9;
+    FL,Florida,24.4,31.1,-87.7,-80; GA,Georgia,30.3,35.1,-85.7,-80.8; HI,Hawaii,18.9,22.3,-160.3,-154.7;
+    ID,Idaho,41.9,49.1,-117.3,-111; IL,Illinois,36.9,42.6,-91.6,-87; IN,Indiana,37.7,41.8,-88.1,-84.7;
+    IA,Iowa,40.3,43.6,-96.7,-90.1; KS,Kansas,36.9,40.1,-102.1,-94.5; KY,Kentucky,36.4,39.2,-89.6,-81.9;
+    LA,Louisiana,28.9,33.1,-94.1,-88.8; ME,Maine,42.9,47.5,-71.1,-66.9; MD,Maryland,37.8,39.8,-79.5,-75;
+    MA,Massachusetts,41.2,42.9,-73.6,-69.9; MI,Michigan,41.6,48.4,-90.5,-82.1; MN,Minnesota,43.4,49.4,-97.3,-89.4;
+    MS,Mississippi,30.1,35.1,-91.7,-88; MO,Missouri,35.9,40.7,-95.8,-89; MT,Montana,44.3,49.1,-116.1,-104;
+    NE,Nebraska,39.9,43.1,-104.1,-95.2; NV,Nevada,35,42.1,-120.1,-114; NH,New Hampshire,42.6,45.4,-72.6,-70.6;
+    NJ,New Jersey,38.9,41.4,-75.6,-73.8; NM,New Mexico,31.3,37.1,-109.1,-103; NY,New York,40.4,45.1,-79.8,-71.8;
+    NC,North Carolina,33.8,36.7,-84.4,-75.4; ND,North Dakota,45.9,49.1,-104.1,-96.5; OH,Ohio,38.4,42,-84.9,-80.5;
+    OK,Oklahoma,33.6,37.1,-103.1,-94.4; OR,Oregon,41.9,46.3,-124.6,-116.4; PA,Pennsylvania,39.7,42.3,-80.6,-74.6;
+    RI,Rhode Island,41.1,42.1,-71.9,-71.1; SC,South Carolina,32,35.3,-83.4,-78.5; SD,South Dakota,42.4,46,-104.1,-96.4;
+    TN,Tennessee,34.9,36.7,-90.4,-81.6; TX,Texas,25.8,36.6,-106.7,-93.5; UT,Utah,36.9,42.1,-114.1,-109;
+    VT,Vermont,42.7,45.1,-73.5,-71.4; VA,Virginia,36.5,39.5,-83.7,-75.2; WA,Washington,45.5,49.1,-124.9,-116.9;
+    WV,West Virginia,37.2,40.7,-82.7,-77.7; WI,Wisconsin,42.4,47.1,-93,-86.7; WY,Wyoming,40.9,45.1,-111.1,-104`;
+  const list = text.split(';').map(row => {
+    const [code, name, ...box] = row.trim().split(',');
+    return { code, name, box: box.map(Number) };
+  });
+  const find = v => {
+    const s = String(v ?? '')
+      .replace(/[).]/g, '')
+      .trim()
+      .toLowerCase();
+    return (s && list.find(x => x.code.toLowerCase() === s || x.name.toLowerCase() === s)) || null;
+  };
+  const holds = ({ box: [south, north, west, east] }, { lat, lon }) =>
+    lat >= south && lat <= north && lon >= west && lon <= east;
+  return { list, find, holds };
+})();
+
 // Starting networks, and what a new place starts with.
 // All figures are illustrative planning assumptions, not quotes. Every one of them can be edited in the tool.
 const SAMPLES = (() => {
@@ -7072,6 +7109,7 @@ const UPLOAD_CHECK = (() => {
 // Excel file or CSV tables into a network. Only a few columns are required; everything left out gets a stated default.
 const TEMPLATE = (() => {
   const CHECK = typeof UPLOAD_CHECK !== 'undefined' ? UPLOAD_CHECK : require('./validate.js');
+  const STATES = typeof US_STATES !== 'undefined' ? US_STATES : require('./states.js');
   const DEFAULTS = typeof SAMPLES !== 'undefined' ? SAMPLES : require('./samples.js');
   const YEAR = (typeof MODEL !== 'undefined' ? MODEL : require('./model.js')).SEASON;
 
@@ -7079,6 +7117,7 @@ const TEMPLATE = (() => {
   // column: [name, type, required, what to enter, example, what happens when it is left out, other names it goes by]
   const PLACE = (example, lat, lon, country) => [
     ['city', 'text', 0, 'City, instead of coordinates', example, 'The name is looked up', ['town', 'location']],
+    ['state', 'text', 0, 'US state, when two cities share a name', '', 'The larger city is taken', ['st']],
     ['lat', 'coordinate', 0, 'Latitude in decimal degrees', lat, 'Looked up from the city', ['latitude']],
     [
       'lon',
@@ -7365,12 +7404,23 @@ const TEMPLATE = (() => {
     if (UNION.includes(c) || c === 'european union' || c === 'czech republic') return 'EU';
     return COUNTRIES[c] || (c.length <= 3 ? c.toUpperCase() : String(v).trim());
   }
-  // a city by name, with or without its state or country behind a comma; the country decides between two of one name
-  function city(name, where) {
-    const [first] = String(name ?? '').split(/[,(]/);
+  // A city by name, with or without its state or country behind a comma. The country and the state decide between two of
+  // one name, and a city that is only known in another state is not taken for the one that is meant.
+  function city(name, where, state) {
+    const [first, more = ''] = String(name ?? '').split(/[,(]/);
     const wanted = plain(first).replace(/^(dc|warehouse|plant|port|store|hub)\s+(of\s+)?/, '');
-    const hits = DEFAULTS.CITIES.filter(c => plain(c.name) === wanted);
-    return hits.find(c => !where || c.country === where) || null;
+    const abroad = where && where !== 'US';
+    const st = abroad ? null : STATES.find(state) || STATES.find(more);
+    const here = DEFAULTS.CITIES.filter(c => !where || c.country === where);
+    const named = text => here.filter(c => plain(c.name) === text);
+    if (!st) return named(wanted)[0] || null;
+    const inState = [...named(`${wanted} ${st.code.toLowerCase()}`), ...named(wanted)];
+    // “CA” behind a comma may also be Canada
+    return (
+      inState.find(c => c.country === 'US' && STATES.holds(st, c)) ||
+      inState.find(c => c.country === country(more)) ||
+      null
+    );
   }
 
   /* ---------------- network -> workbook ---------------- */
@@ -7378,7 +7428,7 @@ const TEMPLATE = (() => {
     const at = Object.fromEntries(net.nodes.map(n => [n.id, n]));
     const terms = Object.fromEntries((net.sources || []).map(s => [s.id, s]));
     const now = Object.fromEntries((net.current || []).map(c => [c.customer, c.site]));
-    const place = id => ({ city: '', lat: at[id].lat, lon: at[id].lon, country: at[id].country });
+    const place = id => ({ city: '', state: '', lat: at[id].lat, lon: at[id].lon, country: at[id].country });
     const yes = v => (v ? 'yes' : 'no');
     const once = {}; // the columns that belong to the place itself are written on its first row only
     const first = (id, more) => (once[id] ? {} : ((once[id] = 1), more));
@@ -7710,7 +7760,7 @@ const TEMPLATE = (() => {
         const from = country(r.country);
         const n = { id, type, country: from, lat: r.lat, lon: r.lon };
         if (r.lat == null || r.lon == null) {
-          const c = (r.city && city(r.city, from)) || city(id, from);
+          const c = (r.city && city(r.city, from, r.state)) || city(id, from, r.state);
           if (c) {
             Object.assign(n, { lat: c.lat, lon: c.lon, country: from || c.country });
             looked.push(id);
@@ -7736,7 +7786,7 @@ const TEMPLATE = (() => {
       R.error(
         'city',
         `No position for ${unknown.length === 1 ? 'one place' : `${unknown.length} places`}: ${names.join(', ')}${unknown.length > 5 ? '…' : ''}.`,
-        `Add lat and lon in ${[...new Set(unknown.map(u => u[0]))].join(' and ')}, or use the name of a large city nearby. The tool knows ${DEFAULTS.CITIES.length} cities; the country column helps when two share a name.`,
+        `Add lat and lon in ${[...new Set(unknown.map(u => u[0]))].join(' and ')}, or use the name of a large city nearby. The tool knows ${DEFAULTS.CITIES.length} cities; the state and country columns help when two share a name.`,
       );
     }
 

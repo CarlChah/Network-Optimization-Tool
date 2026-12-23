@@ -8,6 +8,7 @@ const ENGINE = ['simplex.js', 'solver.js', 'rounds.js', 'model.js', 'analysis.js
 const PAGE = [
   ...[
     'cities.js',
+    'states.js',
     'samples.js',
     'xlsx.js',
     'validate.js',
