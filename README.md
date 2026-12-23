@@ -2,35 +2,61 @@
 
 **[Open the live tool](https://carlchah.github.io/Network-Optimization-Tool/)**
 
-Which warehouses should run, which customers should each one serve, and where should the goods come from? This tool answers that on a live map. Drag a site, add a customer, close a lane or switch on a storm, and the best plan is worked out again, usually in well under a second. It runs entirely in the browser.
+Which warehouses should run, where should the next one go, and when? This tool answers that on a live map. Pick a network or bring your own, say what may change and what matters most, and it finds the best plan, usually in under a second. Then ask it the questions a board would ask, and run the plan day by day to see if it holds.
 
-![The map with the best plan, the goals on the left and the yearly cost above](docs/screenshot.jpg)
+It is one page that runs entirely in the browser. No account, no server, nothing to install.
 
-## What you can do
+![The best plan on the map, with its cost, investment, service and risk below](docs/screenshot.jpg)
 
-- **Shape the network on the map.** Drag any place, or click to add sites, customers and sources. Click a place to change its capacity, costs, demand or prices, or a lane to close it. Everything is editable in tables too.
-- **Decide what matters.** Start from lowest cost, fast delivery, low carbon or low risk, then adjust the mix: a delivery-time target, a limit on how much runs through one site, spare capacity, a carbon price, the number of sites. You can also force any site open or closed.
-- **Ask what if.** Stack demand changes, freight prices, site or source outages, storms and tariffs. Each can last all year or a few months.
-- **Play the year.** See how the chosen sites cope with every month, including the seasonal peak and short events, and which orders would be missed.
-- **Compare.** Every plan is measured against today's sites or any plan you saved. After each change, one line says which sites opened or closed, how many customers moved and what it did to the cost.
-- **Use your own data.** Download the network as an Excel workbook, edit it, and upload it. Mistakes are listed with the sheet, column and row. Files never leave your browser.
+## Questions it answers
 
-## How it works
+| Question | What you get |
+|---|---|
+| Which network is best? | Sites to open, extend, close and keep, who serves whom, and what it saves against today |
+| How many sites do we need? | The cost of running one more or one fewer |
+| Where should new sites go? | The best spots anywhere on the map, tested against your own candidates |
+| When should we make each move? | A yearly plan with demand growth, inflation, investment and a limit on moves per year |
+| Will it hold up? | 200 random futures, and what losing any site or source would cost |
+| What could change the answer? | Every assumption 20% lower and higher, and what sticking to the plan would then cost |
+| What do speed and carbon cost? | The price of each step towards faster or greener delivery |
+| Does it work day to day? | A live run with random orders, late trucks and stock. Take a warehouse down and watch |
 
-There is one model. The map, goals and events are turned into a mixed-integer program that chooses the sites to run and the flow of every product from source to site to customer, by truck, rail or express.
+![A year played day by day, with a warehouse taken down in May](docs/live-run.jpg)
 
-**It minimizes** site running, opening and closing costs, handling, inbound and outbound freight, stock in transit, duties, purchase price differences and lost sales. A carbon price or a value for faster delivery steers the plan but is not counted in the reported cost.
+## What if
 
-**It respects** supply, site capacity, flow balance at every site, closed lanes, and your limits on the number of sites and the share through any one of them. The delivery-time target is met wherever possible, and demand that cannot be met is reported with the reason.
+One click tries the situations companies plan for now: new tariffs, bringing production closer, the main source stopping, a fuel shock, a storm in peak season, falling demand, buying a competitor, a price on carbon. Or build your own from demand, freight, outage, storm and tariff events, for the whole year or a few months.
 
-The solver is written in JavaScript with no dependencies: a bounded simplex with branch and bound, plus cuts added only where a relaxed solution breaks them. It proves its answer is within 0.01% of the best possible, or shows the remaining gap if it hits its 10-second limit.
+You can also type a change: `close Chicago`, `demand +20% in Dallas`, `at most 4 sites`, `90% within 2 days`.
 
-### Good to know
+## Your own data
 
+Three short tables are enough: **customers** with their demand, **sites** with their capacity, and **sources**. A city name is enough for a position. Drop an Excel workbook or CSV files on the page, or paste cells straight from a spreadsheet.
+
+Everything you leave out gets a stated default, and the tool lists what it filled in before you use it. Optional tables cover products, transport, duties, agreed lane rates, building sizes and the months of the year. Mistakes are named with their table, column and row, and how to fix them. Files are read in your browser and never leave your computer.
+
+The tool shows every column it reads, with an example. It can also hand you an empty workbook, or one filled with the map on screen.
+
+## What the model covers
+
+It is one mixed-integer program that picks the sites, their size, the sources and every flow at the same time.
+
+- **Costs:** running, opening and closing sites, handling, freight in and out, stock at the sites and in transit, duties and border fees, purchase price differences, source contracts, lost sales.
+- **Freight as it is charged:** trucks and rail per vehicle, part loads and express per unit with a minimum charge. Small orders pay for the empty part of the truck, so delivery frequency matters. Agreed rates replace the formula on their lanes.
+- **Stock that depends on the network:** more sites need more safety stock, longer supply lines need more too.
+- **Rules:** capacity with room to spare, number of sites, largest share through one site, one site per customer, least volume per site, contract minimums, products per site, delivery promises, closed lanes, direct shipping from the source.
+- **Scope:** redesign everything, only add sites, or only consolidate the ones you have.
+
+![Five years of moves with their investment](docs/roadmap.jpg)
+
+## How far to trust it
+
+- The solver is written from scratch in JavaScript: a bounded simplex with branch and bound. It proves its plan is within 0.01% of the best possible, or shows the gap that is left.
+- One test compares the chosen sites with every possible combination. Random networks were also solved with [HiGHS](https://highs.dev), an established open-source solver, and came out the same to within 0.1%.
+- The live run is a separate day-by-day simulation with random orders and delays, so it checks the plan instead of repeating it. On the sample networks about 95% of units arrive on time, with stock close to what the plan expects.
 - Distances are straight lines times 1.2, not road routes.
-- The monthly run plans each month on its own and does not build stock ahead of a peak.
-- The sample networks are illustrative. Their costs are planning assumptions, not quotes.
-- It is meant for networks of roughly up to 100 customers and 20 candidate sites.
+- The sample networks are made up. Truck costs start from the American Transportation Research Institute's cost per mile, and emissions from the US EPA's SmartWay factors. All of it can be edited.
+- It suits networks of up to roughly 100 customers and 20 candidate sites.
 
 ## Run it
 
@@ -41,14 +67,14 @@ node build.js    # writes index.html
 npm test         # Node 20 or newer, no packages to install
 ```
 
-One of the tests checks the chosen sites against every possible combination of sites.
-
 | File | What it holds |
 |---|---|
-| `src/model.js` | The model: goals and events, costs, constraints, the monthly run, and the plain-language explanations |
+| `src/model.js` | The model: goals, events, costs, rules, the monthly run and the plain-language explanations |
 | `src/solver.js` | The mixed-integer solver |
+| `src/analysis.js` | New locations, random futures, knock-outs, sensitivity, trade-offs, the yearly plan, cost to serve |
+| `src/simulate.js` | The day-by-day run |
+| `src/template.js`, `src/validate.js`, `src/xlsx.js` | Your own data: tables, checks, Excel and CSV |
 | `src/map.js`, `src/charts.js` | The map and the charts |
-| `src/app.js`, `src/page.html`, `src/style.css` | The page |
-| `src/samples.js` | The starting networks and the city list |
-| `src/template.js`, `src/validate.js`, `src/xlsx.js` | Reading, checking and writing Excel files |
+| `src/page/` | The page: start screen, questions, controls, dashboards, tables, command line |
+| `src/samples.js`, `src/cities.js` | The sample networks and the cities the tool knows |
 | `data/basemap.json` | Outlines from Natural Earth and the US Census Bureau (public domain), built by `scripts/make-basemap.js` |

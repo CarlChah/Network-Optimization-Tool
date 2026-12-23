@@ -1,8 +1,8 @@
 {
   "name": "network-optimization-tool",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "Draw a distribution network on a map, change anything, and see the best plan update as you go.",
+  "description": "Decide which warehouses to run, where the next one goes and when. A live map, optimizer and day-by-day simulation in one page.",
   "scripts": {
     "build": "node build.js",
     "test": "node --test test/*.test.js"
