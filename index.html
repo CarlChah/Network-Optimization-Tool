@@ -9397,21 +9397,33 @@ const APP = (() => {
     const known = answers[name];
     if (known && known.version === version && !again) return known;
     const a = (answers[name] = { version, state: 'busy', result: null, progress: null, error: '' });
-    const job = { scenario: S.scenario, plan: S.plan, ...data };
-    (analysts[name] ||= channel(0))
-      .ask(job, part => {
-        if (answers[name] !== a) return;
-        if (part && part.of) a.progress = part.n / part.of;
-        if (part && (part.rows || Array.isArray(part))) a.result = part;
-        emit('answer', name);
-      })
-      .then(
-        result => Object.assign(a, { state: 'done', result }),
-        error => Object.assign(a, { state: 'error', error: error.message }),
-      )
-      .then(() => answers[name] === a && emit('answer', name));
+    const partly = part => {
+      if (answers[name] !== a) return;
+      if (part && part.of) a.progress = part.n / part.of;
+      if (part && (part.rows || Array.isArray(part))) a.result = part;
+      emit('answer', name);
+    };
+    const start = () =>
+      (analysts[name] ||= channel(0))
+        .ask({ scenario: S.scenario, plan: S.plan, ...data }, partly)
+        .then(
+          result => Object.assign(a, { state: 'done', result }),
+          error => Object.assign(a, { state: 'error', error: error.message }),
+        )
+        .then(() => answers[name] === a && emit('answer', name));
+    // a question about the plan waits for the plan of this scenario
+    if (arrived >= version) start();
+    else held[name] = { a, start };
     return a;
   }
+  const held = {};
+  on('plan', () => {
+    if (arrived < version) return;
+    for (const [name, { a, start }] of Object.entries(held)) {
+      delete held[name];
+      if (answers[name] === a && a.version === version) start();
+    }
+  });
   const answerTo = name => (answers[name] && answers[name].version === version ? answers[name] : null);
 
   /* ---------------- changing things ---------------- */
