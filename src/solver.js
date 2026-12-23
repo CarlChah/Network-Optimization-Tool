@@ -4,6 +4,7 @@
 //   MILP: branch and bound. Depth-first until a first solution, then best bound, with a time limit
 //       and the optimality gap reported.
 // Sizes it is meant for: a few hundred rows and a few thousand columns.
+//   opt.start may hold a solution that is already known: the search only looks for better ones.
 //   opt.rootCuts(x) may return extra valid rows, added at the root only when they are violated.
 const NET_MILP = (() => {
   const INF = Infinity,
@@ -763,6 +764,11 @@ const NET_MILP = (() => {
     };
     let inc = null,
       incObj = INF;
+    if (opt.start) {
+      inc = Float64Array.from(opt.start);
+      incObj = 0;
+      for (let j = 0; j < P.n; j++) incObj += cost[j] * inc[j];
+    }
     const accept = lp => {
       // integer feasible: candidate incumbent
       const v = lp.objective(cost);

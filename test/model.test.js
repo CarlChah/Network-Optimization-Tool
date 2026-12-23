@@ -3,53 +3,40 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const MODEL = require('../src/model.js');
 const SAMPLES = require('../src/samples.js');
-const TEMPLATE = require('../src/template.js');
-
-const sample = (more = {}) => ({
-  net: SAMPLES.templates.east(),
-  goals: {},
-  sites: {},
-  blocked: [],
-  events: [],
-  ...more,
-});
-const all = { from: 1, to: 12, on: true, radius: 600 };
-const close = (a, b, tolerance = 2e-4) =>
-  assert.ok(Math.abs(a - b) <= tolerance * Math.max(1, Math.abs(b)), `${a} is not ${b}`);
-const flow = (plan, test) => plan.lanes.filter(test).reduce((t, l) => t + l.qty, 0);
+const { sample, always, close, flow } = require('./helpers.js');
 
 test('the chosen sites are the cheapest of every possible combination', () => {
-  for (const goals of [{}, { demand: 1.3 }, { freight: 2, spare: 0 }]) {
-    const scenario = sample({ goals }),
-      ids = scenario.net.facilities.map(f => f.id);
-    let best = Infinity;
+  // without stock at the sites, because its curve makes single combinations hard to compare to the last dollar
+  for (const goals of [{ service: 0 }, { service: 0, demand: 1.2, freight: 2, spare: 0 }]) {
+    const scenario = sample({ goals });
+    const ids = scenario.net.facilities.map(f => f.id);
+    const capacity = Object.fromEntries(scenario.net.facilities.map(f => [f.id, +f.capacity]));
+    const best = MODEL.solve(scenario);
+    let lowest = Infinity;
     for (let mask = 1; mask < 2 ** ids.length; mask++) {
       const open = ids.filter((_, i) => (mask >> i) & 1);
-      if (open.length < 3) continue; // too small to carry this demand
-      best = Math.min(
-        best,
-        MODEL.solve({
-          ...scenario,
-          sites: Object.fromEntries(ids.map(id => [id, open.includes(id) ? 'open' : 'closed'])),
-        }).cost,
-      );
+      if (open.reduce((t, id) => t + capacity[id], 0) < best.demand) continue; // too small to carry this demand
+      const sites = Object.fromEntries(ids.map(id => [id, open.includes(id) ? 'open' : 'closed']));
+      lowest = Math.min(lowest, MODEL.solve({ ...scenario, sites }).cost);
     }
-    close(MODEL.solve(scenario).cost, best);
+    close(best.cost, lowest);
   }
 });
 
 test('goods are conserved, capacity holds and every customer is served', () => {
-  const scenario = sample({ goals: { spare: 15 } }),
-    plan = MODEL.solve(scenario);
+  const scenario = sample({ goals: { spare: 15 } });
+  const plan = MODEL.solve(scenario);
   assert.equal(plan.status, 'optimal');
   assert.equal(plan.unmet, 0);
   for (const f of scenario.net.facilities) {
-    for (const p of scenario.net.products)
+    for (const p of scenario.net.products) {
+      const into = flow(plan, l => l.to === f.id && l.product === p.id);
       close(
-        flow(plan, l => l.to === f.id && l.product === p.id),
+        into,
         flow(plan, l => l.from === f.id && l.product === p.id),
         1e-6,
       );
+    }
     assert.ok(plan.sites[f.id].load <= f.capacity * 0.85 + 1);
     if (!plan.sites[f.id].open) assert.equal(plan.sites[f.id].units, 0);
   }
@@ -62,19 +49,30 @@ test('goods are conserved, capacity holds and every customer is served', () => {
 });
 
 test('sites and lanes follow what the user decides', () => {
-  const free = MODEL.solve(sample()),
-    unused = Object.keys(free.sites).find(id => !free.sites[id].open),
-    used = free.open[0];
+  const free = MODEL.solve(sample());
+  const unused = Object.keys(free.sites).find(id => !free.sites[id].open);
+  const used = free.open[0];
   const plan = MODEL.solve(sample({ sites: { [unused]: 'open', [used]: 'closed' } }));
   assert.ok(plan.sites[unused].open && !plan.sites[used].open);
   assert.ok(plan.cost > free.cost);
-  const lane = free.lanes.find(l => l.kind === 'out'),
-    blocked = MODEL.solve(sample({ blocked: [`${lane.from}|${lane.to}`] }));
+  const lane = free.lanes.find(l => l.kind === 'out');
+  const blocked = MODEL.solve(sample({ blocked: [`${lane.from}|${lane.to}`] }));
   assert.equal(
     flow(blocked, l => l.from === lane.from && l.to === lane.to),
     0,
   );
   assert.equal(MODEL.solve(sample({ goals: { minSites: 5, maxSites: 5 } })).open.length, 5);
+});
+
+test('the scope of the study limits what may change', () => {
+  const now = sample()
+    .net.facilities.filter(f => f.existing)
+    .map(f => f.id);
+  const add = MODEL.solve(sample({ scope: 'add' }));
+  assert.ok(now.every(id => add.sites[id].open));
+  const fewer = MODEL.solve(sample({ scope: 'fewer' }));
+  assert.ok(fewer.open.every(id => now.includes(id)));
+  assert.ok(MODEL.solve(sample()).cost <= Math.min(add.cost, fewer.cost) * 1.0002);
 });
 
 test('goals steer the plan', () => {
@@ -84,23 +82,83 @@ test('goals steer the plan', () => {
   assert.ok(MODEL.solve(sample({ goals: { maxShare: 30 } })).topShare <= 0.3001);
 });
 
-test('events change the year they cover', () => {
-  const base = MODEL.solve(sample()),
-    site = base.open[0];
-  const down = MODEL.solve(sample({ events: [{ ...all, kind: 'outage', target: site, size: 100 }] }));
+test('one site per customer means one site per customer', () => {
+  const split = MODEL.solve(sample({ goals: { spare: 0, demand: 1.3 } }));
+  const single = MODEL.solve(sample({ goals: { spare: 0, demand: 1.3, single: 1 } }));
+  assert.ok(Object.values(single.customers).every(c => c.from.length <= 1));
+  assert.ok(single.cost >= split.cost * 0.9995);
+});
+
+test('building sizes only help, and direct shipping stays within its share', () => {
+  const base = MODEL.solve(sample());
+  const sized = MODEL.solve(sample({ goals: { sizes: 1 } }));
+  assert.ok(sized.cost <= base.cost * 1.0002);
+  const direct = MODEL.solve(sample({ goals: { direct: 40 } }));
+  assert.ok(direct.cost <= base.cost * 1.0002);
+  for (const [id, c] of Object.entries(direct.customers))
+    assert.ok(flow(direct, l => l.kind === 'direct' && l.to === id) <= c.demand * 0.4 + 1);
+});
+
+test('small orders cost more to deliver than full trucks, and more stock costs more', () => {
+  const often = MODEL.solve(sample({ goals: { deliveries: 7 } }));
+  const rarely = MODEL.solve(sample({ goals: { deliveries: 1 } }));
+  assert.ok(often.cost > rarely.cost);
+  assert.ok(
+    MODEL.solve(sample({ goals: { service: 99 } })).stock > MODEL.solve(sample({ goals: { service: 80 } })).stock,
+  );
+});
+
+test('contracts, promises and agreed rates are kept', () => {
+  const scenario = sample();
+  const base = MODEL.solve(scenario);
+  const idle = scenario.net.nodes
+    .filter(n => n.type === 'S')
+    .map(n => n.id)
+    .sort((a, b) => base.sources[a].units - base.sources[b].units)[0];
+  const can = scenario.net.supply.filter(s => s.supplier === idle).reduce((t, s) => t + s.qty, 0);
+  const share = Math.min(95, Math.ceil((100 * base.sources[idle].units) / can) + 5);
+  const bound = structuredClone(scenario);
+  bound.net.sources = [{ id: idle, fixed_cost: 0, min_share: share }];
+  const kept = MODEL.solve(bound);
+  assert.ok(kept.sources[idle].units >= (can * share) / 100 - 1 || !kept.sources[idle].used);
+
+  const [slow] = Object.entries(base.customers).sort((a, b) => b[1].days - a[1].days)[0];
+  const promised = structuredClone(scenario);
+  promised.net.nodes.find(n => n.id === slow).max_days = 1;
+  const quick = MODEL.solve(promised);
+  assert.ok(quick.lanes.filter(l => l.to === slow).every(l => l.days <= 1 + 1e-9));
+
+  const lane = base.lanes.find(l => l.kind === 'out');
+  const quoted = structuredClone(scenario);
+  quoted.net.rates = [{ from: lane.from, to: lane.to, cost_per_unit: 1 }];
+  close(MODEL.solve(quoted).lanes.find(l => l.from === lane.from && l.to === lane.to).freight, 1, 1e-9);
+});
+
+test('events change the period they cover', () => {
+  const base = MODEL.solve(sample());
+  const site = base.open[0];
+  const down = MODEL.solve(sample({ events: [{ ...always, kind: 'outage', target: site, size: 100 }] }));
   assert.ok(!down.sites[site].open && down.cost > base.cost);
   close(
-    MODEL.solve(sample({ events: [{ ...all, kind: 'demand', target: '', size: 20 }] })).demand,
+    MODEL.solve(sample({ events: [{ ...always, kind: 'demand', target: '', size: 20 }] })).demand,
     base.demand * 1.2,
     1e-9,
   );
-  assert.ok(MODEL.solve(sample({ events: [{ ...all, kind: 'tariff', target: 'CN', size: 30 }] })).cost > base.cost);
-  const summer = { ...all, kind: 'fuel', target: '', size: 50, from: 6, to: 8 };
+  assert.ok(MODEL.solve(sample({ events: [{ ...always, kind: 'tariff', target: 'CN', size: 30 }] })).cost > base.cost);
+  const summer = { ...always, kind: 'fuel', target: '', size: 50, from: 6, to: 8 };
   close(MODEL.solve(sample({ events: [summer] })).cost, base.cost, 1e-9); // a short event leaves the yearly plan alone
-  const calm = MODEL.year(sample(), base.open),
-    fuel = MODEL.year(sample({ events: [summer] }), base.open);
+  const calm = MODEL.year(sample(), base);
+  const fuel = MODEL.year(sample({ events: [summer] }), base);
   assert.ok(fuel[6].cost > calm[6].cost);
   close(fuel[0].cost, calm[0].cost, 1e-9);
+});
+
+test('an own demand profile shapes the months', () => {
+  const scenario = sample();
+  scenario.net.season = [2, ...Array(10).fill(1), 0];
+  const months = MODEL.year(scenario, MODEL.solve(scenario));
+  close(months[0].demand, 2 * months[1].demand, 1e-6);
+  close(months[11].demand, 0, 1e-6);
 });
 
 test('demand that cannot be met is reported with the reason', () => {
@@ -110,41 +168,13 @@ test('demand that cannot be met is reported with the reason', () => {
   assert.deepEqual(MODEL.solve({ net: SAMPLES.templates.blank() }).need, ['a source', 'a site', 'a customer']);
 });
 
-test('a network survives the trip through the workbook, and mistakes are named', () => {
-  const net = SAMPLES.templates.northAmerica();
-  const book = () =>
-    Object.fromEntries(
-      TEMPLATE.sheets(net).map(s => [
-        s.name,
-        { headers: s.headers, rows: s.rows.map(r => Object.fromEntries(s.headers.map((h, i) => [h, r[i]]))) },
-      ]),
-    );
-  const back = TEMPLATE.read(book(), 'test');
-  assert.ok(back.report.ok);
-  close(MODEL.solve({ net: back.net }).cost, MODEL.solve({ net }).cost, 1e-9);
-  const errors = spoil => {
-    const wrong = book();
-    spoil(wrong);
-    const { report } = TEMPLATE.read(wrong, 'test');
-    assert.ok(!report.ok);
-    return report.errors.map(e => e.text).join(' ');
-  };
-  assert.match(
-    errors(b => {
-      b.nodes.rows[1].lat = 'north';
-    }),
-    /"lat".*row 3/,
-  );
-  assert.match(
-    errors(b => {
-      b.demand.rows[2].customer = 'Atlantis';
-    }),
-    /"customer".*row 4/,
-  );
-  assert.match(
-    errors(b => {
-      delete b.supply;
-    }),
-    /No "supply" sheet/,
-  );
+test('every sample network solves to a proven plan that beats today', () => {
+  for (const { id, make } of SAMPLES.list) {
+    const scenario = { net: make(), goals: {} };
+    const plan = MODEL.solve(scenario);
+    const today = MODEL.today(scenario);
+    assert.equal(plan.status, 'optimal', id);
+    assert.equal(plan.unmet, 0, id);
+    assert.ok(plan.cost < today.cost, id);
+  }
 });

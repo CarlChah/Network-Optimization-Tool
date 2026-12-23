@@ -1,49 +1,89 @@
 // The one model behind the tool. Whatever is on the map, plus the goals and the events that are switched on,
-// becomes a single mixed-integer program: which sites to run, and how every product flows from sources through
-// sites to customers. Nothing is ever "infeasible": demand that cannot be met is left over at a stated cost, and
-// the plan says why.
+// becomes a single mixed-integer program: which sites to run and at what size, which sources to buy from, and how
+// every product flows from sources to customers. Nothing is ever "infeasible": demand that cannot be met is left
+// over at a stated cost, and the plan says why.
 //
-//   scenario = { net, goals, sites: {id: 'auto'|'open'|'closed'}, blocked: ['from|to'], events: [...] }
+//   scenario = { net, goals, scope, sites: {id: 'auto'|'open'|'closed'}, blocked: ['from|to'], events: [...] }
+//   scope says what may change: 'all' (anything), 'add' (keep today's sites, add new ones), 'fewer' (only close sites)
 //   MODEL.solve(scenario)            the best network for a year
-//   MODEL.solve(scenario, { fixed }) the best flows for a given set of open sites
-//   MODEL.year(scenario, openIds)    twelve monthly flow plans with those sites, season and events included
+//   MODEL.solve(scenario, { fixed }) the best flows for a given set of sites: a plan, or a list of site ids
+//   MODEL.today(scenario)            the sites that run now, and the customers they serve now if that is known
+//   MODEL.year(scenario, plan)       twelve monthly flow plans with those sites, season and events included
 //   MODEL.curve(scenario)            the best plan for each number of sites
 //   MODEL.lp(scenario)               the same problem as text for a desktop solver
 const MODEL = (() => {
   const MILP = typeof NET_MILP !== 'undefined' ? NET_MILP : require('./solver.js');
   const key = (...parts) => parts.join('|');
   const sum = (list, f = x => x) => list.reduce((total, x) => total + f(x), 0);
-  const HOLDING_RATE = 0.25; // yearly cost of holding stock, as a share of its value
-  const ROAD_FACTOR = 1.2; // road km per straight-line km
+  const WEEKS = 52;
+  const REVIEW_DAYS = 7; // sites reorder once a week
   const MISSED_TARGET_COST = 400; // steering cost per unit short of the delivery target (below any lost sale)
+  const SCALE = 0.7; // a building twice the size costs 2^0.7 = 1.6 times as much
 
   const GOALS = {
+    // the market: multipliers on the data
     demand: 1,
     freight: 1,
-    inbound: 0.65,
-    fixed: 1, // multipliers on the data
+    fixed: 1,
+    season: 1, // strength of the seasonal swing in the monthly run
+    // limits (0 = no limit)
     maxSites: 0,
-    minSites: 0, // 0 = no limit
+    minSites: 0,
     fastDays: 2,
     fastShare: 0, // "fastShare % of demand delivered within fastDays"
-    dayValue: 0,
-    carbonPrice: 0, // $ per unit-day and $ per tonne: steer the plan, not booked as cost
-    maxShare: 100,
-    spare: 10, // most demand through one site, capacity kept free (%)
-    lostSale: 1500,
-    years: 5, // $ per unit not delivered, years to spread opening and closing costs
-    season: 1, // strength of the seasonal swing in the monthly run
+    maxShare: 100, // most demand through one site, %
+    spare: 10, // capacity kept free, %
+    // worth of speed and carbon: they steer the plan and are not booked as cost
+    dayValue: 0, // $ per unit and day
+    carbonPrice: 0, // $ per tonne
+    // what the network is allowed to do
+    sizes: 0, // 1 = the model also picks how big each building is
+    direct: 0, // most of a customer's demand that may come straight from a source, %
+    single: 0, // 1 = every customer is served by one site only
+    // how it operates
+    deliveries: 5, // deliveries per customer and week: sets how full the trucks are
+    fill: 90, // how full a full truck really is, %
+    service: 95, // share of weeks the safety stock covers, % (0 = leave stock at the sites out)
+    variability: 30, // how much one customer's weekly demand swings, % of its average
+    holding: 25, // yearly cost of holding stock, % of its value
+    road: 1.2, // road distance per straight-line distance
+    lostSale: 1500, // $ per unit not delivered
+    years: 5, // years to spread opening and closing costs over
   };
   // share of an average month, a consumer-goods year with a November peak
   const SEASON = [0.86, 0.85, 0.93, 0.95, 0.98, 0.98, 0.96, 1.0, 1.05, 1.12, 1.24, 1.08];
 
-  const km = (a, b) => {
-    const rad = Math.PI / 180,
-      h =
-        Math.sin(((b.lat - a.lat) * rad) / 2) ** 2 +
-        Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(((b.lon - a.lon) * rad) / 2) ** 2;
-    return ROAD_FACTOR * 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
+  // straight-line distance in km
+  const straight = (a, b) => {
+    const rad = Math.PI / 180;
+    const h =
+      Math.sin(((b.lat - a.lat) * rad) / 2) ** 2 +
+      Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(((b.lon - a.lon) * rad) / 2) ** 2;
+    return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
   };
+
+  // the number of standard deviations that covers a share p of cases (Acklam's approximation of the normal quantile)
+  function normalQuantile(p) {
+    if (p <= 0) return 0;
+    const tail = q => {
+      const c = [-0.007784894002430293, -0.3223964580411365, -2.400758277161838, -2.549732539343734];
+      const d = [0.007784695709041462, 0.3224671290700398, 2.445134137142996, 3.754408661907416];
+      return (
+        (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + 4.374664141464968) * q + 2.938163982698783) /
+        ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1)
+      );
+    };
+    if (p < 0.02425) return tail(Math.sqrt(-2 * Math.log(p)));
+    if (p > 0.97575) return -tail(Math.sqrt(-2 * Math.log(1 - Math.min(p, 0.99999))));
+    const a = [-39.69683028665376, 220.9460984245205, -275.9285104469687, 138.357751867269, -30.66479806614716];
+    const b = [-54.47609879822406, 161.5858368580409, -155.6989798598866, 66.80131188771972, -13.28068155288572];
+    const q = p - 0.5;
+    const r = q * q;
+    return (
+      ((((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + 2.506628277459239) * q) /
+      (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1)
+    );
+  }
 
   /* ---------------- events ---------------- */
   // An event is { kind, target, size, radius, from, to, on }. Months run 1 to 12; an event that covers the whole year
@@ -54,8 +94,9 @@ const MODEL = (() => {
     const N = Object.fromEntries(scenario.net.nodes.map(n => [n.id, n]));
     const events = (scenario.events || []).filter(e => active(e, month));
     const of = kind => events.filter(e => e.kind === kind);
-    const near = (e, n) => !e.target || (N[e.target] && n && km(N[e.target], n) <= (e.radius || 600) * ROAD_FACTOR);
+    const near = (e, n) => !e.target || (N[e.target] && n && straight(N[e.target], n) <= (e.radius || 600));
     const product = (list, f) => list.reduce((p, e) => p * f(e), 1);
+    const stormy = (e, from, to) => near(e, N[from]) || near(e, N[to]);
     return {
       N,
       demand: customer =>
@@ -66,10 +107,10 @@ const MODEL = (() => {
       freight: (from, to) =>
         product(of('fuel'), e => 1 + e.size / 100) *
         product(
-          of('storm').filter(e => near(e, N[from]) || near(e, N[to])),
+          of('storm').filter(e => stormy(e, from, to)),
           e => 1 + e.size / 100,
         ),
-      delay: (from, to) => (of('storm').some(e => near(e, N[from]) || near(e, N[to])) ? 1 : 0),
+      delay: (from, to) => (of('storm').some(e => stormy(e, from, to)) ? 1 : 0),
       output: node =>
         product(
           of('outage').filter(e => e.target === node),
@@ -85,135 +126,289 @@ const MODEL = (() => {
     };
   }
 
+  /* ---------------- freight ---------------- */
+  // A mode charges per unit, per vehicle, or both. "space" is how many standard unit places one shipment takes.
+  // Vehicles are shared by what is in the shipment, so a small order pays for the empty part of its truck.
+  function price(mode, km, space, fill) {
+    const perUnit = Math.max(
+      (+mode.cost_per_unit || 0) + km * (+mode.cost_per_unit_km || 0),
+      space ? (+mode.min_charge || 0) / space : 0,
+    );
+    const room = +mode.vehicle_units || 0;
+    const vehicles = !room ? 0 : space ? Math.max(1 / space, 1 / (room * fill)) : 1 / (room * fill); // per unit place
+    return {
+      perUnit,
+      perPlace: vehicles * ((+mode.cost_per_trip || 0) + km * (+mode.cost_per_km || 0)),
+      co2PerUnit: km * (+mode.ef_kg_per_unit_km || 0),
+      co2PerPlace: vehicles * km * (+mode.ef_kg_per_km || 0),
+    };
+  }
+
+  /* ---------------- the sizes a site can have ---------------- */
+  function sizesOf(net, f, goals) {
+    const listed = {
+      name: 'as listed',
+      capacity: +f.capacity || 0,
+      fixed: +f.fixed_cost || 0,
+      open: +f.open_cost || 0,
+    };
+    const own = (net.sizes || []).filter(s => s.site === f.id);
+    if (own.length)
+      return own.map(s => ({ name: s.size, capacity: +s.capacity, fixed: +s.fixed_cost, open: +s.open_cost || 0 }));
+    if (!goals.sizes || !listed.capacity) return [listed];
+    const scaled = (name, by, open) => ({
+      name,
+      capacity: listed.capacity * by,
+      fixed: listed.fixed * by ** SCALE,
+      open,
+    });
+    if (!+f.existing)
+      return [
+        scaled('small', 0.6, listed.open * 0.6 ** SCALE),
+        listed,
+        scaled('large', 1.6, listed.open * 1.6 ** SCALE),
+      ];
+    // a site that already runs can be extended by half, at what new space costs elsewhere in the network
+    const news = net.facilities.filter(x => !+x.existing && +x.capacity && +x.open_cost);
+    const spacePrice = news.length
+      ? sum(news, x => x.open_cost / x.capacity) / news.length
+      : listed.fixed / listed.capacity;
+    return [listed, scaled('extended', 1.5, listed.capacity * 0.5 * spacePrice)];
+  }
+
+  // who decides about a site: the user, the scope of the study, or the model
+  function stateOf(scenario, f) {
+    const own = (scenario.sites || {})[f.id];
+    if (own && own !== 'auto') return own;
+    if (scenario.scope === 'add' && +f.existing) return 'open';
+    if (scenario.scope === 'fewer' && !+f.existing) return 'closed';
+    return 'auto';
+  }
+
   /* ---------------- scenario -> numbers ---------------- */
   function prepare(scenario, { month = 0, fixed = null } = {}) {
-    const { net } = scenario,
-      goals = { ...GOALS, ...scenario.goals },
-      C = conditions(scenario, month),
-      N = C.N;
+    const { net } = scenario;
+    const goals = { ...GOALS, ...scenario.goals };
+    const C = conditions(scenario, month);
+    const N = C.N;
     const ids = type => net.nodes.filter(n => n.type === type).map(n => n.id);
-    const sources = ids('S'),
-      customers = ids('C'),
-      products = net.products.map(p => p.id),
-      P = Object.fromEntries(net.products.map(p => [p.id, p]));
-    const period = month ? 1 / 12 : 1,
-      season = month ? 1 + (SEASON[month - 1] - 1) * goals.season : 1;
-    const F = Object.fromEntries(net.facilities.map(f => [f.id, f])),
-      mode = scenario.sites || {},
-      blocked = new Set(scenario.blocked || []);
-    const value = k => +P[k].value || 0,
-      use = k => +P[k].capacity_use || 1,
-      factor = k => +P[k].cost_factor || 1;
+    const customers = ids('C');
+    const products = net.products.map(p => p.id);
+    const P = Object.fromEntries(net.products.map(p => [p.id, p]));
+    const F = Object.fromEntries(net.facilities.map(f => [f.id, f]));
+    const mode = scenario.sites || {};
+    const blocked = new Set(scenario.blocked || []);
+    const period = month ? 1 / 12 : 1;
+    const season = month ? 1 + ((net.season || SEASON)[month - 1] - 1) * goals.season : 1;
+    const value = k => +P[k].value || 0;
+    const use = k => +P[k].capacity_use || 1;
+    const factor = k => +P[k].cost_factor || 1;
+    const holding = goals.holding / 100;
+    const carbon = goals.carbonPrice / 1000;
 
+    /* what is wanted and what is there */
     const demand = {};
+    const yearly = {}; // unit places a customer takes in a normal year: sets the size of its deliveries
     for (const d of net.demand)
-      if (N[d.customer] && P[d.product])
-        demand[key(d.customer, d.product)] =
-          (demand[key(d.customer, d.product)] || 0) + d.qty * goals.demand * C.demand(d.customer) * period * season;
-    const supply = {},
-      price = {},
-      cheapest = {};
+      if (N[d.customer] && P[d.product]) {
+        const at = key(d.customer, d.product);
+        const base = d.qty * goals.demand;
+        demand[at] = (demand[at] || 0) + base * C.demand(d.customer) * period * season;
+        yearly[d.customer] = (yearly[d.customer] || 0) + base * use(d.product);
+      }
+    // sites and sources a fixed plan is tied to
+    const held = !fixed
+      ? null
+      : Array.isArray(fixed)
+        ? { sites: Object.fromEntries(fixed.map(id => [id, null])) }
+        : fixed;
+    const S = Object.fromEntries((net.sources || []).map(s => [s.id, s]));
+    const sources = ids('S')
+      .filter(i => mode[i] !== 'closed')
+      .map(id => ({
+        id,
+        state:
+          held && held.sources
+            ? held.sources.includes(id)
+              ? 'open'
+              : 'closed'
+            : mode[id] === 'open'
+              ? 'open'
+              : 'auto',
+        fixed: (S[id] ? +S[id].fixed_cost || 0 : 0) * period,
+        least: S[id] ? (+S[id].min_share || 0) / 100 : 0,
+      }))
+      .filter(s => s.state !== 'closed');
+    const buys = new Set(sources.map(s => s.id));
+    const supply = {};
+    const cost = {};
+    const cheapest = {};
     for (const s of net.supply)
-      if (N[s.supplier] && P[s.product]) {
+      if (N[s.supplier] && P[s.product] && buys.has(s.supplier)) {
         const at = key(s.supplier, s.product);
-        supply[at] = (supply[at] || 0) + s.qty * C.output(s.supplier) * period * (month ? 1.25 : 1); // sources can run up to 25% above their average month
-        price[at] = s.purchase_price != null && s.purchase_price !== '' ? +s.purchase_price : value(s.product);
-        cheapest[s.product] = Math.min(cheapest[s.product] ?? Infinity, price[at]);
+        // sources can run up to 25% above their average month
+        supply[at] = (supply[at] || 0) + s.qty * C.output(s.supplier) * period * (month ? 1.25 : 1);
+        cost[at] = s.purchase_price != null && s.purchase_price !== '' ? +s.purchase_price : value(s.product);
+        cheapest[s.product] = Math.min(cheapest[s.product] ?? Infinity, cost[at]);
       }
 
     const sites = ids('W')
-      .filter(l => F[l])
-      .map(l => {
-        const f = F[l],
-          offline = C.output(l) <= 0.01,
-          existing = +f.existing ? 1 : 0;
-        const state = fixed ? (fixed.includes(l) ? 'open' : 'closed') : mode[l] || 'auto';
+      .filter(id => F[id])
+      .map(id => {
+        const f = F[id];
+        const offline = C.output(id) <= 0.01;
+        const existing = +f.existing ? 1 : 0;
+        const state = held ? (id in held.sites ? 'open' : 'closed') : stateOf(scenario, f);
+        let sizes = sizesOf(net, f, goals);
+        if (held && held.sites[id]) sizes = sizes.filter(s => s.name === held.sites[id]);
+        else if (Array.isArray(fixed)) sizes = sizes.slice(0, 1);
+        if (!sizes.length) sizes = sizesOf(net, f, goals).slice(0, 1);
         return {
-          id: l,
+          id,
           existing,
           offline,
           state: offline ? 'closed' : state,
-          capacity: +f.capacity * C.output(l) * period,
-          usable: +f.capacity * C.output(l) * period * (month ? 1 : 1 - goals.spare / 100), // the spare is there to absorb the months above average
-          fixed: (+f.fixed_cost || 0) * goals.fixed * period,
-          change: ((existing ? -(+f.close_cost || 0) : +f.open_cost || 0) / goals.years) * period,
           handling: +f.handling_cost || 0,
+          least: (+f.min_load || 0) * period,
+          only: String(f.products || '')
+            .split(/[;,]/)
+            .map(s => s.trim())
+            .filter(Boolean),
+          sizes: sizes.map(s => ({
+            name: s.name,
+            capacity: s.capacity * C.output(id) * period,
+            // the spare is there to absorb the months above average, so those may use it
+            usable: s.capacity * C.output(id) * period * (month ? 1 : 1 - goals.spare / 100),
+            fixed: s.fixed * goals.fixed * period,
+            // closing is avoided by staying open, so for a site that runs today it counts as a saving
+            change: ((existing ? -(+f.close_cost || 0) : 0) + s.open) * (period / goals.years),
+          })),
         };
       });
 
-    // the best way to run each lane: the mode with the lowest freight + time + carbon cost
-    const carbon = goals.carbonPrice / 1000,
-      duties = net.duties || [];
+    /* every lane, with the best way to run it */
+    const duties = net.duties || [];
     const duty = (a, b, k) => {
-      const from = N[a].country,
-        to = N[b].country;
+      const from = N[a].country;
+      const to = N[b].country;
       if (!from || !to || from === to) return 0;
-      const d =
-        duties.find(x => x.from_country === from && x.to_country === to && x.product === k) ||
-        duties.find(x => x.from_country === from && x.to_country === to && !x.product);
+      const match = d => d.from_country === from && d.to_country === to;
+      const d = duties.find(x => match(x) && x.product === k) || duties.find(x => match(x) && !x.product);
       return value(k) * ((d ? +d.rate || 0 : 0) + C.duty(from, to)) + (d ? +d.fee || 0 : 0);
     };
-    const options = (from, to, inbound) => {
-      const dist = km(N[from], N[to]),
-        rate = goals.freight * C.freight(from, to) * (inbound ? goals.inbound : 1);
+    const agreed = {};
+    for (const r of net.rates || []) (agreed[key(r.from, r.to)] ||= []).push(r);
+    // every mode on one lane: cost and carbon per unit of each product, days, km
+    const ways = (from, to, space) => {
+      const km = goals.road * straight(N[from], N[to]);
+      const rate = goals.freight * C.freight(from, to);
+      const own = agreed[key(from, to)] || [];
       return net.modes
-        .filter(m => inbound || +m.outbound !== 0)
-        .map(m => ({
-          mode: m.id,
-          km: dist,
-          days: dist / (+m.speed_km_per_day || 600) + (m.handling_days ?? 0.5) + C.delay(from, to),
-          freight: ((+m.cost_per_unit || 0) + dist * m.cost_per_unit_km) * rate,
-          co2: dist * (+m.ef_kg_per_unit_km || 0),
-        }));
+        .filter(m => space === 0 || +m.outbound !== 0)
+        .map(m => {
+          const c = price(m, km, space, goals.fill / 100);
+          const quote = own.find(r => !r.mode || r.mode === m.id); // a rate agreed for this lane replaces the formula
+          return {
+            mode: m.id,
+            km,
+            days:
+              (quote && quote.days > 0 ? +quote.days : km / (+m.speed_km_per_day || 600) + (m.handling_days ?? 0.5)) +
+              C.delay(from, to),
+            freight: k => (quote ? +quote.cost_per_unit : c.perUnit * factor(k) + c.perPlace * use(k)) * rate,
+            co2: k => c.co2PerUnit + c.co2PerPlace * use(k),
+          };
+        });
     };
-    const inbound = [],
-      outbound = [];
-    for (const l of sites) {
-      if (l.state === 'closed') continue;
-      for (const i of sources) {
-        if (blocked.has(key(i, l.id))) continue;
-        const ways = options(i, l.id, true);
+    const pick = (list, score) => list.reduce((a, b) => (score(b) < score(a) ? b : a));
+    const lane = (from, to, product, w, more) => ({
+      from,
+      to,
+      product,
+      mode: w.mode,
+      km: w.km,
+      days: w.days,
+      freight: w.freight(product),
+      co2: w.co2(product),
+      duty: duty(from, to, product),
+      ...more,
+    });
+    const buying = (i, k, w) => ({
+      premium: cost[key(i, k)] - cheapest[k],
+      transit: (value(k) * holding * w.days) / 365,
+    });
+    const inbound = [];
+    const outbound = [];
+    const running = sites.filter(s => s.state !== 'closed');
+    const allowed = (s, k) => !s.only.length || s.only.includes(k);
+    for (const s of running)
+      for (const { id: i } of sources) {
+        if (blocked.has(key(i, s.id))) continue;
+        const list = ways(i, s.id, 0); // sites are filled with full trucks
         for (const k of products) {
-          if (!(supply[key(i, k)] > 0)) continue;
-          const score = w => w.freight * factor(k) + (value(k) * HOLDING_RATE * w.days) / 365 + w.co2 * carbon,
-            best = ways.reduce((a, b) => (score(b) < score(a) ? b : a));
-          inbound.push({
-            from: i,
-            to: l.id,
-            product: k,
-            ...best,
-            freight: best.freight * factor(k),
-            transit: (value(k) * HOLDING_RATE * best.days) / 365,
-            duty: duty(i, l.id, k),
-            premium: price[key(i, k)] - cheapest[k],
-          });
+          if (!(supply[key(i, k)] > 0) || !allowed(s, k)) continue;
+          const w = pick(list, x => x.freight(k) + (value(k) * holding * x.days) / 365 + x.co2(k) * carbon);
+          inbound.push(lane(i, s.id, k, w, { kind: 'in', ...buying(i, k, w) }));
         }
       }
-      for (const j of customers) {
-        if (blocked.has(key(l.id, j))) continue;
-        const ways = options(l.id, j, false);
-        for (const k of products) {
-          if (!(demand[key(j, k)] > 0)) continue;
-          const score = w => w.freight * factor(k) + goals.dayValue * w.days + w.co2 * carbon,
-            best = ways.reduce((a, b) => (score(b) < score(a) ? b : a));
-          const add = w =>
-            outbound.push({
-              from: l.id,
-              to: j,
-              product: k,
-              ...w,
-              freight: w.freight * factor(k),
-              duty: duty(l.id, j, k),
-              fast: w.days <= goals.fastDays + 1e-9,
-            });
-          add(best);
-          if (goals.fastShare > 0 && best.days > goals.fastDays) {
-            const quick = ways.filter(w => w.days <= goals.fastDays).sort((a, b) => score(a) - score(b))[0];
-            if (quick) add(quick);
-          } // paying for speed is an alternative to a closer site
+    // the last leg to a customer: the cheapest way, and the cheapest one in time when there is a delivery target
+    const late = {}; // customers with a delivery promise no lane can keep
+    function lastLeg(from, j, kind, carries, extra, part = 1) {
+      if (blocked.has(key(from, j))) return;
+      const space = Math.max(1, (part * (yearly[j] || 0)) / WEEKS / (+N[j].orders_per_week || goals.deliveries));
+      const all = ways(from, j, space);
+      const promise = +N[j].max_days || Infinity;
+      const list = all.filter(w => w.days <= promise + 1e-9);
+      late[j] = late[j] !== false && !list.length;
+      if (!list.length) return;
+      for (const k of products) {
+        if (!(demand[key(j, k)] > 0) || !carries(k)) continue;
+        const score = w => w.freight(k) + goals.dayValue * w.days + w.co2(k) * carbon;
+        const add = w =>
+          outbound.push(lane(from, j, k, w, { kind, fast: w.days <= goals.fastDays + 1e-9, ...extra(k, w) }));
+        const best = pick(list, score);
+        add(best);
+        if (goals.fastShare > 0 && best.days > goals.fastDays) {
+          const quick = list.filter(w => w.days <= goals.fastDays);
+          if (quick.length) add(pick(quick, score)); // paying for speed is an alternative to a closer site
         }
       }
     }
+    for (const j of customers) {
+      const nothing = () => ({ premium: 0, transit: 0 });
+      for (const s of running) lastLeg(s.id, j, 'out', k => allowed(s, k), nothing);
+      if (goals.direct > 0)
+        for (const { id: i } of sources)
+          lastLeg(
+            i,
+            j,
+            'direct',
+            k => supply[key(i, k)] > 0,
+            (k, w) => buying(i, k, w),
+            goals.direct / 100,
+          );
+    }
+
+    /* stock: a week's cycle stock is the same everywhere, safety stock grows with the spread of demand at each site */
+    const weeks = WEEKS * period;
+    const z = goals.service > 0 ? normalQuantile(goals.service / 100) : 0;
+    const spread = goals.variability / 100;
+    const stock = {
+      on: goals.service > 0,
+      hold: k => value(k) * holding * period,
+      cycle: 1 / weeks / 2,
+      // variance that one unit of yearly flow to this customer brings to the site that serves it
+      variance: (j, k) => (spread * spread * demand[key(j, k)]) / (weeks * weeks),
+      total: k => sum(customers, j => (spread * (demand[key(j, k)] || 0)) ** 2) / (weeks * weeks),
+      // safety stock per unit of standard deviation: covers the reorder week plus the trip
+      cover: Object.fromEntries(
+        running.map(s => {
+          const lanes = inbound.filter(a => a.to === s.id);
+          const weight = sum(lanes, a => supply[key(a.from, a.product)]);
+          const trip = weight ? sum(lanes, a => a.days * supply[key(a.from, a.product)]) / weight : 0;
+          return [s.id, z * Math.sqrt((REVIEW_DAYS + trip) / 7)];
+        }),
+      ),
+    };
     return {
       goals,
       N,
@@ -226,75 +421,146 @@ const MODEL = (() => {
       inbound,
       outbound,
       use,
+      stock,
       month,
+      late: customers.filter(j => late[j]),
       fixed: !!fixed,
       carbon,
     };
   }
 
-  /* ---------------- numbers -> optimization problem -> plan ---------------- */
-  function optimize(D, opt = {}) {
-    const { goals, sites, products, customers, demand, supply, inbound, outbound, use } = D,
-      P = new MILP.Problem(),
-      started = Date.now();
-    const total = sum(Object.values(demand)),
-      bySite = Object.fromEntries(sites.map(s => [s.id, s]));
+  /* ---------------- numbers -> optimization problem ---------------- */
+  // guess: the demand variance expected at each site and product. Safety stock follows its square root, which a linear
+  // program cannot hold, so the curve is replaced by its tangent at the guess. A tangent never lies below the curve:
+  // solving again from the last answer can only improve the plan.
+  function build(D, guess, single) {
+    const { goals, sites, products, customers, demand, supply, inbound, outbound, use, stock } = D;
+    const P = new MILP.Problem();
+    const total = sum(Object.values(demand));
+    const running = sites.filter(s => s.state !== 'closed');
     P.prio = [];
-    // y: is the site running
+    const group = (list, f) => {
+      const g = {};
+      for (const a of list) (g[f(a)] ||= []).push(a);
+      return g;
+    };
+
+    const slope = {};
     for (const s of sites) {
+      let base = 0;
+      for (const k of products) {
+        const at = key(s.id, k);
+        const scale = stock.on && s.state !== 'closed' ? stock.hold(k) * stock.cover[s.id] : 0;
+        const v = Math.max(guess[at] || 0, 1e-9);
+        slope[at] = scale / (2 * Math.sqrt(v));
+        base += (scale * Math.sqrt(v)) / 2;
+      }
+      s.base = base;
       s.y = P.addVar({
         int: true,
         lb: s.state === 'open' ? 1 : 0,
         ub: s.state === 'closed' ? 0 : 1,
-        obj: s.fixed + s.change,
+        obj: base + (s.sizes.length === 1 ? s.sizes[0].fixed + s.sizes[0].change : 0),
         name: `run[${s.id}]`,
       });
-      P.prio[s.y] = 1;
+      P.prio[s.y] = 2;
+      if (s.sizes.length === 1) s.sizes[0].z = s.y;
+      else
+        for (const o of s.sizes) {
+          o.z = P.addVar({
+            int: true,
+            ub: s.state === 'closed' ? 0 : 1,
+            obj: o.fixed + o.change,
+            name: `size[${s.id},${o.name}]`,
+          });
+          P.prio[o.z] = 1;
+        }
     }
+    const bySite = Object.fromEntries(sites.map(s => [s.id, s]));
     for (const a of inbound)
       a.x = P.addVar({
         obj: a.freight + a.transit + a.duty + a.premium + a.co2 * D.carbon,
         name: `in[${a.from},${a.to},${a.product}]`,
       });
-    for (const a of outbound)
+    for (const a of outbound) {
+      const viaSite = a.kind === 'out';
+      a.slope = viaSite ? slope[key(a.from, a.product)] * stock.variance(a.to, a.product) : 0;
+      const atSite = viaSite
+        ? bySite[a.from].handling + (stock.on ? stock.hold(a.product) * stock.cycle : 0) + a.slope
+        : 0;
       a.x = P.addVar({
-        obj: a.freight + a.duty + bySite[a.from].handling + goals.dayValue * a.days + a.co2 * D.carbon,
-        name: `out[${a.from},${a.to},${a.product},${a.mode}]`,
+        obj: a.freight + a.transit + a.duty + a.premium + a.co2 * D.carbon + goals.dayValue * a.days + atSite,
+        name: `${a.kind}[${a.from},${a.to},${a.product},${a.mode}]`,
       });
+    }
     const unmet = Object.keys(demand)
       .filter(d => demand[d] > 0)
       .map(d => ({ at: d, x: P.addVar({ ub: demand[d], obj: goals.lostSale, name: `unmet[${d}]` }) }));
 
-    const group = (list, f) => {
-      const g = {};
-      for (const a of list) (g[f(a)] = g[f(a)] || []).push(a);
-      return g;
-    };
-    const outTo = group(outbound, a => key(a.to, a.product)),
-      outFrom = group(outbound, a => key(a.from, a.product)),
-      inTo = group(inbound, a => key(a.to, a.product)),
-      inFrom = group(inbound, a => key(a.from, a.product)),
-      outSite = group(outbound, a => a.from);
-    for (const u of unmet)
-      P.addRow([...(outTo[u.at] || []).map(a => [a.x, 1]), [u.x, 1]], '=', demand[u.at], `demand[${u.at}]`);
-    for (const at of Object.keys(inFrom))
-      P.addRow(
-        inFrom[at].map(a => [a.x, 1]),
-        '<',
-        supply[at],
-        `supply[${at}]`,
-      );
-    for (const s of sites)
-      for (const k of products) {
-        const out = outFrom[key(s.id, k)] || [],
-          into = inTo[key(s.id, k)] || [];
-        if (out.length || into.length)
-          P.addRow([...into.map(a => [a.x, 1]), ...out.map(a => [a.x, -1])], '=', 0, `balance[${s.id},${k}]`);
+    /* everyone gets what they ask for, or it is counted as lost */
+    const toCustomer = group(outbound, a => key(a.to, a.product));
+    for (const u of unmet) {
+      const lanes = toCustomer[u.at] || [];
+      P.addRow([...lanes.map(a => [a.x, 1]), [u.x, 1]], '=', demand[u.at], `demand[${u.at}]`);
+      const straight = lanes.filter(a => a.kind === 'direct');
+      if (straight.length && goals.direct < 100)
+        P.addRow(
+          straight.map(a => [a.x, 1]),
+          '<',
+          (demand[u.at] * goals.direct) / 100,
+          `direct[${u.at}]`,
+        );
+    }
+
+    /* sources: what they can make, their yearly commitment, and the least they accept */
+    const fromSource = group([...inbound, ...outbound.filter(a => a.kind === 'direct')], a => key(a.from, a.product));
+    for (const s of D.sources) {
+      const committed = s.state === 'auto' && (s.fixed > 0 || s.least > 0);
+      s.u =
+        committed || s.fixed > 0
+          ? P.addVar({ int: true, lb: committed ? 0 : 1, ub: 1, obj: s.fixed, name: `buy[${s.id}]` })
+          : -1;
+      if (s.u >= 0) P.prio[s.u] = 2;
+      const mine = products.filter(k => fromSource[key(s.id, k)]);
+      for (const k of mine) {
+        const can = supply[key(s.id, k)];
+        const row = fromSource[key(s.id, k)].map(a => [a.x, 1]);
+        if (committed) P.addRow([...row, [s.u, -can]], '<', 0, `supply[${s.id},${k}]`);
+        else P.addRow(row, '<', can, `supply[${s.id},${k}]`);
       }
-    for (const s of sites) {
-      const out = outSite[s.id] || [];
+      if (committed && s.least > 0 && mine.length)
+        P.addRow(
+          [
+            ...mine.flatMap(k => fromSource[key(s.id, k)].map(a => [a.x, 1])),
+            [s.u, -s.least * sum(mine, k => supply[key(s.id, k)])],
+          ],
+          '>',
+          0,
+          `least[${s.id}]`,
+        );
+    }
+
+    /* sites: what goes in comes out, within the capacity of the size chosen */
+    const fromSite = group(
+      outbound.filter(a => a.kind === 'out'),
+      a => a.from,
+    );
+    const intoSite = group(inbound, a => a.to);
+    for (const s of running) {
+      const out = fromSite[s.id] || [];
+      const into = intoSite[s.id] || [];
+      if (s.sizes.length > 1) P.addRow([...s.sizes.map(o => [o.z, 1]), [s.y, -1]], '=', 0, `one_size[${s.id}]`);
+      for (const k of products) {
+        const row = [
+          ...into.filter(a => a.product === k).map(a => [a.x, 1]),
+          ...out.filter(a => a.product === k).map(a => [a.x, -1]),
+        ];
+        if (row.length) P.addRow(row, '=', 0, `balance[${s.id},${k}]`);
+      }
       if (!out.length) continue;
-      P.addRow([...out.map(a => [a.x, use(a.product)]), [s.y, -s.usable]], '<', 0, `capacity[${s.id}]`);
+      const load = out.map(a => [a.x, use(a.product)]);
+      P.addRow([...load, ...s.sizes.map(o => [o.z, -o.usable])], '<', 0, `capacity[${s.id}]`);
+      if (s.least > 0 && s.state === 'auto') P.addRow([...load, [s.y, -s.least]], '>', 0, `least[${s.id}]`);
       if (goals.maxShare < 100)
         P.addRow(
           out.map(a => [a.x, 1]),
@@ -303,22 +569,13 @@ const MODEL = (() => {
           `share[${s.id}]`,
         );
     }
+
+    /* limits on the whole network */
     const free = !D.fixed && sites.some(s => s.state === 'auto');
     const must = sites.filter(s => s.state === 'open').length;
-    if (free && goals.maxSites)
-      P.addRow(
-        sites.map(s => [s.y, 1]),
-        '<',
-        Math.max(goals.maxSites, must),
-        'max_sites',
-      );
-    if (free && goals.minSites)
-      P.addRow(
-        sites.map(s => [s.y, 1]),
-        '>',
-        Math.min(goals.minSites, sites.filter(s => s.state !== 'closed').length),
-        'min_sites',
-      );
+    const count = sites.map(s => [s.y, 1]);
+    if (free && goals.maxSites) P.addRow(count, '<', Math.max(goals.maxSites, must), 'max_sites');
+    if (free && goals.minSites) P.addRow(count, '>', Math.min(goals.minSites, running.length), 'min_sites');
     if (goals.fastShare > 0 && outbound.length) {
       const short = P.addVar({ obj: MISSED_TARGET_COST, name: 'short_of_target' });
       P.addRow(
@@ -329,15 +586,35 @@ const MODEL = (() => {
       );
     }
 
+    /* one site per customer, for the customers named in "single" */
+    const byLane = Object.values(group(outbound, a => key(a.from, a.to, a.product)));
+    const choice = {};
+    for (const list of byLane) {
+      const { from, to, product } = list[0];
+      if (!single.has(to) || list[0].kind !== 'out') continue;
+      const at = key(from, to);
+      if (!(at in choice)) choice[at] = { from, to, v: P.addVar({ int: true, ub: 1, name: `assign[${from},${to}]` }) };
+      P.addRow(
+        [...list.map(a => [a.x, 1]), [choice[at].v, -demand[key(to, product)]]],
+        '<',
+        0,
+        `assign[${from},${to},${product}]`,
+      );
+    }
+    for (const list of Object.values(group(Object.values(choice), c => c.to)))
+      P.addRow(
+        list.map(c => [c.v, 1]),
+        '<',
+        1,
+        `one_site[${list[0].to}]`,
+      );
+
     // "a customer can only be served by a site that runs" is implied by capacity, but stating it lane by lane makes the
     // search far quicker. There are too many to state them all, so only the ones a relaxed solution breaks are added.
-    const lanes = Object.values(group(outbound, a => key(a.from, a.to, a.product))).map(list => ({
-      list,
-      y: bySite[list[0].from].y,
-      most: demand[key(list[0].to, list[0].product)],
-      used: false,
-    }));
-    const rootCuts = x => {
+    const lanes = byLane
+      .filter(list => list[0].kind === 'out')
+      .map(list => ({ list, y: bySite[list[0].from].y, most: demand[key(list[0].to, list[0].product)], used: false }));
+    const cuts = x => {
       const rows = [];
       for (const lane of lanes) {
         if (lane.used || sum(lane.list, a => x[a.x]) <= lane.most * x[lane.y] + 1e-6 * lane.most + 1e-7) continue;
@@ -352,159 +629,291 @@ const MODEL = (() => {
       }
       return rows;
     };
-    if (opt.build) return P;
-    const R = P.n
-      ? MILP.solve(P, {
-          timeLimit: opt.timeLimit ?? 10000,
-          gap: 1e-4,
-          rootCuts: free ? rootCuts : null,
-          onProgress: opt.onProgress,
-        })
-      : { status: 'optimal', x: [], nodes: 0, gap: 0 };
-    if (!R.x) return { status: R.status === 'time' ? 'time' : 'error', time: Date.now() - started };
-    return report(D, P, R, unmet, total, started);
+    return { P, unmet, total, choices: Object.values(choice), cuts: free ? cuts : null };
   }
 
-  function report(D, P, R, unmet, total, started) {
-    const { goals, sites, products, demand, supply, use } = D,
-      x = R.x,
-      tiny = Math.max(1e-6, total * 1e-9);
-    const lanes = [...D.inbound.map(a => ({ ...a, kind: 'in' })), ...D.outbound.map(a => ({ ...a, kind: 'out' }))]
+  // a first idea of where demand will be served: evenly from as many sites as the volume needs
+  function firstGuess(D) {
+    const open = D.sites.filter(s => s.state !== 'closed');
+    const load = sum(Object.entries(D.demand), ([at, q]) => q * D.use(at.slice(at.lastIndexOf('|') + 1)));
+    const typical = open.length ? sum(open, s => s.sizes[0].usable) / open.length : 1;
+    const forced = open.filter(s => s.state === 'open').length;
+    const count = D.fixed ? open.length : Math.max(1, forced, Math.min(open.length, Math.ceil((load / typical) * 1.2)));
+    const guess = {};
+    for (const s of open) for (const k of D.products) guess[key(s.id, k)] = D.stock.total(k) / Math.max(1, count);
+    return guess;
+  }
+
+  /* ---------------- solve, and refine what is not linear ---------------- */
+  function optimize(D, opt = {}) {
+    const started = Date.now();
+    const limit = opt.timeLimit ?? 10000;
+    const left = () => limit - (Date.now() - started);
+    const run = (model, more) =>
+      model.P.n
+        ? MILP.solve(model.P, {
+            timeLimit: Math.max(200, left()),
+            gap: opt.gap ?? (single.size ? 5e-4 : 1e-4),
+            rootCuts: model.cuts,
+            onProgress: opt.onProgress,
+            ...more,
+          })
+        : { status: 'optimal', x: [], nodes: 0, gap: 0, obj: 0 };
+    const single = new Set();
+    let guess = firstGuess(D);
+    let best = null;
+    let relaxed = null; // a plan that still splits customers: a good place to start looking for one that does not
+    let nodes = 0;
+    const rounds = opt.rounds ?? (D.fixed || !D.stock.on ? 1 : 3);
+    for (let round = 0; round < rounds;) {
+      if (best && left() < 200) break;
+      const model = build(D, guess, single);
+      const start = relaxed ? withoutSplits(model, relaxed, D.sites, run) : null;
+      const R = run(model, { start });
+      nodes += R.nodes || 0;
+      if (!R.x) {
+        if (best) break;
+        return { status: R.status === 'time' ? 'time' : 'error', time: Date.now() - started };
+      }
+      const plan = report(D, model, R);
+      // one site per customer: only the customers that came out split need the extra yes-or-no decisions
+      if (D.goals.single && !D.month) {
+        const split = Object.keys(plan.customers).filter(j => sitesOf(plan, j).length > 1 && !single.has(j));
+        if (split.length && left() > 200) {
+          for (const j of split) single.add(j);
+          relaxed = plan;
+          continue;
+        }
+      }
+      round++;
+      const change = best ? Math.abs(best.steered - plan.steered) / Math.max(1, Math.abs(plan.steered)) : 1;
+      if (!best || plan.steered < best.steered) best = plan;
+      if (change < 1e-5) break;
+      guess = plan.variance;
+    }
+    delete best.variance;
+    best.nodes = nodes;
+    best.notes = explain(D, best);
+    best.time = Date.now() - started;
+    return best;
+  }
+
+  const sitesOf = (plan, j) => plan.customers[j].from.filter(id => plan.sites[id]);
+
+  // Turn a plan that splits customers into one that does not: keep the sites it runs and the customers it does not
+  // split, and place only the split ones. That is a small search, and it hands the full one a good answer to beat.
+  function withoutSplits(model, plan, sites, run) {
+    const { P, choices } = model;
+    const lb = P.lb.slice();
+    const ub = P.ub.slice();
+    const pin = (j, v) => {
+      P.lb[j] = Math.max(lb[j], Math.min(ub[j], v));
+      P.ub[j] = P.lb[j];
+    };
+    for (const s of sites) {
+      pin(s.y, plan.sites[s.id].open ? 1 : 0);
+      if (!plan.sites[s.id].open && s.sizes.length > 1) for (const o of s.sizes) pin(o.z, 0);
+    }
+    for (const c of choices) {
+      const from = sitesOf(plan, c.to);
+      if (from.length === 1) pin(c.v, from[0] === c.from ? 1 : 0);
+      else if (!from.includes(c.from)) pin(c.v, 0);
+    }
+    const R = run(model, { rootCuts: null, timeLimit: 1500, gap: 1e-3 });
+    P.lb = lb;
+    P.ub = ub;
+    return R.x || null;
+  }
+
+  /* ---------------- solution -> plan ---------------- */
+  function report(D, { P, unmet, total }, R) {
+    const { goals, sites, products, demand, use, stock } = D;
+    const x = R.x;
+    const tiny = Math.max(1e-6, total * 1e-9);
+    const lanes = [...D.inbound, ...D.outbound]
       .filter(a => x[a.x] > tiny)
       .map(({ x: j, ...a }) => ({ ...a, qty: x[j] }));
-    const into = lanes.filter(a => a.kind === 'in'),
-      out = lanes.filter(a => a.kind === 'out'),
-      lost = sum(unmet, u => x[u.x]);
+    const into = lanes.filter(a => a.kind === 'in');
+    const last = lanes.filter(a => a.kind !== 'in'); // the leg that reaches the customer
+    const out = last.filter(a => a.kind === 'out');
+    const lost = sum(unmet, u => x[u.x]);
     const plan = {
       status: R.status,
       gap: R.gap || 0,
-      nodes: R.nodes,
       size: { variables: P.n, constraints: P.rows.length },
       month: D.month,
+      objective: R.obj,
       demand: total,
       served: total - lost,
       unmet: lost > tiny * 10 ? lost : 0,
       lanes,
       sites: {},
+      sources: {},
       customers: {},
       open: [],
+      variance: {},
     };
+
+    let safety = 0;
+    let stockCost = 0;
+    let tangent = 0; // what the linear program thought the safety stock would cost
     for (const s of sites) {
-      const mine = out.filter(a => a.from === s.id),
-        open = x[s.y] > 0.5,
-        load = sum(mine, a => a.qty * use(a.product));
+      const mine = out.filter(a => a.from === s.id);
+      const open = x[s.y] > 0.5;
+      const size = s.sizes.length === 1 ? s.sizes[0] : s.sizes.find(o => x[o.z] > 0.5) || s.sizes[0];
+      const load = sum(mine, a => a.qty * use(a.product));
+      const at = { units: 0, cost: 0 };
+      if (open && stock.on)
+        for (const k of products) {
+          const flow = mine.filter(a => a.product === k);
+          const v = sum(flow, a => a.qty * stock.variance(a.to, k));
+          const kept = stock.cover[s.id] * Math.sqrt(v);
+          const cycle = sum(flow, a => a.qty) * stock.cycle;
+          plan.variance[key(s.id, k)] = v;
+          safety += kept * stock.hold(k);
+          at.units += kept + cycle;
+          at.cost += (kept + cycle) * stock.hold(k);
+        }
+      stockCost += at.cost;
+      if (open) tangent += s.base;
       plan.sites[s.id] = {
         open,
         existing: s.existing,
         offline: s.offline,
         state: s.state,
+        size: size.name,
         units: sum(mine, a => a.qty),
         load,
-        capacity: s.capacity,
-        used: s.capacity ? load / s.capacity : 0,
+        capacity: size.capacity,
+        used: size.capacity ? load / size.capacity : 0,
         customers: new Set(mine.map(a => a.to)).size,
-        fixed: s.fixed,
+        fixed: size.fixed,
+        change: size.change,
+        handling: s.handling,
+        stock: at.units,
+        stockCost: at.cost,
       };
       if (open) plan.open.push(s.id);
     }
+    for (const s of D.sources) {
+      const units = sum(
+        lanes.filter(a => a.from === s.id && a.kind !== 'out'),
+        a => a.qty,
+      );
+      plan.sources[s.id] = { units, used: units > tiny, fixed: s.u >= 0 && x[s.u] > 0.5 ? s.fixed : 0 };
+    }
+    const lateness = new Set(D.late);
     for (const j of D.customers) {
-      const mine = out.filter(a => a.to === j),
-        want = sum(products, k => demand[key(j, k)] || 0),
-        got = sum(mine, a => a.qty),
-        from = {};
+      const mine = last.filter(a => a.to === j);
+      const got = sum(mine, a => a.qty);
+      const from = {};
       for (const a of mine) from[a.from] = (from[a.from] || 0) + a.qty;
       plan.customers[j] = {
-        demand: want,
+        demand: sum(products, k => demand[key(j, k)] || 0),
         served: got,
         from: Object.entries(from)
           .sort((a, b) => b[1] - a[1])
           .map(([id]) => id),
         days: got ? sum(mine, a => a.qty * a.days) / got : null,
         km: got ? sum(mine, a => a.qty * a.km) / got : null,
+        late: lateness.has(j),
       };
     }
+
     const running = sites.filter(s => plan.sites[s.id].open);
+    const down = sites.filter(s => s.offline && s.existing); // still costs money while it is down
+    const ofSite = Object.fromEntries(sites.map(s => [s.id, s]));
     plan.terms = [
-      [
-        'Running the sites',
-        sum(running, s => s.fixed) +
-          sum(
-            sites.filter(s => s.offline && s.existing),
-            s => s.fixed,
-          ),
-      ],
+      ['Running the sites', sum([...running, ...down], s => plan.sites[s.id].fixed)],
+      // staying open is the reference for a site that runs today: closing it costs, keeping it does not
       [
         'Opening and closing sites',
         sum(
           sites.filter(s => !s.offline),
-          s => (s.existing ? (plan.sites[s.id].open ? 0 : -s.change) : plan.sites[s.id].open ? s.change : 0),
+          s => {
+            const stay = s.existing ? Math.min(...s.sizes.map(o => o.change)) : 0;
+            return plan.sites[s.id].open ? plan.sites[s.id].change - stay : -stay;
+          },
         ),
       ],
-      ['Handling', sum(out, a => a.qty * sites.find(s => s.id === a.from).handling)],
+      ['Handling', sum(out, a => a.qty * ofSite[a.from].handling)],
       ['Freight in', sum(into, a => a.qty * a.freight)],
-      ['Freight out', sum(out, a => a.qty * a.freight)],
-      ['Stock in transit', sum(into, a => a.qty * a.transit)],
+      ['Freight out', sum(last, a => a.qty * a.freight)],
+      ['Stock at the sites', stockCost],
+      ['Stock in transit', sum(lanes, a => a.qty * a.transit)],
       ['Duties and border fees', sum(lanes, a => a.qty * a.duty)],
-      ['Paying more than the cheapest source', sum(into, a => a.qty * a.premium)],
+      ['Paying more than the cheapest source', sum(lanes, a => a.qty * a.premium)],
+      ['Source commitments', sum(Object.values(plan.sources), s => s.fixed)],
       ['Lost sales', plan.unmet * goals.lostSale],
     ].map(([label, cost]) => ({ label, cost }));
     plan.cost = sum(plan.terms, t => t.cost);
     const got = Math.max(1e-9, plan.served);
-    plan.days = sum(out, a => a.qty * a.days) / got;
-    plan.km = sum(out, a => a.qty * a.km) / got;
+    plan.days = sum(last, a => a.qty * a.days) / got;
+    plan.km = sum(last, a => a.qty * a.km) / got;
     plan.fast = total
       ? sum(
-          out.filter(a => a.days <= goals.fastDays + 1e-9),
+          last.filter(a => a.days <= goals.fastDays + 1e-9),
           a => a.qty,
         ) / total
       : 0;
+    plan.direct =
+      sum(
+        last.filter(a => a.kind === 'direct'),
+        a => a.qty,
+      ) / got;
     plan.co2 = sum(lanes, a => a.qty * a.co2) / 1000;
-    plan.topShare = Math.max(0, ...running.map(s => plan.sites[s.id].units / Math.max(1e-9, plan.served)));
-    plan.notes = explain(D, plan);
-    plan.time = Date.now() - started;
+    plan.stock = sum(Object.values(plan.sites), s => s.stock);
+    plan.topShare = Math.max(0, ...running.map(s => plan.sites[s.id].units / got));
+    // the value being minimized, with the true safety stock in place of its tangent
+    plan.steered = R.obj - tangent - sum(out, a => a.qty * a.slope) + safety;
     return plan;
   }
 
   // in plain words: why demand is left over, or why a goal is missed
   function explain(D, plan) {
-    const { goals, products, demand, supply, sites } = D,
-      notes = [],
-      n = v => Math.round(v).toLocaleString('en-US');
+    const { goals, products, demand, supply, sites, sources, customers } = D;
+    const notes = [];
+    const n = v => Math.round(v).toLocaleString('en-US');
+    const usable = s => Math.max(...s.sizes.map(o => o.usable));
     if (plan.unmet) {
       const why = [];
       for (const k of products) {
-        const want = sum(D.customers, j => demand[key(j, k)] || 0),
-          have = sum(D.sources, i => supply[key(i, k)] || 0);
+        const want = sum(customers, j => demand[key(j, k)] || 0);
+        const have = sum(sources, i => supply[key(i.id, k)] || 0);
         if (want > have * 1.000001) why.push(`${k} is short at the source: ${n(want)} wanted, ${n(have)} available`);
       }
-      const load = sum(D.customers, j => sum(products, k => (demand[key(j, k)] || 0) * D.use(k))),
-        usable = sites.filter(s => s.state !== 'closed'),
-        room = sum(usable, s => s.usable);
-      const limit =
-        goals.maxSites && !D.fixed
-          ? sum(
-              usable
-                .map(s => s.usable)
-                .sort((a, b) => b - a)
-                .slice(0, goals.maxSites),
-            )
-          : room;
+      const load = sum(customers, j => sum(products, k => (demand[key(j, k)] || 0) * D.use(k)));
+      const open = sites.filter(s => s.state !== 'closed');
+      const room = sum(open, usable);
+      const biggest = open.map(usable).sort((a, b) => b - a);
+      const limit = goals.maxSites && !D.fixed ? sum(biggest.slice(0, goals.maxSites)) : room;
       if (load > room * 1.000001)
-        why.push(`the available sites can handle ${n(room)} pallet positions and ${n(load)} are needed`);
+        why.push(`the available sites can handle ${n(room)} unit places and ${n(load)} are needed`);
       else if (load > limit * 1.000001)
         why.push(`${goals.maxSites} site${goals.maxSites > 1 ? 's are' : ' is'} not enough room for this demand`);
       if (goals.maxShare < 100) {
-        const count = goals.maxSites && !D.fixed ? Math.min(goals.maxSites, usable.length) : usable.length;
+        const count = goals.maxSites && !D.fixed ? Math.min(goals.maxSites, open.length) : open.length;
         if (count * goals.maxShare < 99.99)
           why.push(
             `no site may carry more than ${goals.maxShare}% of demand, which needs at least ${Math.ceil(100 / goals.maxShare)} sites`,
           );
       }
+      const promised = customers.filter(j => plan.customers[j].late && plan.customers[j].demand > 0);
+      if (promised.length)
+        why.push(
+          `nothing can reach ${promised.slice(0, 3).join(', ')}${promised.length > 3 ? ` and ${promised.length - 3} more` : ''} within the days promised`,
+        );
+      if (!why.length) {
+        // a contract or a site can ask for more than there is to do
+        const total = sum(products, k => sum(customers, j => demand[key(j, k)] || 0));
+        const tied = sources.filter(s => s.least * sum(products, k => supply[key(s.id, k)] || 0) > total);
+        const empty = open.filter(s => s.least > load);
+        if (tied.length) why.push(`${tied[0].id} must sell you more than the ${n(total)} units wanted`);
+        if (empty.length) why.push(`${empty[0].id} needs at least ${n(empty[0].least)} units to run`);
+      }
       if (!why.length) why.push('serving it would cost more than the lost sale, or its lanes are closed');
-      notes.push({
-        level: 'bad',
-        text: `${n(plan.unmet)} units (${((100 * plan.unmet) / plan.demand).toFixed(1)}%) are not delivered: ${why.join('; ')}.`,
-      });
+      const share = ((100 * plan.unmet) / plan.demand).toFixed(1);
+      notes.push({ level: 'bad', text: `${n(plan.unmet)} units (${share}%) are not delivered: ${why.join('; ')}.` });
     }
     if (goals.fastShare > 0 && plan.fast * 100 < goals.fastShare - 0.05)
       notes.push({
@@ -516,10 +925,10 @@ const MODEL = (() => {
 
   // what is missing before a network can be solved at all
   function missing(scenario) {
-    const has = t => scenario.net.nodes.some(n => n.type === t),
-      need = [];
+    const has = t => scenario.net.nodes.some(n => n.type === t);
+    const need = [];
     if (!has('S')) need.push('a source');
-    if (!has('W')) need.push('a site');
+    if (!has('W') && !(scenario.goals && scenario.goals.direct >= 100)) need.push('a site');
     if (!has('C')) need.push('a customer');
     return need;
   }
@@ -529,15 +938,21 @@ const MODEL = (() => {
     if (need.length) return { status: 'empty', need };
     return optimize(prepare(scenario, opt), opt);
   }
+  // what a later run has to keep from a plan: its sites, their sizes and the sources it signed up
+  const keep = (plan, sourcesToo = true) => ({
+    sites: Object.fromEntries(plan.open.map(id => [id, plan.sites[id].size])),
+    sources: sourcesToo ? Object.keys(plan.sources).filter(i => plan.sources[i].used || plan.sources[i].fixed) : null,
+  });
+
   // the yearly problem as an LP file, for checking the answer with any desktop solver
   function lp(scenario, opt = {}) {
-    const P = optimize(prepare(scenario, opt), { ...opt, build: true }),
-      num = v => String(+v.toPrecision(12)),
-      x = j => 'x' + j;
+    const D = prepare(scenario, opt);
+    const { P } = build(D, firstGuess(D), new Set(D.goals.single ? D.customers : []));
+    const num = v => String(+v.toPrecision(12));
+    const x = j => 'x' + j;
     const terms = (idx, val) =>
       idx.map((j, i) => `${val[i] < 0 ? '-' : '+'} ${num(Math.abs(val[i]))} ${x(j)}`).join(' ');
-    const all = [...Array(P.n).keys()],
-      ints = all.filter(j => P.int[j]);
+    const all = [...Array(P.n).keys()];
     return [
       '\\ ' + P.names.map((name, j) => `${x(j)} = ${name}`).join('\n\\ '),
       'Minimize',
@@ -547,40 +962,72 @@ const MODEL = (() => {
       'Bounds',
       ...all.map(j => ` ${num(P.lb[j])} <= ${x(j)}${isFinite(P.ub[j]) ? ' <= ' + num(P.ub[j]) : ''}`),
       'Generals',
-      ' ' + ints.map(x).join(' '),
+      ' ' +
+        all
+          .filter(j => P.int[j])
+          .map(x)
+          .join(' '),
       'End',
       '',
     ].join('\n');
   }
-  // the sites that run today, under the same conditions: what "do nothing" costs
-  const today = scenario => {
+
+  // what "do nothing" costs under the same conditions: the sites that run today, at the size they have. If the data
+  // says who serves whom today, those lanes are kept too.
+  function today(scenario) {
     const ids = scenario.net.facilities.filter(f => +f.existing).map(f => f.id);
-    return ids.length ? solve({ ...scenario, goals: { ...scenario.goals, spare: 0 } }, { fixed: ids }) : null;
-  };
-  function year(scenario, openIds, each) {
+    if (!ids.length) return null;
+    const now = {};
+    for (const c of scenario.net.current || []) (now[c.customer] ||= new Set()).add(c.site);
+    const elsewhere = Object.entries(now).flatMap(([j, from]) =>
+      scenario.net.nodes.filter(n => n.type !== 'C' && !from.has(n.id)).map(n => key(n.id, j)),
+    );
+    const goals = { ...scenario.goals, spare: 0, sizes: 0, direct: 0 };
+    return solve({ ...scenario, goals, blocked: [...(scenario.blocked || []), ...elsewhere] }, { fixed: ids });
+  }
+  function year(scenario, plan, each) {
+    const fixed = Array.isArray(plan) ? plan : keep(plan);
     const months = [];
     for (let month = 1; month <= 12; month++) {
-      const p = solve(scenario, { fixed: openIds, month });
+      const p = solve(scenario, { fixed, month });
       months.push(p);
       if (each) each(p, month);
     }
     return months;
   }
   function curve(scenario, each) {
-    const states = scenario.net.facilities.map(f => (scenario.sites || {})[f.id] || 'auto'),
-      low = Math.max(1, states.filter(s => s === 'open').length),
-      high = Math.min(states.filter(s => s !== 'closed').length, low + 8),
-      points = [];
+    const states = scenario.net.facilities.map(f => stateOf(scenario, f));
+    const low = Math.max(1, states.filter(s => s === 'open').length);
+    const high = Math.min(states.filter(s => s !== 'closed').length, low + 8);
+    const points = [];
     for (let n = low; n <= high; n++) {
-      const p = solve({ ...scenario, goals: { ...scenario.goals, maxSites: n, minSites: n } }, { timeLimit: 4000 });
-      if (p.status === 'time' || p.status === 'error' || p.status === 'empty') continue;
-      const point = { n: p.open.length, cost: p.cost, days: p.days, unmet: p.unmet, open: p.open };
+      const goals = { ...scenario.goals, maxSites: n, minSites: n };
+      const p = solve({ ...scenario, goals }, { timeLimit: 4000, rounds: 1 });
+      if (!p.lanes) continue;
+      const point = { n: p.open.length, cost: p.cost, days: p.days, unmet: p.unmet, open: p.open, keep: keep(p) };
       points.push(point);
       if (each) each(point);
     }
     return points;
   }
 
-  return { GOALS, SEASON, solve, today, year, curve, lp, km, allYear, missing, prepare };
+  return {
+    GOALS,
+    SEASON,
+    WEEKS,
+    solve,
+    today,
+    year,
+    curve,
+    keep,
+    lp,
+    straight,
+    allYear,
+    missing,
+    prepare,
+    sizesOf,
+    stateOf,
+    normalQuantile,
+  };
 })();
 if (typeof module !== 'undefined') module.exports = MODEL;
