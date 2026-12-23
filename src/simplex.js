@@ -370,6 +370,8 @@ const NET_SIMPLEX = (() => {
       this.alpha = new Float64Array(n + m);
       this.touched = new Int32Array(n + m);
       this.mark = new Uint8Array(n + m);
+      this.who = new Int32Array(n + m);
+      this.ratio = new Float64Array(n + m);
     }
     clone() {
       const o = Object.assign(Object.create(LP.prototype), this);
@@ -533,41 +535,56 @@ const NET_SIMPLEX = (() => {
         const target = low ? lb[k] : ub[k];
         const count = this.row(r);
         // who may enter: moving it must bring x_k back
-        const able = [];
+        const { who, ratio } = this;
+        let able = 0;
         for (let e = 0; e < count; e++) {
           const j = touched[e];
           const a = alpha[j];
-          if (Math.abs(a) < PIV || lb[j] === ub[j]) continue;
-          const up = low ? a < 0 : a > 0; // the way j has to move
-          if (up ? x[j] < ub[j] - 1e-12 : x[j] > lb[j] + 1e-12)
-            able.push({ j, a: Math.abs(a), t: Math.max(0, up ? d[j] : -d[j]) / Math.abs(a), room: ub[j] - lb[j] });
+          if ((a < PIV && a > -PIV) || lb[j] === ub[j]) continue;
+          if (low ? a < 0 : a > 0) {
+            if (x[j] >= ub[j] - 1e-12) continue; // it has to go up, and cannot
+            ratio[j] = d[j] > 0 ? d[j] / Math.abs(a) : 0;
+          } else {
+            if (x[j] <= lb[j] + 1e-12) continue;
+            ratio[j] = d[j] < 0 ? -d[j] / Math.abs(a) : 0;
+          }
+          who[able++] = j;
         }
         // pass over those that only have a short way to go: they flip to their other bound
         let need = low ? lb[k] - x[k] : x[k] - ub[k];
         let q = -1;
-        const flips = [];
-        let list = able;
-        while (list.length) {
+        let from = 0; // who[0..from) flips
+        for (let pass = 0; from < able; pass++) {
+          if (pass === 8) who.subarray(from, able).sort((i, j) => ratio[i] - ratio[j]);
           let reach = INF;
-          for (const o of list) reach = Math.min(reach, o.t + DTOL / o.a);
-          let gain = 0;
-          let best = null;
-          const later = [];
-          const group = [];
-          for (const o of list)
-            if (o.t <= reach) {
-              group.push(o);
-              gain += o.a * o.room;
-              if (!best || o.a > best.a) best = o;
-            } else later.push(o);
-          if (need - gain > 1e-9 * (1 + Math.abs(need))) {
-            for (const o of group) flips.push(o.j);
-            need -= gain;
-            list = later;
-            continue;
+          for (let e = from; e < able; e++) {
+            const j = who[e];
+            if (pass >= 8 && ratio[j] > reach) break;
+            const t = ratio[j] + DTOL / Math.abs(alpha[j]);
+            if (t < reach) reach = t;
           }
-          q = best.j;
-          break;
+          let gain = 0;
+          let best = 0;
+          let to = from;
+          for (let e = from; e < able; e++) {
+            const j = who[e];
+            if (ratio[j] > reach) {
+              if (pass >= 8) break;
+              continue;
+            }
+            const a = Math.abs(alpha[j]);
+            gain += a * (ub[j] - lb[j]);
+            if (a > best) {
+              best = a;
+              q = j;
+            }
+            who[e] = who[to];
+            who[to++] = j;
+          }
+          if (need - gain <= 1e-9 * (1 + need)) break;
+          need -= gain;
+          from = to;
+          q = -1;
         }
         if (q < 0) {
           if (sure || !this.basis.updates) return leave('infeasible');
@@ -585,12 +602,13 @@ const NET_SIMPLEX = (() => {
         }
         sure = false;
         const pivot = y[r];
-        if (flips.length) {
-          for (const j of flips) {
+        if (from) {
+          for (let e = 0; e < from; e++) {
+            const j = who[e];
             const to = x[j] <= lb[j] + 1e-12 ? ub[j] : lb[j];
             const dx = to - x[j];
             x[j] = to;
-            for (let e = byCol.start[j]; e < byCol.start[j + 1]; e++) v[byCol.at[e]] += dx * byCol.val[e];
+            for (let i = byCol.start[j]; i < byCol.start[j + 1]; i++) v[byCol.at[i]] += dx * byCol.val[i];
           }
           this.basis.ftran(v, flip);
           for (let p = 0; p < m; p++) if (flip[p]) x[head[p]] -= flip[p];

@@ -670,17 +670,20 @@ const MODEL = (() => {
       if (best && left() < 200) break;
       const model = build(D, guess, single);
       const start = relaxed ? withoutSplits(model, relaxed, D.sites, run) : null;
-      const R = run(model, { start });
+      // while finding out whether customers come out split, keep most of the time for the harder problem that follows
+      const scout = D.goals.single && !D.month && !single.size && !opt.fixed;
+      const R = run(model, scout ? { timeLimit: limit * 0.3, gap: 1e-3 } : { start });
       nodes += R.nodes || 0;
       if (!R.x) {
-        if (best) break;
-        return { status: R.status === 'time' ? 'time' : 'error', time: Date.now() - started };
+        if (!best && !relaxed) return { status: R.status === 'time' ? 'time' : 'error', time: Date.now() - started };
+        best = best || relaxed;
+        break;
       }
       const plan = report(D, model, R);
       // one site per customer: that takes a yes-or-no decision per customer and site, only stated if some came out split
       if (D.goals.single && !D.month) {
         const split = Object.keys(plan.customers).filter(j => sitesOf(plan, j).length > 1);
-        if (split.length && !single.size) {
+        if ((split.length || R.gap > 1e-4) && !single.size) {
           for (const j of Object.keys(plan.customers)) single.add(j);
           relaxed = plan;
           continue;
@@ -916,6 +919,12 @@ const MODEL = (() => {
       const share = ((100 * plan.unmet) / plan.demand).toFixed(1);
       notes.push({ level: 'bad', text: `${n(plan.unmet)} units (${share}%) are not delivered: ${why.join('; ')}.` });
     }
+    const split = goals.single && !D.month ? customers.filter(j => sitesOf(plan, j).length > 1) : [];
+    if (split.length)
+      notes.push({
+        level: 'warn',
+        text: `Time ran out before every customer had a single site: ${split.length} still get theirs from two or more.`,
+      });
     if (goals.fastShare > 0 && plan.fast * 100 < goals.fastShare - 0.05)
       notes.push({
         level: 'warn',

@@ -57,8 +57,9 @@ const NET_MILP = (() => {
   function solve(P, opt = {}) {
     const t0 = Date.now(),
       timeLimit = opt.timeLimit ?? 20000,
-      deadline = t0 + timeLimit,
       gapTol = opt.gap ?? 1e-6;
+    // without any solution yet, a little over time beats coming back with nothing
+    let deadline = t0 + timeLimit * (opt.inner ? 1 : 1.6);
     const maxIt = opt.maxIt ?? 200000,
       nodeLimit = opt.nodeLimit ?? 200000;
     if (P.trivialInfeasible) return { status: 'infeasible', reason: P.trivialInfeasible, time: 0, nodes: 0 };
@@ -211,9 +212,12 @@ const NET_MILP = (() => {
     // node = {bnds: [[j, lo, hi], ...], bound, depth}
     let open = [{ bnds: [], bound: rootObj, depth: 0 }];
     const absTol = 1e-9;
+    let branched = false; // the last node of the list is a child of the one just solved
+    let plunge = 0;
     let status = 'optimal',
       lp = root.clone();
     while (open.length) {
+      if (inc) deadline = t0 + timeLimit;
       if (Date.now() > deadline || nodes >= nodeLimit) {
         status = 'limit';
         break;
@@ -231,7 +235,14 @@ const NET_MILP = (() => {
             bb = open[i].bound;
             pick = i;
           }
+        // stay in the branch just made while it is about as promising: its answer is only a few steps away
+        const next = open[open.length - 1];
+        if (branched && plunge < 12 && next.bound <= bb + 0.3 * (incObj - bb)) {
+          pick = open.length - 1;
+          plunge++;
+        } else plunge = 0;
       }
+      branched = false;
       const node = open[pick];
       open[pick] = open[open.length - 1];
       open.pop();
@@ -282,6 +293,7 @@ const NET_MILP = (() => {
         spent += Date.now() - from;
         nextLook = nodes + lookEvery;
       }
+      branched = true;
       // One of several. On the way down to a solution, take the likeliest; after that, split the candidates in two halves
       // instead of asking yes or no about one of them.
       const left = (groupOf.get(j) || []).filter(i => lp.ub[i] > 0.5);
