@@ -1,0 +1,118 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const MODEL = require('../src/model.js');
+const SAMPLES = require('../src/samples.js');
+const TEMPLATE = require('../src/template.js');
+const XLSX = require('../src/xlsx.js');
+const { close } = require('./helpers.js');
+
+const tables = sheets =>
+  Object.fromEntries(
+    sheets.map(s => [
+      s.name,
+      { headers: s.headers, rows: s.rows.map(r => Object.fromEntries(s.headers.map((h, i) => [h, r[i]]))) },
+    ]),
+  );
+const small = {
+  customers: 'customer,demand\nDallas,12000\nChicago,9000\n"Montréal, QC",3000',
+  sites: 'site,capacity,runs_today\nDC Memphis,20000,yes\nDC Toronto,15000,no',
+  sources: 'source\nMonterrey',
+};
+const read = (more = {}, options) => {
+  const all = { ...small, ...more };
+  return TEMPLATE.read(
+    Object.fromEntries(
+      Object.entries(all)
+        .filter(([, v]) => v)
+        .map(([k, v]) => [k, TEMPLATE.csv(v)]),
+    ),
+    options,
+  );
+};
+const wrong = more => {
+  const { report, net } = read(more);
+  assert.ok(!report.ok && !net);
+  return report.errors.map(e => e.text).join(' ');
+};
+
+test('every sample survives the trip through a real workbook', async () => {
+  for (const { id, make } of SAMPLES.list) {
+    const net = make();
+    const file = XLSX.write(TEMPLATE.sheets(net));
+    const bytes =
+      file instanceof Uint8Array ? file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) : file;
+    const { report, net: back } = TEMPLATE.read(await XLSX.read(bytes));
+    assert.ok(report.ok, JSON.stringify(report.errors));
+    close(MODEL.solve({ net: back }).cost, MODEL.solve({ net }).cost, 1e-9);
+    assert.equal(back.nodes.length, net.nodes.length, id);
+  }
+});
+
+test('the empty workbook loads as it is', () => {
+  const { report, net } = TEMPLATE.read(tables(TEMPLATE.blank()));
+  assert.deepEqual(report.errors, []);
+  assert.equal(MODEL.solve({ net }).unmet, 0);
+});
+
+test('names and a few numbers are enough, and what was filled in is listed', () => {
+  const { report, net, defaults } = read();
+  assert.deepEqual(report.errors, []);
+  assert.equal(net.nodes.find(n => n.id === 'Montréal, QC').country, 'CA');
+  assert.equal(net.facilities[0].fixed_cost, 200000);
+  assert.ok(defaults.some(d => /Running cost: \$10 per unit/.test(d)));
+  assert.equal(MODEL.solve({ net }).unmet, 0);
+});
+
+test('default costs follow how many units fit on a truck', () => {
+  const pallets = read();
+  const cases = read({}, { perVehicle: 2600 });
+  assert.equal(cases.net.modes.find(m => m.id === 'truck').vehicle_units, 2600);
+  close(cases.net.facilities[0].handling_cost * 100, pallets.net.facilities[0].handling_cost, 1e-9);
+});
+
+test('other column names, separators and number formats are understood', () => {
+  const { report, net } = read({
+    customers: 'Market;Annual Demand;Latitude;Longitude\nNorth;"12,000";45.1;-93.2\nSouth;$8000;30.2;-97.7',
+    sites: 'warehouse\tannual capacity\texisting\tcity\nHub A\t30 000\tY\tMemphis',
+    sources: null,
+    suppliers: 'Supplier,Annual volume,Location\nMill,50000,Atlanta',
+  });
+  assert.deepEqual(
+    report.errors.filter(e => !/supply|volume/.test(e.text)),
+    [],
+  );
+  assert.equal(net.demand[0].qty, 12000);
+  assert.equal(net.facilities[0].capacity, 30000);
+});
+
+test('mistakes are named with their table, column and row', () => {
+  assert.match(wrong({ sources: null }), /no sources table/);
+  assert.match(
+    wrong({ customers: 'customer,demand\nDallas,many' }),
+    /customers, column "demand": not a number on row 2/,
+  );
+  assert.match(wrong({ customers: 'customer,demand\nDallas,-5' }), /below zero on row 2/);
+  assert.match(wrong({ customers: 'customer,demand\nAtlantis,5' }), /No position for one place: “Atlantis”/);
+  assert.match(wrong({ customers: 'customer,demand,lat,lon\nX,5,120,10' }), /not a position on the map on row 2/);
+  assert.match(wrong({ customers: 'customer\nDallas' }), /missing the column "demand"/);
+  assert.match(wrong({ sites: 'site,capacity,runs_today\nDC Memphis,20000,maybe' }), /neither yes nor no/);
+  assert.match(wrong({ sites: 'site,capacity\nDC Memphis,2\nDC Memphis,3' }), /a name used further up on row 3/);
+  assert.match(wrong({ sites: 'site,capacity\nDallas,2' }), /another kind of place/);
+  assert.match(wrong({ rates: 'from,to,cost_per_unit\nDC Memphis,Boston,3' }), /rates, column "to"/);
+  assert.match(wrong({ months: 'month,demand\nJuli,3\nSmarch,4' }), /not a month on row 3/);
+  assert.match(
+    wrong({ customers: 'customer,demand,current_site\nDallas,5,DC Nowhere' }),
+    /not in the sites table on row 2/,
+  );
+});
+
+test('junk does not crash the reader', () => {
+  for (const text of ['', '\n\n', ',,,\n,,,', '"', 'a,b\n"unclosed', '\u0000\u0001', '<html></html>']) {
+    const { report } = TEMPLATE.read({
+      customers: TEMPLATE.csv(text),
+      sites: TEMPLATE.csv(text),
+      sources: TEMPLATE.csv(text),
+    });
+    assert.ok(!report.ok);
+  }
+});

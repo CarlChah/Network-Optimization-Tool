@@ -1,256 +1,836 @@
-// The Excel workbook for a network: writes one from what is on the map, and reads one back with checks
-// that say exactly what to fix.
+// Your own data: which tables and columns the tool reads, the workbook that explains them, and the reader that turns an
+// Excel file or CSV tables into a network. Only a few columns are required; everything left out gets a stated default.
 const TEMPLATE = (() => {
   const CHECK = typeof UPLOAD_CHECK !== 'undefined' ? UPLOAD_CHECK : require('./validate.js');
   const DEFAULTS = typeof SAMPLES !== 'undefined' ? SAMPLES : require('./samples.js');
-  // sheet -> [column, meaning, 'text' | 'number', required]
-  const SHEETS = {
-    nodes: [
-      ['id', 'Name of the place, unique', 'text', 1],
-      ['type', 'S = source (plant, supplier, port), W = site (warehouse or DC), C = customer', 'text', 1],
-      ['country', 'Two-letter code, used for duties', 'text'],
-      ['lat', 'Latitude in decimal degrees, for example 43.65', 'number', 1],
-      ['lon', 'Longitude in decimal degrees, for example -79.38', 'number', 1],
-    ],
-    facilities: [
-      ['id', 'A site from the nodes sheet (type W)', 'text', 1],
-      ['capacity', 'Capacity a year', 'number', 1],
-      ['fixed_cost', 'Cost a year to run it ($)', 'number', 1],
-      ['open_cost', 'One-off cost to open it ($)', 'number'],
-      ['close_cost', 'One-off cost to close it ($)', 'number'],
-      ['existing', '1 if it runs today, 0 for a candidate', 'number'],
-      ['handling_cost', 'Cost per unit handled ($)', 'number'],
-    ],
-    demand: [
-      ['customer', 'A customer from the nodes sheet (type C)', 'text', 1],
-      ['product', 'A product', 'text', 1],
-      ['qty', 'Units a year', 'number', 1],
-    ],
-    supply: [
-      ['supplier', 'A source from the nodes sheet (type S)', 'text', 1],
-      ['product', 'A product it supplies', 'text', 1],
-      ['qty', 'Units it can supply a year', 'number', 1],
-      ['purchase_price', 'Price per unit at the source ($)', 'number'],
-    ],
-    products: [
-      ['id', 'Product or product family', 'text', 1],
-      ['value', 'Value per unit ($), for duties and stock in transit', 'number'],
-      ['capacity_use', 'Capacity one unit takes up at a site (1 = one pallet position)', 'number'],
-      ['cost_factor', 'Freight cost vs a standard unit (1 = same)', 'number'],
-    ],
-    modes: [
-      ['id', 'Transport mode, for example truck or rail', 'text', 1],
-      ['cost_per_unit_km', 'Freight cost per unit per km ($)', 'number', 1],
-      ['cost_per_unit', 'Flat cost per unit and trip ($), for example rail drayage', 'number'],
-      ['speed_km_per_day', 'Distance covered a day', 'number'],
-      ['handling_days', 'Days added to every trip', 'number'],
-      ['ef_kg_per_unit_km', 'CO2 per unit per km (kg)', 'number'],
-      ['outbound', '1 if it can deliver to customers, 0 if it only feeds sites', 'number'],
-    ],
-    duties: [
-      ['from_country', 'Country shipped from', 'text', 1],
-      ['to_country', 'Country shipped to', 'text', 1],
-      ['product', 'Only this product (blank = all)', 'text'],
-      ['rate', 'Duty as a share of value (0.25 = 25%)', 'number'],
-      ['fee', 'Border fee per unit ($)', 'number'],
-    ],
-  };
-  const REQUIRED = ['nodes', 'facilities', 'demand', 'supply'];
+  const YEAR = (typeof MODEL !== 'undefined' ? MODEL : require('./model.js')).SEASON;
 
+  /* ---------------- the tables ---------------- */
+  // column: [name, type, required, what to enter, example, what happens when it is left out, other names it goes by]
+  const PLACE = (example, lat, lon, country) => [
+    ['city', 'text', 0, 'City, instead of coordinates', example, 'The name is looked up', ['town', 'location']],
+    ['lat', 'coordinate', 0, 'Latitude in decimal degrees', lat, 'Looked up from the city', ['latitude']],
+    [
+      'lon',
+      'coordinate',
+      0,
+      'Longitude in decimal degrees',
+      lon,
+      'Looked up from the city',
+      ['lng', 'long', 'longitude'],
+    ],
+    ['country', 'text', 0, 'Name or two-letter code, used for duties', country, 'Read from the map', ['country code']],
+  ];
+  const TABLES = {
+    customers: {
+      required: true,
+      text: 'Who you deliver to, and how much. Use one row per product if you list products.',
+      names: ['customer', 'demand', 'markets', 'stores'],
+      columns: [
+        [
+          'customer',
+          'text',
+          1,
+          'Name of the customer, store or region',
+          'Dallas stores',
+          '',
+          ['name', 'id', 'market', 'store'],
+        ],
+        ['demand', 'number', 1, 'Units a year', 24000, '', ['qty', 'quantity', 'volume', 'annual demand', 'units']],
+        ...PLACE('Dallas', 32.78, -96.8, 'US'),
+        ['product', 'text', 0, 'Product or product family', 'Packaged', 'One product', ['sku', 'item', 'family']],
+        [
+          'max_days',
+          'number',
+          0,
+          'Delivery promise in days',
+          2,
+          'No promise',
+          ['promise', 'lead time', 'max lead time'],
+        ],
+        [
+          'orders_per_week',
+          'number',
+          0,
+          'Deliveries a week; sets how full trucks are',
+          3,
+          'As in Setup (5)',
+          ['deliveries per week'],
+        ],
+        [
+          'current_site',
+          'text',
+          0,
+          'Site that serves it today',
+          'DC Chicago',
+          'The model assigns today’s customers',
+          ['served by', 'current dc', 'warehouse'],
+        ],
+      ],
+    },
+    sites: {
+      required: true,
+      text: 'Warehouses you run today and places where you could open one.',
+      names: ['site', 'facilities', 'facility', 'warehouses', 'warehouse', 'dcs', 'dc'],
+      columns: [
+        ['site', 'text', 1, 'Name of the warehouse', 'DC Chicago', '', ['name', 'id', 'warehouse', 'dc', 'facility']],
+        ['capacity', 'number', 1, 'Units it can handle a year', 120000, '', ['throughput', 'annual capacity']],
+        ...PLACE('Chicago', 41.88, -87.63, 'US'),
+        [
+          'runs_today',
+          'yes',
+          0,
+          'yes if it runs today, no for a candidate',
+          'yes',
+          'No, a candidate',
+          ['existing', 'open', 'open today', 'current'],
+        ],
+        [
+          'running_cost',
+          'number',
+          0,
+          'Rent, labor and overhead a year ($)',
+          1200000,
+          '$10 per unit of capacity',
+          ['fixed cost', 'annual cost'],
+        ],
+        ['handling_cost', 'number', 0, 'Cost to handle one unit ($)', 7, '$7', ['variable cost', 'cost per unit']],
+        [
+          'opening_cost',
+          'number',
+          0,
+          'One-off cost to open it ($)',
+          1500000,
+          '$12.50 per unit of capacity',
+          ['open cost', 'capex', 'investment'],
+        ],
+        [
+          'closing_cost',
+          'number',
+          0,
+          'One-off cost to close it ($)',
+          800000,
+          '$6.50 per unit of capacity',
+          ['close cost'],
+        ],
+        [
+          'min_load',
+          'number',
+          0,
+          'Fewest units a year worth running it for',
+          20000,
+          'None',
+          ['minimum volume', 'min volume'],
+        ],
+        [
+          'products',
+          'text',
+          0,
+          'Only these products, separated by commas',
+          'Packaged',
+          'Every product',
+          ['only products'],
+        ],
+      ],
+    },
+    sources: {
+      required: true,
+      text: 'Plants, suppliers and ports the goods come from.',
+      names: ['source', 'supply', 'suppliers', 'supplier', 'plants', 'plant', 'ports'],
+      columns: [
+        [
+          'source',
+          'text',
+          1,
+          'Name of the plant, supplier or port',
+          'Plant Monterrey',
+          '',
+          ['name', 'id', 'supplier', 'plant', 'port'],
+        ],
+        ...PLACE('Monterrey', 25.67, -100.31, 'MX'),
+        ['product', 'text', 0, 'Product it supplies', 'Packaged', 'Every product', ['sku', 'item', 'family']],
+        [
+          'supply',
+          'number',
+          0,
+          'Units it can deliver a year',
+          100000,
+          'No limit',
+          ['qty', 'quantity', 'capacity', 'volume'],
+        ],
+        [
+          'price',
+          'number',
+          0,
+          'Price per unit there ($)',
+          770,
+          'The product’s value',
+          ['purchase price', 'unit price', 'cost'],
+        ],
+        ['contract_cost', 'number', 0, 'Cost a year of using it at all ($)', 250000, 'None', ['fixed cost']],
+        [
+          'min_share',
+          'percent',
+          0,
+          'Least you must buy, % of its supply',
+          20,
+          'None',
+          ['minimum share', 'take or pay'],
+        ],
+      ],
+    },
+    products: {
+      text: 'What you ship, if units differ in value or size.',
+      names: ['product', 'items', 'skus'],
+      columns: [
+        ['product', 'text', 1, 'Product or product family', 'Packaged', '', ['name', 'id', 'sku', 'item', 'family']],
+        ['value', 'number', 0, 'Value of one unit ($), for stock and duties', 900, '$500', ['unit value', 'cost']],
+        ['space', 'number', 0, 'Room one unit takes, 1 = standard', 1, '1', ['capacity use', 'size', 'volume']],
+        ['freight_factor', 'number', 0, 'Part-load price against a standard unit', 1, '1', ['cost factor']],
+      ],
+    },
+    transport: {
+      text: 'How goods move and what it costs. Left out: truck, part load, rail and express at typical rates.',
+      names: ['modes', 'mode', 'freight'],
+      columns: [
+        ['mode', 'text', 1, 'Truck, rail, ocean…', 'truck', '', ['name', 'id']],
+        ['cost_per_km', 'number', 0, 'Per vehicle and km ($)', 1.45, '0', []],
+        ['cost_per_trip', 'number', 0, 'Per vehicle and trip ($)', 140, '0', []],
+        ['units_per_vehicle', 'number', 0, 'Units on a full vehicle', 26, 'Priced per unit only', ['vehicle units']],
+        ['cost_per_unit_km', 'number', 0, 'Per unit and km ($)', 0.13, '0', []],
+        ['cost_per_unit', 'number', 0, 'Per unit ($)', 38, '0', []],
+        ['min_charge', 'number', 0, 'Least per shipment ($)', 95, '0', ['minimum charge']],
+        ['km_per_day', 'number', 0, 'Distance covered in a day', 650, '600', ['speed km per day', 'speed']],
+        ['extra_days', 'number', 0, 'Loading, border and waiting time', 0.5, '0.5', ['handling days']],
+        ['co2_per_km', 'number', 0, 'kg of CO₂ per vehicle and km', 1.05, '0', ['ef kg per km']],
+        ['co2_per_unit_km', 'number', 0, 'kg of CO₂ per unit and km', 0.08, '0', ['ef kg per unit km']],
+        ['to_customers', 'yes', 0, 'yes if it can deliver to customers', 'yes', 'Yes', ['outbound']],
+      ],
+    },
+    duties: {
+      text: 'Duties and border fees between countries.',
+      names: ['duty', 'tariffs', 'tariff'],
+      columns: [
+        ['from_country', 'text', 1, 'Shipped from', 'CN', '', ['from', 'origin']],
+        ['to_country', 'text', 1, 'Shipped to', 'US', '', ['to', 'destination']],
+        ['product', 'text', 0, 'Only this product', 'Packaged', 'Every product', []],
+        ['rate', 'share', 0, 'Duty on the value, 10%', '10%', 'None', ['duty', 'tariff']],
+        ['fee', 'number', 0, 'Border fee per unit ($)', 6, 'None', []],
+      ],
+    },
+    rates: {
+      text: 'Freight rates agreed for single lanes. They replace the transport table there.',
+      names: ['rate', 'lanes', 'lane rates', 'freight rates'],
+      columns: [
+        ['from', 'text', 1, 'Site or source', 'DC Chicago', '', ['origin']],
+        ['to', 'text', 1, 'Customer or site', 'Dallas stores', '', ['destination']],
+        ['cost_per_unit', 'number', 1, 'Agreed rate per unit ($)', 41, '', ['rate', 'cost']],
+        ['mode', 'text', 0, 'Transport mode', 'truck', 'Any mode', []],
+        ['days', 'number', 0, 'Days on this lane', 2, 'From the distance', ['transit days', 'lead time']],
+      ],
+    },
+    sizes: {
+      text: 'Building sizes to choose from, for sites where you have quotes.',
+      names: ['size', 'site sizes', 'options'],
+      columns: [
+        ['site', 'text', 1, 'A site from the sites table', 'DC Chicago', '', ['warehouse', 'dc']],
+        ['size', 'text', 1, 'What you call it', 'large', '', ['name', 'option']],
+        ['capacity', 'number', 1, 'Units a year', 180000, '', []],
+        ['running_cost', 'number', 1, 'Cost a year ($)', 1650000, '', ['fixed cost']],
+        ['opening_cost', 'number', 0, 'One-off cost ($)', 2100000, 'None', ['open cost', 'capex']],
+      ],
+    },
+    months: {
+      text: 'How demand spreads over the year. Left out: a consumer-goods year that peaks in November.',
+      names: ['month', 'season', 'seasonality'],
+      columns: [
+        ['month', 'text', 1, 'Jan to Dec, or 1 to 12', 'Nov', '', []],
+        ['demand', 'number', 1, 'Units, or any number in proportion', 124, '', ['share', 'index', 'units', 'qty']],
+      ],
+    },
+  };
+  const REQUIRED = Object.keys(TABLES).filter(t => TABLES[t].required);
+  const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+  /* ---------------- countries and cities ---------------- */
+  const COUNTRIES = {
+    ...{ 'united states': 'US', usa: 'US', 'united states of america': 'US', canada: 'CA', mexico: 'MX', china: 'CN' },
+    ...{ 'united kingdom': 'GB', uk: 'GB', 'great britain': 'GB', england: 'GB', switzerland: 'CH', norway: 'NO' },
+    ...{ turkey: 'TR', turkiye: 'TR', japan: 'JP', india: 'IN', vietnam: 'VN', brazil: 'BR', 'south korea': 'KR' },
+    ...{ australia: 'AU', indonesia: 'ID', thailand: 'TH', taiwan: 'TW', malaysia: 'MY', singapore: 'SG' },
+    ...{ 'south africa': 'ZA', morocco: 'MA', egypt: 'EG', chile: 'CL', colombia: 'CO', argentina: 'AR', peru: 'PE' },
+  };
+  const UNION =
+    'austria belgium bulgaria croatia cyprus czechia denmark estonia finland france germany greece hungary ireland italy latvia lithuania luxembourg malta netherlands poland portugal romania slovakia slovenia spain sweden at be bg hr cy cz dk ee fi fr de gr hu ie it lv lt lu mt nl pl pt ro sk si es se eu'.split(
+      ' ',
+    );
+  const plain = s =>
+    String(s ?? '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+  // the countries of the European Union trade as one
+  function country(v) {
+    const c = plain(v);
+    if (!c) return '';
+    if (UNION.includes(c) || c === 'european union' || c === 'czech republic') return 'EU';
+    return COUNTRIES[c] || (c.length <= 3 ? c.toUpperCase() : String(v).trim());
+  }
+  // a city by name, with or without its state or country behind a comma; the country decides between two of one name
+  function city(name, where) {
+    const [first] = String(name ?? '').split(/[,(]/);
+    const wanted = plain(first).replace(/^(dc|warehouse|plant|port|store|hub)\s+(of\s+)?/, '');
+    const hits = DEFAULTS.CITIES.filter(c => plain(c.name) === wanted);
+    return hits.find(c => !where || c.country === where) || null;
+  }
+
+  /* ---------------- network -> workbook ---------------- */
   function sheets(net) {
+    const at = Object.fromEntries(net.nodes.map(n => [n.id, n]));
+    const terms = Object.fromEntries((net.sources || []).map(s => [s.id, s]));
+    const now = Object.fromEntries((net.current || []).map(c => [c.customer, c.site]));
+    const place = id => ({ city: '', lat: at[id].lat, lon: at[id].lon, country: at[id].country });
+    const yes = v => (v ? 'yes' : 'no');
+    const once = {}; // the columns that belong to the place itself are written on its first row only
+    const first = (id, more) => (once[id] ? {} : ((once[id] = 1), more));
     const rows = {
-      nodes: net.nodes,
-      facilities: net.facilities,
-      demand: net.demand,
-      supply: net.supply,
-      products: net.products,
-      modes: net.modes,
-      duties: net.duties || [],
-    };
-    return [
-      ...Object.entries(SHEETS).map(([name, cols]) => ({
-        name,
-        headers: cols.map(c => c[0]),
-        rows: rows[name].map(r => cols.map(c => r[c[0]] ?? '')),
-        widths: cols.map((c, i) => (i ? 14 : 24)),
+      customers: net.demand
+        .filter(d => at[d.customer])
+        .map(d => {
+          const n = at[d.customer];
+          const own = { max_days: n.max_days, orders_per_week: n.orders_per_week, current_site: now[n.id] };
+          return { customer: n.id, demand: d.qty, ...place(n.id), product: d.product, ...first(n.id, own) };
+        }),
+      sites: net.facilities
+        .filter(f => at[f.id])
+        .map(f => ({
+          site: f.id,
+          capacity: f.capacity,
+          ...place(f.id),
+          runs_today: yes(+f.existing),
+          running_cost: f.fixed_cost,
+          handling_cost: f.handling_cost,
+          opening_cost: f.open_cost,
+          closing_cost: f.close_cost,
+          min_load: f.min_load,
+          products: f.products,
+        })),
+      sources: net.supply
+        .filter(s => at[s.supplier])
+        .map(s => {
+          const t = terms[s.supplier] || {};
+          const own = { contract_cost: t.fixed_cost, min_share: t.min_share };
+          return {
+            source: s.supplier,
+            ...place(s.supplier),
+            product: s.product,
+            supply: s.qty,
+            price: s.purchase_price,
+            ...first(s.supplier, own),
+          };
+        }),
+      products: net.products.map(p => ({
+        product: p.id,
+        value: p.value,
+        space: p.capacity_use,
+        freight_factor: p.cost_factor,
       })),
+      transport: net.modes.map(m => ({
+        mode: m.id,
+        cost_per_km: m.cost_per_km,
+        cost_per_trip: m.cost_per_trip,
+        units_per_vehicle: m.vehicle_units,
+        cost_per_unit_km: m.cost_per_unit_km,
+        cost_per_unit: m.cost_per_unit,
+        min_charge: m.min_charge,
+        km_per_day: m.speed_km_per_day,
+        extra_days: m.handling_days,
+        co2_per_km: m.ef_kg_per_km,
+        co2_per_unit_km: m.ef_kg_per_unit_km,
+        to_customers: yes(+m.outbound !== 0),
+      })),
+      duties: net.duties || [],
+      rates: net.rates || [],
+      sizes: (net.sizes || []).map(s => ({ ...s, running_cost: s.fixed_cost, opening_cost: s.open_cost })),
+      months: (net.season || []).map((v, i) => ({ month: i + 1, demand: Math.round(v * 1000) / 10 })),
+    };
+    return book(rows);
+  }
+  // the empty workbook: one example row in every table, and twelve in the months
+  const blank = () => {
+    const rows = Object.fromEntries(
+      Object.entries(TABLES).map(([t, { columns }]) => [t, [Object.fromEntries(columns.map(c => [c[0], c[4]]))]]),
+    );
+    rows.months = MONTHS.map((m, i) => ({ month: m[0].toUpperCase() + m.slice(1), demand: Math.round(YEAR[i] * 100) }));
+    return book(rows);
+  };
+  function book(rows) {
+    const guide = Object.entries(TABLES).flatMap(([name, t]) => [
+      [name, '', t.required ? 'required' : 'optional', t.text, ''],
+      ...t.columns.map(([c, , must, text, example, without]) => [
+        name,
+        c,
+        must ? 'required' : 'optional',
+        `${text}. Example: ${example}`,
+        must ? '' : without,
+      ]),
+      ['', '', '', '', ''],
+    ]);
+    return [
       {
-        name: 'Read_me',
-        headers: ['Sheet / column', 'What to enter'],
-        widths: [30, 90],
+        name: 'read me',
+        headers: ['Sheet', 'Column', '', 'What to enter', 'If you leave it out'],
+        widths: [14, 20, 11, 70, 36],
         rows: [
           [
             '',
-            'Replace the rows with your own network. Any unit works (pallets, cases, tonnes) as long as demand, supply and capacity share it.',
+            '',
+            '',
+            'Replace the rows in the other sheets with your own. Any unit works (pallets, cases, tonnes) as long as demand, capacity and supply share it. A city name is enough for the position of the places the tool knows; others need lat and lon. Sheets and columns marked optional can be deleted.',
+            '',
           ],
-          ...Object.entries(SHEETS).flatMap(([s, cols]) => [
-            [s, REQUIRED.includes(s) ? 'Required' : 'Optional'],
-            ...cols.map(c => ['  ' + c[0], c[1]]),
-          ]),
-          ['', 'Distances are straight lines times 1.2 for roads.'],
+          ...guide,
         ],
       },
+      ...Object.entries(TABLES).map(([name, t]) => ({
+        name,
+        headers: t.columns.map(c => c[0]),
+        widths: t.columns.map((c, i) => (i ? Math.max(11, c[0].length + 2) : 26)),
+        rows: rows[name].map(r => t.columns.map(c => r[c[0]] ?? '')),
+      })),
     ];
   }
 
-  const nodeType = v => {
-    const s = String(v ?? '')
-      .trim()
-      .toLowerCase();
-    return /^(s|source|supplier|plant|port|factory)$/.test(s)
-      ? 'S'
-      : /^(w|dc|warehouse|site|facility)$/.test(s)
-        ? 'W'
-        : /^(c|customer|client|market|store)$/.test(s)
-          ? 'C'
-          : null;
-  };
-
-  function table(R, name, sheet) {
-    const spec = SHEETS[name],
-      { col } = CHECK.columns(
-        R,
-        name,
-        sheet.headers,
-        spec.map(c => ({ key: c[0], label: c[0], required: !!c[3] })),
-        { extraOk: true },
+  /* ---------------- text -> table ---------------- */
+  // CSV or cells pasted from a spreadsheet: the separator is found, quotes are respected
+  function csv(text) {
+    const s = String(text).replace(/^\uFEFF/, '');
+    const head = s.split(/\r?\n/, 1)[0];
+    const by = ['\t', ';', ','].reduce((a, b) => (head.split(b).length > head.split(a).length ? b : a));
+    const lines = [[]];
+    let cell = '';
+    let quoted = false;
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (quoted) {
+        if (c === '"' && s[i + 1] === '"') cell += s[++i];
+        else if (c === '"') quoted = false;
+        else cell += c;
+      } else if (c === '"' && !cell.trim()) {
+        quoted = true;
+        cell = '';
+      } else if (c === by || c === '\n') {
+        lines[lines.length - 1].push(cell.trim());
+        cell = '';
+        if (c === '\n') lines.push([]);
+      } else if (c !== '\r') cell += c;
+    }
+    lines[lines.length - 1].push(cell.trim());
+    const [headers, ...rows] = lines.filter(l => l.some(v => v !== ''));
+    return {
+      headers: headers || [],
+      rows: rows.map(r => Object.fromEntries((headers || []).map((h, i) => [h, r[i] ?? '']))),
+    };
+  }
+  // which table a sheet or file is: by its name, otherwise by its headers
+  function identify(name, headers) {
+    const n = CHECK.norm(name);
+    const named = Object.keys(TABLES).find(t => n === t || TABLES[t].names.includes(n));
+    if (named) return named;
+    const has = new Set((headers || []).map(CHECK.norm));
+    const score = t => {
+      const must = TABLES[t].columns.filter(c => c[2]);
+      if (!must.every(c => [c[0], ...c[6]].some(x => has.has(CHECK.norm(x))))) return 0;
+      // the first column says what the table is about: its own name counts for more than a general one such as "name"
+      return (
+        TABLES[t].columns.filter(c => has.has(CHECK.norm(c[0]))).length +
+        (has.has(CHECK.norm(must[0][0])) ? 5 : 0) +
+        0.5
       );
-    if (!R.ok) return [];
-    const bad = {},
-      out = [];
+    };
+    const best = Object.keys(TABLES).reduce((a, b) => (score(b) > score(a) ? b : a));
+    if (score(best)) return best;
+    return Object.keys(TABLES).find(t => n.split(' ').some(w => w === t || TABLES[t].names.includes(w))) || null;
+  }
+
+  /* ---------------- tables -> network ---------------- */
+  function rowsOf(R, name, sheet) {
+    const spec = TABLES[name].columns;
+    const { col } = CHECK.columns(
+      R,
+      name,
+      sheet.headers,
+      spec.map(c => ({ key: c[0], label: c[0], required: !!c[2], aliases: c[6], what: c[3].toLowerCase() })),
+      { extraOk: false },
+    );
+    const bad = {};
+    const out = [];
+    const note = (kind, key, row) => ((bad[kind] ||= {})[key] ||= []).push(row);
     sheet.rows.forEach((row, i) => {
       if (!Object.values(row).some(v => !CHECK.blank(v))) return;
-      const o = { _row: i + 2 };
-      for (const [key, , type, required] of spec) {
+      const o = { row: i + 2 };
+      for (const [key, type, must] of spec) {
         if (!col[key]) continue;
         const raw = row[col[key]];
         if (CHECK.blank(raw)) {
-          if (required) (bad[key] = bad[key] || []).push(i + 2);
+          if (must) note('empty', key, i + 2);
           continue;
         }
-        if (type === 'text') {
-          o[key] = String(raw).trim();
-          continue;
+        if (type === 'text') o[key] = String(raw).trim();
+        else if (type === 'yes') {
+          const v = plain(raw);
+          if (/^(yes|y|true|1|x|open|existing|ja|oui|si)$/.test(v)) o[key] = 1;
+          else if (/^(no|n|false|0|closed|candidate|nein|non)$/.test(v)) o[key] = 0;
+          else note('yes', key, i + 2);
+        } else {
+          let v = CHECK.num(raw);
+          if (!Number.isFinite(v)) note('number', key, i + 2);
+          else if (v < 0 && type !== 'coordinate') note('negative', key, i + 2);
+          else {
+            if (type === 'percent' && (/%/.test(raw) || (v > 0 && v < 1))) v *= 100;
+            if (type === 'share' && !/%/.test(raw) && v > 1) v /= 100;
+            o[key] = v;
+          }
         }
-        const n = CHECK.num(raw);
-        if (!Number.isFinite(n) || (n < 0 && key !== 'lat' && key !== 'lon')) (bad[key] = bad[key] || []).push(i + 2);
-        else o[key] = n;
       }
       out.push(o);
     });
-    for (const [key, rows] of Object.entries(bad))
-      R.rows(
-        'error',
-        'value',
-        name,
-        key,
-        rows,
-        'missing, not a number, or negative',
-        'Fill in the cell with a valid value.',
-      );
+    const say = {
+      empty: ['empty', 'Fill in the cells, or delete the rows.'],
+      number: ['not a number', 'Enter a plain number such as 1200 or 12.5.'],
+      negative: ['below zero', 'Enter zero or more.'],
+      yes: ['neither yes nor no', 'Enter yes or no.'],
+    };
+    for (const [kind, keys] of Object.entries(bad))
+      for (const [key, rows] of Object.entries(keys)) R.rows('error', kind, name, key, rows, ...say[kind]);
     return out;
   }
 
-  // workbook: { sheetName: { headers, rows: [{ header: value }] } } -> { report, net }
-  function read(workbook, name) {
-    const R = CHECK.report(name),
-      find = s => Object.keys(workbook).find(n => CHECK.norm(n) === s),
-      t = {};
-    for (const s of Object.keys(SHEETS)) {
-      const hit = find(s);
-      if (hit) t[s] = table(R, s, workbook[hit]);
-      else if (REQUIRED.includes(s))
-        R.error('sheet-missing', `No "${s}" sheet.`, 'Keep the sheet names from the template.');
+  // tables: { name: { headers, rows: [{ header: value }] } } from a workbook, CSV files or pasted cells
+  //   options: name, unit, perVehicle (how many units fill a truck; scales the default costs), locate(lat, lon) -> country
+  // -> { report, net, defaults: [what was filled in] }
+  function read(tables, { name = 'My network', unit = 'units', perVehicle = 26, locate = () => '' } = {}) {
+    const R = CHECK.report(name);
+    const t = {};
+    for (const [sheetName, sheet] of Object.entries(tables)) {
+      const is = identify(sheetName, sheet.headers);
+      if (!is || /^read ?me$/i.test(sheetName.trim())) {
+        if (is !== null || !sheet.rows.length || /^read ?me$/i.test(sheetName.trim())) continue;
+        R.warn(
+          'sheet-unknown',
+          `“${sheetName}” does not look like any of the tables and was skipped.`,
+          `Rename it to one of: ${Object.keys(TABLES).join(', ')}.`,
+        );
+      } else if (t[is])
+        R.warn(
+          'sheet-twice',
+          `“${sheetName}” also looks like the ${is} table. The first one is used.`,
+          'Rename or delete one of the two.',
+        );
+      else t[is] = rowsOf(R, is, sheet);
+    }
+    for (const must of REQUIRED) {
+      if (!t[must])
+        R.error(
+          'sheet-missing',
+          `There is no ${must} table.`,
+          `Add a sheet or CSV file called “${must}”: ${TABLES[must].text}`,
+        );
+      else if (!t[must].length && R.ok)
+        R.error('sheet-empty', `The ${must} table has no rows.`, 'Add at least one row under the headers.');
     }
     if (!R.ok) return { report: R };
-    const seen = new Set(),
-      repeated = [],
-      unknownType = [],
-      offMap = [];
-    for (const n of t.nodes) {
-      n.type = nodeType(n.type);
-      if (!n.type) unknownType.push(n._row);
-      if (seen.has(n.id)) repeated.push(n._row);
-      seen.add(n.id);
-      if (Math.abs(n.lat) > 90 || Math.abs(n.lon) > 180) offMap.push(n._row);
+    const defaults = [];
+    const scale = 26 / perVehicle; // the default costs are for pallets, 26 to a truck
+    const cents = v => Math.round(v * scale * 100) / 100;
+    const dollars = v => '$' + (Number.isInteger(cents(v)) ? cents(v) : cents(v).toFixed(2));
+
+    /* places */
+    const nodes = [];
+    const known = {};
+    const unknown = [];
+    const looked = [];
+    const kinds = [
+      ['customers', 'customer', 'C'],
+      ['sites', 'site', 'W'],
+      ['sources', 'source', 'S'],
+    ];
+    for (const [table, key, type] of kinds) {
+      const off = [];
+      const taken = [];
+      const twice = [];
+      for (const r of t[table]) {
+        const id = r[key];
+        const old = known[id];
+        if (old) {
+          if (old.type !== type) taken.push(r.row);
+          else if (type === 'W') twice.push(r.row);
+          if (old.type === type) for (const k of ['max_days', 'orders_per_week']) if (r[k] != null) old[k] ??= r[k];
+          continue;
+        }
+        const from = country(r.country);
+        const n = { id, type, country: from, lat: r.lat, lon: r.lon };
+        if (r.lat == null || r.lon == null) {
+          const c = (r.city && city(r.city, from)) || city(id, from);
+          if (c) {
+            Object.assign(n, { lat: c.lat, lon: c.lon, country: from || c.country });
+            looked.push(id);
+          } else unknown.push([table, r]);
+        } else if (Math.abs(r.lat) > 90 || Math.abs(r.lon) > 180) off.push(r.row);
+        if (!n.country && n.lat != null) n.country = locate(n.lat, n.lon) || '';
+        for (const k of ['max_days', 'orders_per_week']) if (r[k] != null) n[k] = r[k];
+        nodes.push((known[id] = n));
+      }
+      R.rows(
+        'error',
+        'coordinates',
+        table,
+        'lat / lon',
+        off,
+        'not a position on the map',
+        'Latitude runs from -90 to 90, longitude from -180 to 180. Check that they are not swapped.',
+      );
+      R.rows(
+        'error',
+        'name',
+        table,
+        key,
+        taken,
+        'a name that another kind of place already has',
+        'Give every place its own name, for example “DC Dallas” and “Dallas stores”.',
+      );
+      R.rows('error', 'duplicate', table, key, twice, 'a name used further up', 'Give every site one row.');
     }
+    if (unknown.length) {
+      const names = unknown.slice(0, 5).map(([, r]) => `“${r.city || r.customer || r.site || r.source}”`);
+      R.error(
+        'city',
+        `No position for ${unknown.length === 1 ? 'one place' : `${unknown.length} places`}: ${names.join(', ')}${unknown.length > 5 ? '…' : ''}.`,
+        `Add lat and lon in ${[...new Set(unknown.map(u => u[0]))].join(' and ')}, or use the name of a large city nearby. The tool knows ${DEFAULTS.CITIES.length} cities; the country column helps when two share a name.`,
+      );
+    }
+
+    /* products */
+    const listed = [...t.customers, ...t.sources].map(r => r.product).filter(Boolean);
+    const only = listed[0] || (t.products && t.products[0] && t.products[0].product) || 'Product';
+    if (t.customers.some(r => !r.product) && new Set(listed).size > 1)
+      R.rows(
+        'error',
+        'product',
+        'customers',
+        'product',
+        t.customers.filter(r => !r.product).map(r => r.row),
+        'empty while other rows name one',
+        'Name the product on every row.',
+      );
+    const named = new Set((t.products || []).map(p => p.product));
+    const ids = t.products && t.products.length ? [...named] : [...new Set(listed.length ? listed : [only])];
+    const row = id => (t.products || []).find(p => p.product === id) || {};
+    const products = ids.map(id => ({
+      id,
+      value: row(id).value ?? cents(500),
+      capacity_use: row(id).space || 1,
+      cost_factor: row(id).freight_factor || 1,
+    }));
+    if (named.size)
+      for (const table of ['customers', 'sources'])
+        R.rows(
+          'error',
+          'reference',
+          table,
+          'product',
+          t[table].filter(r => r.product && !named.has(r.product)).map(r => r.row),
+          'not in the products table',
+          'Write it exactly as in the products table, or add it there.',
+        );
+    if (products.some(p => row(p.id).value == null))
+      defaults.push(`Value of ${products.length > 1 ? 'some products' : 'the product'}: ${dollars(500)} a unit`);
+
+    /* customers and sites */
+    const demand = t.customers.map(r => ({ customer: r.customer, product: r.product || only, qty: r.demand }));
+    const facilities = t.sites.map(r => ({
+      id: r.site,
+      capacity: r.capacity,
+      fixed_cost: r.running_cost ?? Math.round(r.capacity * cents(10)),
+      open_cost: r.opening_cost ?? (r.runs_today ? 0 : Math.round(r.capacity * cents(12.5))),
+      close_cost: r.closing_cost ?? Math.round(r.capacity * cents(6.5)),
+      existing: r.runs_today ? 1 : 0,
+      handling_cost: r.handling_cost ?? cents(7),
+      ...(r.min_load ? { min_load: r.min_load } : {}),
+      ...(r.products ? { products: r.products } : {}),
+    }));
+    const lacking = key => t.sites.filter(r => r[key] == null).length;
+    const some = (n, of) => (n === of ? '' : ` (${n} of ${of})`);
+    for (const [key, text] of [
+      ['running_cost', `Running cost: ${dollars(10)} per unit of capacity`],
+      ['handling_cost', `Handling: ${dollars(7)} a unit`],
+      ['opening_cost', `Opening a site: ${dollars(12.5)} per unit of capacity`],
+      ['closing_cost', `Closing a site: ${dollars(6.5)} per unit of capacity`],
+    ])
+      if (lacking(key)) defaults.push(text + some(lacking(key), t.sites.length));
+    if (!t.sites.some(r => r.runs_today)) defaults.push('No site runs today, so there is no “today” to compare with');
+    const total = demand.reduce((s, d) => s + d.qty, 0);
+    if (!(total > 0)) R.error('demand-zero', 'All demand is zero.', 'Enter units a year in the demand column.');
+    const current = [];
+    const strangers = [];
+    for (const r of t.customers)
+      if (r.current_site) {
+        if (known[r.current_site] && known[r.current_site].type === 'W') {
+          if (!current.some(c => c.customer === r.customer && c.site === r.current_site))
+            current.push({ customer: r.customer, site: r.current_site });
+        } else strangers.push(r.row);
+      }
     R.rows(
       'error',
-      'type',
-      'nodes',
-      'type',
-      unknownType,
-      'not S, W or C',
-      'Use S for a source, W for a site and C for a customer.',
+      'reference',
+      'customers',
+      'current_site',
+      strangers,
+      'not in the sites table',
+      'Write it exactly as in the sites table.',
     );
-    R.rows('error', 'duplicate', 'nodes', 'id', repeated, 'a name used above', 'Give every place its own name.');
-    R.rows(
-      'error',
-      'coordinates',
-      'nodes',
-      'lat / lon',
-      offMap,
-      'not a valid position',
-      'Latitude runs from -90 to 90 and longitude from -180 to 180.',
+
+    /* sources */
+    const need = id => demand.filter(d => d.product === id).reduce((s, d) => s + d.qty, 0);
+    const supply = t.sources.flatMap(r =>
+      (r.product ? [r.product] : ids).map(product => ({
+        supplier: r.source,
+        product,
+        qty: r.supply ?? Math.ceil(need(product) * 3),
+        ...(r.price != null ? { purchase_price: r.price } : {}),
+      })),
     );
-    if (!t.products || !t.products.length)
-      t.products = [...new Set(t.demand.map(d => d.product))].map(id => ({
-        id,
-        value: 100,
-        capacity_use: 1,
-        cost_factor: 1,
+    if (t.sources.some(r => r.supply == null))
+      defaults.push('Sources without a supply figure: no real limit (three times all demand)');
+    const terms = {};
+    for (const r of t.sources)
+      if (r.contract_cost || r.min_share)
+        terms[r.source] ||= {
+          id: r.source,
+          fixed_cost: r.contract_cost || 0,
+          min_share: Math.min(100, r.min_share || 0),
+        };
+    for (const id of ids)
+      if (need(id) > 0 && !supply.some(s => s.product === id && s.qty > 0))
+        R.warn('no-source', `No source supplies “${id}”, so it cannot be delivered.`, 'Add it to a source.');
+
+    /* transport, duties and the rest */
+    const modes = (t.transport || []).map(r => ({
+      id: r.mode,
+      cost_per_km: r.cost_per_km || 0,
+      cost_per_trip: r.cost_per_trip || 0,
+      vehicle_units: r.units_per_vehicle || (r.cost_per_km || r.cost_per_trip ? perVehicle : 0),
+      cost_per_unit_km: r.cost_per_unit_km || 0,
+      cost_per_unit: r.cost_per_unit || 0,
+      min_charge: r.min_charge || 0,
+      speed_km_per_day: r.km_per_day || 600,
+      handling_days: r.extra_days ?? 0.5,
+      ef_kg_per_km: r.co2_per_km || 0,
+      ef_kg_per_unit_km: r.co2_per_unit_km || 0,
+      outbound: r.to_customers ?? 1,
+    }));
+    if (!modes.length) {
+      const fit = m => ({
+        ...m,
+        ...(m.vehicle_units ? { vehicle_units: perVehicle } : {}),
+        ...Object.fromEntries(
+          ['cost_per_unit', 'cost_per_unit_km', 'ef_kg_per_unit_km']
+            .filter(k => m[k])
+            .map(k => [k, +(m[k] * scale).toPrecision(4)]),
+        ),
+      });
+      modes.push(...DEFAULTS.MODES.map(fit));
+      defaults.push(`Transport: truck, part load, rail and express at typical rates, ${perVehicle} units to a truck`);
+    }
+    if (!modes.some(m => +m.outbound !== 0))
+      R.error(
+        'outbound',
+        'No transport mode can deliver to customers.',
+        'Enter yes under to_customers for at least one mode.',
+      );
+    let duties = (t.duties || []).map(r => ({
+      from_country: country(r.from_country),
+      to_country: country(r.to_country),
+      ...(r.product ? { product: r.product } : {}),
+      rate: r.rate || 0,
+      fee: r.fee || 0,
+    }));
+    if (!t.duties) {
+      const here = new Set(nodes.map(n => n.country));
+      duties = DEFAULTS.DUTIES.filter(d => here.has(d.from_country) && here.has(d.to_country)).map(d => ({
+        ...d,
+        fee: cents(d.fee),
       }));
-    if (!t.modes || !t.modes.length) t.modes = structuredClone(DEFAULTS.MODES);
-    if (!t.modes.some(m => m.outbound !== 0))
-      R.error('outbound', 'No transport mode can deliver to customers.', 'Set outbound to 1 for at least one mode.');
-    const names = type => new Set(t.nodes.filter(n => n.type === type).map(n => n.id)),
-      products = new Set(t.products.map(p => p.id));
-    const refer = (sheet, key, set, what) =>
+      if (duties.length)
+        defaults.push(
+          `Duties and border fees between ${[...new Set(duties.flatMap(d => [d.from_country, d.to_country]))].join(', ')}: rough planning rates`,
+        );
+    }
+    const refer = (table, key, fine, what) =>
+      t[table] &&
       R.rows(
         'error',
         'reference',
-        sheet,
+        table,
         key,
-        t[sheet].filter(r => !set.has(r[key])).map(r => r._row),
+        t[table].filter(r => !fine(r[key])).map(r => r.row),
         `not ${what}`,
-        'Use the name exactly as it is written in that sheet.',
+        'Write the name exactly as in that table.',
       );
-    refer('facilities', 'id', names('W'), 'a site (type W) in the nodes sheet');
-    refer('demand', 'customer', names('C'), 'a customer (type C) in the nodes sheet');
-    refer('supply', 'supplier', names('S'), 'a source (type S) in the nodes sheet');
-    refer('demand', 'product', products, 'in the products sheet');
-    refer('supply', 'product', products, 'in the products sheet');
-    const listed = new Set(t.facilities.map(f => f.id)),
-      bare = [...names('W')].filter(w => !listed.has(w));
-    if (bare.length)
-      R.error(
-        'facility',
-        `No row in the facilities sheet for ${bare.slice(0, 5).join(', ')}.`,
-        'Add capacity and fixed cost for every site.',
-      );
+    refer('rates', 'from', id => known[id] && known[id].type !== 'C', 'in the sites or sources table');
+    refer('rates', 'to', id => known[id] && known[id].type !== 'S', 'in the customers or sites table');
+    if (t.rates) refer('rates', 'mode', m => !m || modes.some(x => x.id === m), 'a transport mode');
+    refer('sizes', 'site', id => known[id] && known[id].type === 'W', 'in the sites table');
+    let season = null;
+    if (t.months && t.months.length) {
+      const units = Array(12).fill(0);
+      const odd = [];
+      for (const r of t.months) {
+        const m = /^\d+$/.test(r.month) ? +r.month - 1 : MONTHS.indexOf(plain(r.month).slice(0, 3));
+        if (m >= 0 && m < 12) units[m] += r.demand;
+        else odd.push(r.row);
+      }
+      R.rows('error', 'month', 'months', 'month', odd, 'not a month', 'Use Jan to Dec or 1 to 12.');
+      const all = units.reduce((a, b) => a + b, 0);
+      if (all > 0) season = units.map(u => Math.round((u / all) * 12000) / 1000);
+    }
     if (!R.ok) return { report: R };
-    const clean = rows => (rows || []).map(({ _row, ...r }) => r);
+    if (looked.length)
+      defaults.push(
+        `Position of ${looked.length === nodes.length ? 'every place' : `${looked.length} of ${nodes.length} places`}: looked up by city`,
+      );
     return {
       report: R,
+      defaults,
       net: {
         name,
-        unit: 'units',
-        nodes: clean(t.nodes).map(n => ({ country: '', ...n })),
-        products: clean(t.products),
-        modes: clean(t.modes),
-        duties: clean(t.duties),
-        facilities: clean(t.facilities).map(f => ({
-          open_cost: 0,
-          close_cost: 0,
-          existing: 0,
-          handling_cost: 0,
-          ...f,
-        })),
-        supply: clean(t.supply),
-        demand: clean(t.demand),
+        unit,
+        nodes,
+        products,
+        modes,
+        duties,
+        facilities,
+        supply,
+        demand,
+        ...(Object.keys(terms).length ? { sources: Object.values(terms) } : {}),
+        ...(current.length ? { current } : {}),
+        ...(t.rates && t.rates.length ? { rates: t.rates.map(({ row: _, ...r }) => r) } : {}),
+        ...(t.sizes && t.sizes.length
+          ? {
+              sizes: t.sizes.map(r => ({
+                site: r.site,
+                size: r.size,
+                capacity: r.capacity,
+                fixed_cost: r.running_cost,
+                open_cost: r.opening_cost || 0,
+              })),
+            }
+          : {}),
+        ...(season ? { season } : {}),
       },
     };
   }
-  return { sheets, read, SHEETS };
+  return { TABLES, REQUIRED, sheets, blank, csv, identify, read, city, country };
 })();
 if (typeof module !== 'undefined') module.exports = TEMPLATE;

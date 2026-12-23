@@ -6,7 +6,6 @@ const UPLOAD_CHECK = (() => {
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, ' ')
       .trim();
-  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const lev = (a, b) => {
     // edit distance, for "did you mean"
     const m = a.length,
@@ -56,7 +55,7 @@ const UPLOAD_CHECK = (() => {
       R.error(
         'file-type',
         `"${name}" is a${/^[aeiou]/.test(ext) ? 'n' : ''} ${ext ? '.' + ext : 'file without an extension'}, which this tool cannot read.`,
-        `Upload the Excel template (.xlsx)${accept.includes('csv') ? ' or a .csv file' : ''}. Old .xls files: open in Excel and use Save As › Excel Workbook (.xlsx).`,
+        'Use an Excel workbook (.xlsx) or CSV files. Old .xls files: open them in Excel and use Save As › Excel Workbook (.xlsx).',
       );
       return false;
     }
@@ -68,7 +67,7 @@ const UPLOAD_CHECK = (() => {
       R.error(
         'file-size',
         `"${name}" is ${(size / 1048576).toFixed(0)} MB; the limit is 25 MB.`,
-        'Remove sheets the tool does not use, or keep only the columns in the template.',
+        'Remove the sheets and columns the tool does not use.',
       );
       return false;
     }
@@ -180,22 +179,6 @@ const UPLOAD_CHECK = (() => {
       n = Number(s.replace(/%$/, '').replace(',', '.'));
     return pc ? n / 100 : n;
   }
-  // HTML for the report: errors first (what is wrong, how to fix), then what was adjusted automatically.
-  function html(R, okText) {
-    let h = '';
-    if (!R.ok)
-      h += `<p class="vr-head bad">The file was not loaded: ${R.errors.length} problem${R.errors.length > 1 ? 's' : ''} to fix.</p><ol class="vr-list">${R.errors.map(e => `<li><b>${esc(e.text)}</b>${e.fix ? `<span>${esc(e.fix)}</span>` : ''}</li>`).join('')}</ol>`;
-    else h += `<p class="vr-head ok">${esc(okText || 'Loaded.')}</p>`;
-    if (R.warnings.length)
-      h += `<details class="vr-more"${R.ok ? '' : ' open'}><summary>${R.warnings.length} thing${R.warnings.length > 1 ? 's' : ''} adjusted or ignored</summary><ul class="vr-list">${R.warnings.map(w => `<li>${esc(w.text)}${w.fix ? `<span>${esc(w.fix)}</span>` : ''}</li>`).join('')}</ul></details>`;
-    if (R.notes.length)
-      h += `<details class="vr-more"><summary>Column names read</summary><ul class="vr-list">${R.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul></details>`;
-    return h;
-  }
-  const CSS = `.vr-head{margin:0 0 6px;font-weight:600;font-size:12.5px}.vr-head.bad{color:#f29a9a}.vr-head.ok{color:#6ee26e}
-.vr-list{margin:0 0 6px;padding-left:18px;font-size:12.5px;color:var(--ink2,#c4c3bf)}.vr-list li{margin:3px 0}.vr-list li b{font-weight:600;color:var(--ink,#ecebe8)}.vr-list li span{display:block;color:var(--muted,#8e8d89);font-size:12px}
-.vr-more{font-size:12.5px;color:var(--muted,#8e8d89);margin:4px 0}.vr-more summary{cursor:pointer}`;
-
-  return { report, file, unreadable, columns, num, blank, html, CSS, norm };
+  return { report, file, unreadable, columns, num, blank, norm };
 })();
 if (typeof module !== 'undefined') module.exports = UPLOAD_CHECK;
