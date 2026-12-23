@@ -6,6 +6,8 @@ Which warehouses should run, where should the next one go, and when? This tool a
 
 It is one page that runs entirely in the browser. No account, no server, nothing to install.
 
+New to it? Press **Show me around**. Nine short stops let you try each part on a sample network, and put everything back afterwards.
+
 ![The best plan on the map, with its cost, investment, service and risk below](docs/screenshot.jpg)
 
 ## Questions it answers
@@ -78,6 +80,6 @@ npm test         # Node 20 or newer, no packages to install
 | `src/simulate.js` | The day-by-day run |
 | `src/template.js`, `src/validate.js`, `src/xlsx.js` | Your own data: tables, checks, Excel and CSV |
 | `src/map.js`, `src/charts.js` | The map and the charts |
-| `src/page/` | The page: start screen, questions, controls, dashboards, tables, command line |
+| `src/page/` | The page: start screen, guided tour, questions, controls, dashboards, tables, command line |
 | `src/samples.js`, `src/cities.js` | The sample networks and the cities the tool knows |
 | `data/basemap.json` | Outlines from Natural Earth and the US Census Bureau (public domain), built by `scripts/make-basemap.js` |

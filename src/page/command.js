@@ -173,6 +173,7 @@
         extra: x.text,
         run: () => APP.panels.situation(x.name),
       })),
+      { text: 'Show me around', extra: 'A short tour, help, how this works', run: APP.tour.begin },
       { text: 'Save this plan', run: APP.dashboard.savePlan },
       { text: 'Use your own data', run: () => APP.data.open() },
       { text: 'Pick another network', run: APP.start.open },

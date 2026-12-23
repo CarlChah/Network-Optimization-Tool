@@ -7,7 +7,7 @@ const path = require('path');
 const ENGINE = ['simplex.js', 'solver.js', 'model.js', 'analysis.js', 'simulate.js'];
 const PAGE = [
   ...['cities.js', 'samples.js', 'xlsx.js', 'validate.js', 'template.js', 'map.js', 'charts.js'],
-  ...['app', 'place', 'panels', 'tables', 'dashboard', 'questions', 'live', 'data', 'start', 'command'].map(
+  ...['app', 'place', 'panels', 'tables', 'dashboard', 'questions', 'live', 'data', 'start', 'tour', 'command'].map(
     f => `page/${f}.js`,
   ),
 ];

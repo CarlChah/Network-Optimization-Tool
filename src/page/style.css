@@ -1339,6 +1339,9 @@ h2 + .event {
   gap: 14px;
   margin-top: 18px;
 }
+.sheet footer .hint {
+  margin-right: auto;
+}
 .nets {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
@@ -1512,6 +1515,74 @@ h2 + .event {
 }
 
 /* ---------------- smaller screens ---------------- */
+.tour {
+  position: fixed;
+  z-index: 31;
+  padding: 13px 15px 12px;
+  background: var(--raise);
+  border: 1px solid var(--blue);
+  border-radius: 12px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6);
+}
+.tour h2 {
+  padding-right: 22px;
+  font: 600 19px/1.15 var(--display);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink);
+}
+.tour p {
+  margin-top: 5px;
+  font-size: 13.5px;
+  color: var(--ink-2);
+}
+.tour .try {
+  margin-top: 9px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--blue-soft);
+  color: var(--ink);
+}
+.tour .try b {
+  margin-right: 5px;
+  color: #7db8f7;
+}
+.tour .did {
+  background: rgba(74, 222, 128, 0.1);
+}
+.tour .did b {
+  color: var(--good);
+}
+.tour .x {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+}
+.tour footer {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 11px;
+}
+.tour footer span {
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+.tour-ring {
+  position: fixed;
+  z-index: 29;
+  pointer-events: none;
+  border: 2px solid var(--blue);
+  border-radius: 9px;
+}
+.tour-shade {
+  position: fixed;
+  inset: 0;
+  z-index: 29;
+  pointer-events: none;
+  background: rgba(5, 7, 10, 0.5);
+}
 @media (max-width: 1180px) {
   .top h1 {
     font-size: 20px;
@@ -1539,7 +1610,8 @@ h2 + .event {
     flex: 1 0 100%;
     max-width: none;
   }
-  .command kbd {
+  .command kbd,
+  #redo {
     display: none;
   }
   .app {
@@ -1548,6 +1620,9 @@ h2 + .event {
   }
   .stage {
     order: 1;
+  }
+  .touring .app {
+    padding-bottom: 300px;
   }
   .side {
     order: 2;
@@ -1646,6 +1721,12 @@ h2 + .event {
   }
 }
 @media (max-width: 520px) {
+  .top {
+    gap: 6px;
+  }
+  .top .btn {
+    padding: 6px 7px;
+  }
   .map-view .seg button:last-child {
     display: none;
   }

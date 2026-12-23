@@ -28,7 +28,7 @@ APP.start = (() => {
           .join('')}</select></label></div>
       <h3><i>3</i> What matters most</h3>
       <div class="cards four">${APP.panels.STYLES.map(([name, text]) => card('style', name, name, text)).join('')}</div>
-      <footer><span class="hint">Runs in your browser. Nothing you enter is sent anywhere.</span><button class="btn primary large" data-go>${pick.network === 'own' ? 'Continue to your data' : 'Find the best network'}</button></footer></div>`;
+      <footer><span class="hint">Runs in your browser. Nothing you enter is sent anywhere.</span><button class="btn large" data-tour title="Nine short stops on a sample network">Show me around</button><button class="btn primary large" data-go>${pick.network === 'own' ? 'Continue to your data' : 'Find the best network'}</button></footer></div>`;
     for (const c of box.querySelectorAll('[data-preview]')) NetworkMap.preview(c, APP.BASEMAP, nets[c.dataset.preview]);
   }
   function open() {
@@ -58,6 +58,11 @@ APP.start = (() => {
     if (!b) return;
     if (b.dataset.close != null) return box.close();
     if (b.dataset.go != null) return go();
+    if (b.dataset.tour != null) {
+      if (!SAMPLES.list.some(s => s.id === pick.network)) pick.network = 'northAmerica';
+      go();
+      return APP.tour.begin();
+    }
     const { net, scope, style } = b.dataset;
     if (net) {
       pick.network = net;
