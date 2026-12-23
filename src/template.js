@@ -230,7 +230,7 @@ const TEMPLATE = (() => {
       ],
     },
     sizes: {
-      text: 'Building sizes to choose from, for sites where you have quotes.',
+      text: 'Buildings or ways to run them to choose from, for sites where you have quotes.',
       names: ['size', 'site sizes', 'options'],
       columns: [
         ['site', 'text', 1, 'A site from the sites table', 'DC Chicago', '', ['warehouse', 'dc']],
@@ -238,6 +238,7 @@ const TEMPLATE = (() => {
         ['capacity', 'number', 1, 'Units a year', 180000, '', []],
         ['running_cost', 'number', 1, 'Cost a year ($)', 1650000, '', ['fixed cost']],
         ['opening_cost', 'number', 0, 'One-off cost ($)', 2100000, 'None', ['open cost', 'capex']],
+        ['handling_cost', 'number', 0, 'Cost to handle one unit ($)', 6.5, 'As in the sites table', ['variable cost']],
       ],
     },
     months: {
@@ -824,6 +825,7 @@ const TEMPLATE = (() => {
                 capacity: r.capacity,
                 fixed_cost: r.running_cost,
                 open_cost: r.opening_cost || 0,
+                ...(r.handling_cost != null && { handling_cost: r.handling_cost }),
               })),
             }
           : {}),

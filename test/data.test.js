@@ -63,6 +63,15 @@ test('names and a few numbers are enough, and what was filled in is listed', () 
   assert.equal(MODEL.solve({ net }).unmet, 0);
 });
 
+test('a building size may bring its own cost to handle a unit', () => {
+  const sizes = rows => read({ sizes: `site,size,capacity,fixed_cost,open_cost,handling_cost\n${rows}` }).net;
+  const cheap = MODEL.solve({ net: sizes('DC Memphis,With robots,30000,400000,0,1') });
+  const same = MODEL.solve({ net: sizes('DC Memphis,With robots,30000,400000,0,') });
+  assert.equal(cheap.sites['DC Memphis'].size, 'With robots');
+  assert.equal(cheap.sites['DC Memphis'].labor, 1);
+  assert.equal(same.sites['DC Memphis'].labor, 7);
+});
+
 test('default costs follow how many units fit on a truck', () => {
   const pallets = read();
   const cases = read({}, { perVehicle: 2600 });

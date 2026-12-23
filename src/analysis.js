@@ -352,7 +352,7 @@ const ANALYSIS = (() => {
     ['Freight prices', (s, f) => withGoals(s, { freight: goal(s, 'freight') * f })],
     ['Site running costs', (s, f) => withGoals(s, { fixed: goal(s, 'fixed') * f })],
     ['Cost to open and close', (s, f) => withGoals(s, { years: goal(s, 'years') / f })],
-    ['Handling', (s, f) => scale(s, 'facilities', ['handling_cost'], f)],
+    ['Labor to handle a unit', (s, f) => withGoals(s, { labor: goal(s, 'labor') * f })],
     ['Duties', (s, f) => scale(s, 'duties', ['rate', 'fee'], f)],
     ['Source prices', (s, f) => scale(s, 'supply', ['purchase_price'], f)],
     ['Site capacity', (s, f) => scale(s, 'facilities', ['capacity'], f)],
@@ -448,6 +448,7 @@ const ANALYSIS = (() => {
         demand: goal(scenario, 'demand') * (1 + o.growth / 100) ** (year - 1),
         freight: goal(scenario, 'freight') * rise,
         fixed: goal(scenario, 'fixed') * rise,
+        labor: goal(scenario, 'labor') * rise,
       });
     };
     const start = Object.fromEntries(net.facilities.filter(f => +f.existing).map(f => [f.id, null]));
@@ -461,11 +462,16 @@ const ANALYSIS = (() => {
       Math.max((last.sites[id] || {}).units || 0, (first.sites[id] || {}).units || 0, +F[id].capacity * 0.01);
     const plain = id => sizes(id)[0].name;
     const sizeOf = id => target[id] || plain(id);
+    // a site may start in one form and grow into another, such as contract space first and a building of your own later
+    const early = Object.fromEntries(
+      Object.entries(M.keep(first).sites).filter(([id, size]) => !(id in start) && size !== target[id]),
+    );
     const sizes = id => M.sizesOf(net, F[id], { ...M.GOALS, ...scenario.goals });
     let moves = [
       ...Object.keys(target)
         .filter(id => !(id in start))
         .map(id => ({ id, kind: 'open' })),
+      ...Object.keys(early).map(id => ({ id, kind: 'switch' })),
       ...Object.keys(start)
         .filter(id => id in target && sizeOf(id) !== plain(id))
         .map(id => ({ id, kind: 'extend' })),
@@ -475,11 +481,14 @@ const ANALYSIS = (() => {
     ].sort((a, b) => volume(b.id) - volume(a.id));
     moves = moves.filter(m => (scenario.sites || {})[m.id] !== 'open' || m.kind !== 'close').slice(0, 7);
     const sets = [];
+    const has = (mask, kind, id) => moves.some((m, i) => (mask >> i) & 1 && m.kind === kind && m.id === id);
     for (let mask = 0; mask < 2 ** moves.length; mask++) {
+      if (moves.some((m, i) => (mask >> i) & 1 && m.kind === 'switch' && !has(mask, 'open', m.id))) continue;
       const sites = Object.fromEntries(Object.keys(start).map(id => [id, plain(id)]));
       moves.forEach((m, i) => {
         if (!((mask >> i) & 1)) return;
         if (m.kind === 'close') delete sites[m.id];
+        else if (m.kind === 'open' && m.id in early && !has(mask, 'switch', m.id)) sites[m.id] = early[m.id];
         else sites[m.id] = sizeOf(m.id);
       });
       if (Object.keys(sites).length) sets.push({ mask, sites });
@@ -511,19 +520,24 @@ const ANALYSIS = (() => {
       return +F[id].existing && !s.open ? +F[id].close_cost || 0 : s.open;
     };
     const step = (from, to) => {
-      const out = { opened: [], extended: [], closed: [], cost: 0 };
+      const out = { opened: [], extended: [], closed: [], moves: [], cost: 0 };
+      const wayOf = (id, size) => (sizes(id).find(x => x.name === size) || {}).way;
       for (const [id, size] of Object.entries(to)) {
         if (!(id in from)) {
           out.opened.push(id);
+          out.moves.push([wayOf(id, size) === 'contract' ? 'rent' : 'open', id, wayOf(id, size)]);
           out.cost += openCost(id, size);
         } else if (from[id] !== size) {
           out.extended.push(id);
+          const [was, is] = [wayOf(id, from[id]), wayOf(id, size)];
+          out.moves.push([is === 'automated' ? 'automate' : was === 'contract' ? 'build' : 'extend', id]);
           out.cost += openCost(id, size);
         }
       }
       for (const id of Object.keys(from))
         if (!(id in to)) {
           out.closed.push(id);
+          out.moves.push(['close', id]);
           out.cost += +F[id].close_cost || 0;
         }
       return out;
@@ -598,6 +612,55 @@ const ANALYSIS = (() => {
     };
   }
 
+  /* ---------------- run a site yourself, automate it, or rent the space? ---------------- */
+  // What each way costs at every site the plan runs, and what the plan becomes when it may use all three.
+  function ways(scenario, plan) {
+    const G = { ...M.GOALS, ...scenario.goals };
+    const F = Object.fromEntries(scenario.net.facilities.map(f => [f.id, f]));
+    const rows = plan.open.map(id => {
+      const f = F[id];
+      const listed = M.sizesOf(scenario.net, f, { ...G, sizes: 0, automate: 1, rent: 1 });
+      const base = listed.find(o => o.way === 'own');
+      const options = ['own', 'automated', 'contract'].flatMap(way => {
+        const o = listed.find(x => x.way === way);
+        if (!o) return [];
+        const once = +f.existing ? o.open - base.open : o.open;
+        return {
+          way,
+          once,
+          most: o.capacity,
+          fixed: o.fixed * G.fixed + once / G.years, // a year, whatever it handles
+          each: o.labor * G.labor + o.rent * G.fixed, // for every unit
+        };
+      });
+      const { units, way, used } = plan.sites[id];
+      const own = options.find(o => o.way === 'own');
+      const auto = options.find(o => o.way === 'automated');
+      const saves = auto ? (own.each - auto.each) * units : 0;
+      return {
+        id,
+        units,
+        used,
+        way,
+        existing: +f.existing || 0,
+        options: options.map(o => ({ ...o, cost: units ? o.fixed / units + o.each : null })),
+        invest: auto ? auto.once - own.once : 0,
+        payback: saves > 0 ? (auto.once - own.once) / saves : null,
+      };
+    });
+    const solved = more => M.solve(withGoals(scenario, more), quick);
+    const free = solved({ automate: 1, rent: 1 });
+    const own = solved({ automate: 0, rent: 0 });
+    return {
+      rows: rows.sort((a, b) => b.units - a.units),
+      own: own.steered,
+      free: free.steered,
+      automated: (free.open || []).filter(id => free.sites[id].way === 'automated'),
+      rented: (free.open || []).filter(id => free.sites[id].way === 'contract'),
+      sites: (free.open || []).length,
+    };
+  }
+
   /* ---------------- what does each customer cost to serve? ---------------- */
   // Freight and duty go to the customer that causes them. What goods cost on arrival at a site, and what the site costs
   // to run, are shared by the units that pass through it.
@@ -637,6 +700,18 @@ const ANALYSIS = (() => {
       .sort((a, b) => b.each - a.each);
   }
 
-  return { greenfield, futures, FUTURES, knockouts, sensitivity, frontier, roadmap, ROADMAP, costToServe, random };
+  return {
+    greenfield,
+    futures,
+    FUTURES,
+    knockouts,
+    sensitivity,
+    frontier,
+    roadmap,
+    ROADMAP,
+    ways,
+    costToServe,
+    random,
+  };
 })();
 if (typeof module !== 'undefined') module.exports = ANALYSIS;

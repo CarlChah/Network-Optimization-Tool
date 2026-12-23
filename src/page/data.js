@@ -282,7 +282,9 @@ APP.data = (() => {
           ['Risk score (0 safe, 100 exposed)', S.knock ? S.knock.risk.score : '', ''],
           [
             'How sure',
-            p.status === 'optimal' ? 'proven best (0.01% tolerance)' : `within ${r(p.gap * 100)}% of the best possible`,
+            p.status === 'optimal'
+              ? `proven best, to within ${r(Math.max(p.gap, 1e-4) * 100)}%`
+              : `within ${r(p.gap * 100)}% of the best possible`,
             '',
           ],
         ],
@@ -301,6 +303,7 @@ APP.data = (() => {
           'Customers',
           'Average stock',
           'Running cost ($)',
+          'Handling per unit ($)',
         ],
         widths: [24],
         rows: Object.entries(p.sites).map(([id, s]) => [
@@ -315,6 +318,7 @@ APP.data = (() => {
           s.customers,
           r(s.stock),
           r(s.fixed),
+          s.open ? Math.round(s.handling * 100) / 100 : '',
         ]),
       },
       {
@@ -377,13 +381,11 @@ APP.data = (() => {
         ? [
             {
               name: 'Roadmap',
-              headers: ['Year', 'Open', 'Extend', 'Close', 'Running cost ($)', 'Investment ($)', 'Share full'],
-              widths: [8, 30, 30, 30],
+              headers: ['Year', 'Moves', 'Running cost ($)', 'Investment ($)', 'Share full'],
+              widths: [8, 60],
               rows: roadmap.result.steps.map(s => [
                 s.year,
-                s.opened.join(', '),
-                s.extended.join(', '),
-                s.closed.join(', '),
+                s.moves.map(([what, id]) => `${what} ${id}`).join(', '),
                 r(s.run),
                 r(s.cost),
                 r(s.used),

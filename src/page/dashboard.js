@@ -159,8 +159,8 @@ APP.dashboard = (() => {
     building: [
       'Sites and handling',
       p => [
-        money(term(p, 'Running the sites', 'Handling')),
-        `${percent(term(p, 'Running the sites', 'Handling') / p.cost)} of the cost`,
+        money(term(p, 'Running the sites', 'Handling', 'Contract space')),
+        `${percent(term(p, 'Running the sites', 'Handling', 'Contract space') / p.cost)} of the cost`,
       ],
     ],
     duty: [
@@ -197,14 +197,14 @@ APP.dashboard = (() => {
     const opens = rows.filter(([, s]) => s.open && !s.existing).sort((a, b) => b[1].units - a[1].units);
     const closes = rows.filter(([, s]) => !s.open && s.existing && !s.offline);
     const grows = rows.filter(([, s]) => s.open && s.existing && s.size !== 'as listed');
+    const first = s => (s.way === 'contract' ? 'Rent' : 'Open');
+    const what = s => (s.size === 'as listed' || s.size === 'contract' ? '' : escape(s.size) + ', ');
     const stays = rows
       .filter(([, s]) => s.open && s.existing && s.size === 'as listed')
       .sort((a, b) => b[1].units - a[1].units);
     return [
-      ...opens.map(([id, s]) =>
-        line('open', 'Open', id, (s.size === 'as listed' ? '' : escape(s.size) + ', ') + units(id)),
-      ),
-      ...grows.map(([id]) => line('open', 'Extend', id, units(id))),
+      ...opens.map(([id, s]) => line('open', first(s), id, what(s) + units(id))),
+      ...grows.map(([id, s]) => line('open', s.way === 'automated' ? 'Automate' : 'Extend', id, units(id))),
       ...closes.map(([id]) => line('close', 'Close', id, `costs ${money(+(facility(id) || {}).close_cost || 0)} once`)),
       ...stays.map(([id]) => line('keep', 'Keep', id, units(id))),
     ].join('');

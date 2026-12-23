@@ -18,6 +18,8 @@ const MODEL = (() => {
   const WEEKS = 52;
   const REVIEW_DAYS = 7; // sites reorder once a week
   const MISSED_TARGET_COST = 400; // steering cost per unit short of the delivery target (below any lost sale)
+  const AUTO_ROOM = 1.25; // automated storage fits a quarter more into the same building
+  const RENT_FEE = 0.2; // a contract warehouse's yearly fee, as a share of what running your own would cost
   const SCALE = 0.7; // a building twice the size costs 2^0.7 = 1.6 times as much
 
   const GOALS = {
@@ -25,6 +27,7 @@ const MODEL = (() => {
     demand: 1,
     freight: 1,
     fixed: 1,
+    labor: 1, // on what it costs to handle a unit
     season: 1, // strength of the seasonal swing in the monthly run
     // limits (0 = no limit)
     maxSites: 0,
@@ -38,6 +41,8 @@ const MODEL = (() => {
     carbonPrice: 0, // $ per tonne
     // what the network is allowed to do
     sizes: 0, // 1 = the model also picks how big each building is
+    automate: 0, // 1 = the model may automate a site
+    rent: 0, // 1 = the model may use a contract warehouse instead of a site of your own
     direct: 0, // most of a customer's demand that may come straight from a source, %
     single: 0, // 1 = every customer is served by one site only
     // how it operates
@@ -49,6 +54,9 @@ const MODEL = (() => {
     road: 1.2, // road distance per straight-line distance
     lostSale: 1500, // $ per unit not delivered
     years: 5, // years to spread opening and closing costs over
+    autoYears: 2, // what automating a site takes, in years of its running cost
+    autoSaves: 60, // share of the handling cost that automation saves, %
+    rentExtra: 20, // what a contract warehouse asks on top of the cost per unit in a full site of your own, %
   };
   // share of an average month, a consumer-goods year with a November peak
   const SEASON = [0.86, 0.85, 0.93, 0.95, 0.98, 0.98, 0.96, 1.0, 1.05, 1.12, 1.24, 1.08];
@@ -110,6 +118,7 @@ const MODEL = (() => {
           of('storm').filter(e => stormy(e, from, to)),
           e => 1 + e.size / 100,
         ),
+      labor: product(of('labor'), e => 1 + e.size / 100),
       delay: (from, to) => (of('storm').some(e => stormy(e, from, to)) ? 1 : 0),
       output: node =>
         product(
@@ -144,8 +153,39 @@ const MODEL = (() => {
     };
   }
 
-  /* ---------------- the sizes a site can have ---------------- */
+  /* ---------------- the sizes a site can have, and the ways to run it ---------------- */
   function sizesOf(net, f, goals) {
+    const list = buildings(net, f, goals).map(o => ({ labor: +f.handling_cost || 0, ...o, way: 'own', rent: 0 }));
+    const ways = [...list];
+    if (goals.automate)
+      for (const o of list)
+        if (o.name !== 'small' && o.capacity)
+          ways.push({
+            ...o,
+            name: o.name === 'as listed' ? 'automated' : `${o.name}, automated`,
+            way: 'automated',
+            capacity: o.capacity * AUTO_ROOM,
+            open: o.open + goals.autoYears * o.fixed,
+            labor: o.labor * (1 - goals.autoSaves / 100),
+          });
+    // a yearly fee and the rest by the unit: cheap to start and while it is quiet, dearer than a full site of your own
+    if (goals.rent && !+f.existing) {
+      const o = list.find(x => x.name === 'as listed') || list[0];
+      const extra = 1 + goals.rentExtra / 100;
+      if (o.capacity)
+        ways.push({
+          ...o,
+          name: 'contract',
+          way: 'contract',
+          fixed: o.fixed * RENT_FEE,
+          open: o.open * 0.1,
+          labor: o.labor * extra,
+          rent: (o.fixed * (extra - RENT_FEE)) / o.capacity,
+        });
+    }
+    return ways;
+  }
+  function buildings(net, f, goals) {
     const listed = {
       name: 'as listed',
       capacity: +f.capacity || 0,
@@ -154,7 +194,13 @@ const MODEL = (() => {
     };
     const own = (net.sizes || []).filter(s => s.site === f.id);
     if (own.length)
-      return own.map(s => ({ name: s.size, capacity: +s.capacity, fixed: +s.fixed_cost, open: +s.open_cost || 0 }));
+      return own.map(s => ({
+        name: s.size,
+        capacity: +s.capacity,
+        fixed: +s.fixed_cost,
+        open: +s.open_cost || 0,
+        ...(s.handling_cost != null && s.handling_cost !== '' && { labor: +s.handling_cost }),
+      }));
     if (!goals.sizes || !listed.capacity) return [listed];
     const scaled = (name, by, open) => ({
       name,
@@ -262,13 +308,15 @@ const MODEL = (() => {
         let sizes = sizesOf(net, f, goals);
         if (held && held.sites[id]) sizes = sizes.filter(s => s.name === held.sites[id]);
         else if (Array.isArray(fixed)) sizes = sizes.slice(0, 1);
+        // a saved plan may hold a size or a way of running it that the goals no longer allow
+        if (!sizes.length)
+          sizes = sizesOf(net, f, { ...goals, sizes: 1, automate: 1, rent: 1 }).filter(s => s.name === held.sites[id]);
         if (!sizes.length) sizes = sizesOf(net, f, goals).slice(0, 1);
         return {
           id,
           existing,
           offline,
           state: offline ? 'closed' : state,
-          handling: +f.handling_cost || 0,
           least: (+f.min_load || 0) * period,
           only: String(f.products || '')
             .split(/[;,]/)
@@ -278,8 +326,12 @@ const MODEL = (() => {
             name: s.name,
             capacity: s.capacity * C.output(id) * period,
             // the spare is there to absorb the months above average, so those may use it
-            usable: s.capacity * C.output(id) * period * (month ? 1 : 1 - goals.spare / 100),
+            // (and a contract warehouse has room to spare of its own)
+            usable: s.capacity * C.output(id) * period * (month || s.way === 'contract' ? 1 : 1 - goals.spare / 100),
             fixed: s.fixed * goals.fixed * period,
+            way: s.way,
+            labor: s.labor * goals.labor * C.labor, // per unit
+            rent: s.rent * goals.fixed,
             // closing is avoided by staying open, so for a site that runs today it counts as a saving
             change: ((existing ? -(+f.close_cost || 0) : 0) + s.open) * (period / goals.years),
           })),
@@ -475,6 +527,9 @@ const MODEL = (() => {
           });
           P.prio[o.z] = 1;
         }
+      // what a unit costs to handle, unless that depends on the way the site is run
+      const each = s.sizes.map(o => o.labor + o.rent);
+      s.handling = each.every(c => c === each[0]) ? each[0] : null;
     }
     const bySite = Object.fromEntries(sites.map(s => [s.id, s]));
     for (const a of inbound)
@@ -486,7 +541,7 @@ const MODEL = (() => {
       const viaSite = a.kind === 'out';
       a.slope = viaSite ? slope[key(a.from, a.product)] * stock.variance(a.to, a.product) : 0;
       const atSite = viaSite
-        ? bySite[a.from].handling + (stock.on ? stock.hold(a.product) * stock.cycle : 0) + a.slope
+        ? (bySite[a.from].handling ?? 0) + (stock.on ? stock.hold(a.product) * stock.cycle : 0) + a.slope
         : 0;
       a.x = P.addVar({
         obj: a.freight + a.transit + a.duty + a.premium + a.co2 * D.carbon + goals.dayValue * a.days + atSite,
@@ -560,6 +615,26 @@ const MODEL = (() => {
       if (!out.length) continue;
       const load = out.map(a => [a.x, use(a.product)]);
       P.addRow([...load, ...s.sizes.map(o => [o.z, -o.usable])], '<', 0, `capacity[${s.id}]`);
+      if (s.handling == null) {
+        // units handled in each way: all of them in the way that is chosen
+        const least = Math.min(...out.map(a => use(a.product)));
+        const units = s.sizes.map(o => [
+          P.addVar({ obj: o.labor + o.rent, name: `handled[${s.id},${o.name}]` }),
+          o.usable / Math.max(0.01, least),
+          o.z,
+        ]);
+        P.addRow([...units.map(u => [u[0], 1]), ...out.map(a => [a.x, -1])], '=', 0, `handled[${s.id}]`);
+        for (const [u, most, z] of units)
+          P.addRow(
+            [
+              [u, 1],
+              [z, -Math.min(most, total)],
+            ],
+            '<',
+            0,
+            `way[${s.id}]`,
+          );
+      }
       if (s.least > 0 && s.state === 'auto') P.addRow([...load, [s.y, -s.least]], '>', 0, `least[${s.id}]`);
       if (goals.maxShare < 100)
         P.addRow(
@@ -793,7 +868,10 @@ const MODEL = (() => {
         customers: new Set(mine.map(a => a.to)).size,
         fixed: size.fixed,
         change: size.change,
-        handling: s.handling,
+        way: size.way,
+        handling: size.labor + size.rent,
+        labor: size.labor,
+        rent: size.rent,
         stock: at.units,
         stockCost: at.cost,
       };
@@ -826,7 +904,6 @@ const MODEL = (() => {
 
     const running = sites.filter(s => plan.sites[s.id].open);
     const down = sites.filter(s => s.offline && s.existing); // still costs money while it is down
-    const ofSite = Object.fromEntries(sites.map(s => [s.id, s]));
     plan.terms = [
       ['Running the sites', sum([...running, ...down], s => plan.sites[s.id].fixed)],
       // staying open is the reference for a site that runs today: closing it costs, keeping it does not
@@ -840,7 +917,8 @@ const MODEL = (() => {
           },
         ),
       ],
-      ['Handling', sum(out, a => a.qty * ofSite[a.from].handling)],
+      ['Handling', sum(running, s => plan.sites[s.id].units * plan.sites[s.id].labor)],
+      ['Contract space', sum(running, s => plan.sites[s.id].units * plan.sites[s.id].rent)],
       ['Freight in', sum(into, a => a.qty * a.freight)],
       ['Freight out', sum(last, a => a.qty * a.freight)],
       ['Stock at the sites', stockCost],
@@ -992,7 +1070,7 @@ const MODEL = (() => {
     const elsewhere = Object.entries(now).flatMap(([j, from]) =>
       scenario.net.nodes.filter(n => n.type !== 'C' && !from.has(n.id)).map(n => key(n.id, j)),
     );
-    const goals = { ...scenario.goals, spare: 0, sizes: 0, direct: 0 };
+    const goals = { ...scenario.goals, spare: 0, sizes: 0, automate: 0, rent: 0, direct: 0 };
     return solve({ ...scenario, goals, blocked: [...(scenario.blocked || []), ...elsewhere] }, { fixed: ids });
   }
   function year(scenario, plan, each) {

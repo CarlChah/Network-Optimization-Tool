@@ -16,6 +16,7 @@ It is one page that runs entirely in the browser. No account, no server, nothing
 | How many sites do we need? | The cost of running one more or one fewer |
 | Where should new sites go? | The best spots anywhere on the map, tested against your own candidates |
 | When should we make each move? | A yearly plan with demand growth, inflation, investment and a limit on moves per year |
+| Own, automate or rent? | How to run each site, and from what volume each way pays |
 | Will it hold up? | 200 random futures, and what losing any site or source would cost |
 | What could change the answer? | Every assumption 20% lower and higher, and what sticking to the plan would then cost |
 | What do speed and carbon cost? | The price of each step towards faster or greener delivery |
@@ -25,7 +26,7 @@ It is one page that runs entirely in the browser. No account, no server, nothing
 
 ## What if
 
-One click tries the situations companies plan for now: new tariffs, bringing production closer, the main source stopping, a fuel shock, a storm in peak season, falling demand, buying a competitor, a price on carbon. Or build your own from demand, freight, outage, storm and tariff events, for the whole year or a few months.
+One click tries the situations companies plan for now: new tariffs, bringing production closer, the main source stopping, a fuel shock, a storm in peak season, scarce labor, falling demand, buying a competitor, a price on carbon. Or build your own from demand, freight, labor, outage, storm and tariff events, for the whole year or a few months.
 
 You can also type a change: `close Chicago`, `demand +20% in Dallas`, `at most 4 sites`, `90% within 2 days`.
 
@@ -39,12 +40,13 @@ The tool shows every column it reads, with an example. It can also hand you an e
 
 ## What the model covers
 
-It is one mixed-integer program that picks the sites, their size, the sources and every flow at the same time.
+It is one mixed-integer program that picks the sites, their size, how each one is run, the sources and every flow at the same time.
 
 - **Costs:** running, opening and closing sites, handling, freight in and out, stock at the sites and in transit, duties and border fees, purchase price differences, source contracts, lost sales.
 - **Freight as it is charged:** trucks and rail per vehicle, part loads and express per unit with a minimum charge. Small orders pay for the empty part of the truck, so delivery frequency matters. Agreed rates replace the formula on their lanes.
 - **Stock that depends on the network:** more sites need more safety stock, longer supply lines need more too.
 - **Rules:** capacity with room to spare, number of sites, largest share through one site, one site per customer, least volume per site, contract minimums, products per site, delivery promises, closed lanes, direct shipping from the source.
+- **Three ways to run a site:** your own building, the same building automated (more investment, less labor per unit), or a contract warehouse (a small yearly fee, a price per unit, nothing to build). The plan can mix them, and shows from what volume each one pays.
 - **Scope:** redesign everything, only add sites, or only consolidate the ones you have.
 
 ![Five years of moves with their investment](docs/roadmap.jpg)
@@ -52,7 +54,7 @@ It is one mixed-integer program that picks the sites, their size, the sources an
 ## How far to trust it
 
 - The solver is written from scratch in JavaScript: a sparse revised simplex, with branch and bound and local search on top. It proves its plan is within 0.01% of the best possible (0.05% when every customer must have a single site), or shows the gap that is left. A network with 100 customers and 20 possible sites takes a second or two.
-- One test compares the chosen sites with every possible combination. Random networks were also solved with [HiGHS](https://highs.dev), an established open-source solver: every plan this tool calls proven came out the same there.
+- One test compares the chosen sites with every possible combination. Random networks were also solved with [HiGHS](https://highs.dev), an established open-source solver: every plan this tool calls proven came out the same there, within that tolerance.
 - The live run is a separate day-by-day simulation with random orders and delays, so it checks the plan instead of repeating it. On the sample networks about 95% of units arrive on time, with stock close to what the plan expects.
 - Distances are straight lines times 1.2, not road routes.
 - The sample networks are made up. Truck costs start from the American Transportation Research Institute's cost per mile, and emissions from the US EPA's SmartWay factors. All of it can be edited.

@@ -225,6 +225,19 @@ APP.place = (() => {
     const direct = ready() && S.plan.direct > 0;
     const items = [
       [house(COLORS.out, '#dcebfd'), 'Site running, ring shows how full'],
+      ...(seen() && Object.values(seen().sites || {}).some(s => s.open && s.way === 'contract')
+        ? [[house('#12304f', COLORS.out), 'Contract warehouse']]
+        : []),
+      ...(seen() && Object.values(seen().sites || {}).some(s => s.open && s.way === 'automated')
+        ? [
+            [
+              mark(
+                `<path d="M8 2l6 4.6V14H2V6.6z" fill="${COLORS.out}" stroke="#dcebfd" stroke-width="1.4"/><path d="M9 5.5L5.6 9.6h2.2L7 13l3.6-4.4H8.4z" fill="#fff"/>`,
+              ),
+              'Automated',
+            ],
+          ]
+        : []),
       [house('none', COLORS.muted), 'Site not used'],
       [mark(`<path d="M8 2l6 11H2z" fill="${COLORS.in}"/>`), 'Source'],
       ...(steps ? [] : [[mark(`<circle cx="8" cy="8" r="4.5" fill="${COLORS.ink}"/>`), 'Customer']]),
@@ -271,7 +284,10 @@ APP.place = (() => {
     if (!s) return '';
     if (s.offline) return 'Down because of an event';
     if (s.open) {
-      const size = s.size === 'as listed' ? '' : `<br>Size: ${escape(s.size)}, ${number(s.capacity)} a year`;
+      const size =
+        s.size === 'as listed'
+          ? ''
+          : `<br>${s.way === 'contract' ? 'Contract warehouse' : s.size === 'automated' ? 'Automated' : `Size: ${escape(s.size)}`}, room for ${number(s.capacity)} a year`;
       return `Handles ${number(s.units)} ${u} ${span()}, ${percent(s.used)} full<br>Serves ${s.customers} customer${s.customers === 1 ? '' : 's'}${size}`;
     }
     if (modeOf(n.id) === 'closed') return 'Closed by you';

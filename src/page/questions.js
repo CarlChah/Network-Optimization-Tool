@@ -12,6 +12,7 @@ APP.questions = (() => {
     ['count', 'How many sites do we need?', 'Cost of running one more or one fewer'],
     ['where', 'Where should new sites go?', 'Best spots anywhere on the map, not just the candidates'],
     ['when', 'When should we make each move?', 'A yearly plan with growth, inflation and investment'],
+    ['ways', 'Own, automate or rent?', 'How to run each site, and from what volume it pays'],
     ['robust', 'Will it hold up?', '200 random futures, and losing any site or source'],
     ['matters', 'What could change the answer?', 'Every assumption 20% lower and higher'],
     ['trade', 'What do speed and carbon cost?', 'The price of faster or greener delivery'],
@@ -89,6 +90,7 @@ APP.questions = (() => {
     (body.innerHTML = `${text}<div class="finding"><div class="plot" data-left>${left || ''}</div><div class="facts" data-right>${right || ''}</div></div>`);
   const plot = body => body.querySelector('[data-left]');
 
+  let waysOf = null; // the site whose curves are drawn
   const DRAW = {
     /* ---- how many ---- */
     count(body) {
@@ -160,15 +162,14 @@ APP.questions = (() => {
       if (!r)
         return (body.innerHTML =
           '<p class="wait">No path fits. Allow more moves in one year in Setup, under “Long-term plan”.</p>');
-      const all = r.steps.flatMap(s => [
-        ...s.opened.map(id => ['open', id, s.year]),
-        ...s.extended.map(id => ['extend', id, s.year]),
-        ...s.closed.map(id => ['close', id, s.year]),
-      ]);
+      const all = r.steps.flatMap(s => s.moves.map(([what, id]) => [what, id, s.year]));
       const doing = [
-        ['open', 'opening'],
-        ['extend', 'extending'],
-        ['close', 'closing'],
+        ['open', 'opening', 'Open'],
+        ['rent', 'renting space in', 'Rent'],
+        ['build', 'moving from rented space into your own building in', 'Own'],
+        ['automate', 'automating', 'Automate'],
+        ['extend', 'extending', 'Extend'],
+        ['close', 'closing', 'Close'],
       ];
       const first = doing
         .map(([what, word]) => [word, all.filter(m => m[2] === 1 && m[0] === what).map(m => m[1])])
@@ -183,10 +184,13 @@ APP.questions = (() => {
           : 'Today’s sites stay the right ones.';
       const high = Math.max(...r.steps.map(s => s.run));
       const card = s => {
-        const line = (list, tone, what) =>
-          list.map(id => `<li><em class="${tone}">${what}</em> ${escape(short(id))}</li>`).join('');
-        const moves =
-          line(s.opened, 'open', 'Open') + line(s.extended, 'open', 'Extend') + line(s.closed, 'close', 'Close');
+        const moves = doing
+          .flatMap(([what, , verb]) => s.moves.filter(m => m[0] === what).map(m => [what, verb, m[1], m[2]]))
+          .map(
+            ([what, verb, id, way]) =>
+              `<li><em class="${what === 'close' ? what : 'open'}">${verb}</em> ${escape(short(id))}${way === 'automated' ? ', automated' : ''}</li>`,
+          )
+          .join('');
         return `<button class="year-card" data-year="${s.year}" aria-pressed="${s.year === year}" title="Show year ${s.year} on the map"><h4>Year ${s.year}</h4><ul class="moves">${moves || '<li class="hint">No moves</li>'}</ul>
           <div class="mini"><i style="height:${((100 * s.run) / high).toFixed(0)}%"></i></div>
           <dl><dt>Running</dt><dd>${money(s.run)}</dd><dt>Investment</dt><dd>${s.cost ? money(s.cost) : '–'}</dd><dt>Sites</dt><dd>${Object.keys(s.sites).length}, ${percent(s.used)} full</dd>${s.unmet > 1 ? `<dt class="worse">Not delivered</dt><dd class="worse">${number(s.unmet)}</dd>` : ''}</dl></button>`;
@@ -210,6 +214,61 @@ APP.questions = (() => {
           `<div class="knobs"><button class="btn small" id="playYears">▶ Play the years</button>${knobs.join('')}</div>`,
         ) +
         `<div class="years">${r.steps.map(card).join('')}</div><p class="hint">Demand grows ${o.growth}% and costs ${o.inflation}% a year; future money is discounted at ${o.discount}%. Capacity kept free: ${APP.goals().spare}%. Change these in Setup.</p>`;
+    },
+
+    /* ---- own, automate or rent ---- */
+    ways(body) {
+      const a = APP.ask('ways', { kind: 'ways' });
+      const r = a.result;
+      if (!r) return (body.innerHTML = progress(a, 'Pricing every site in three ways…'));
+      if (!r.rows.length) return (body.innerHTML = '<p class="wait">No site runs in this plan.</p>');
+      const G = APP.goals();
+      const saves = r.own - r.free;
+      const both = [
+        r.automated.length && `automate ${escape(APP.list(r.automated))}`,
+        r.rented.length && `rent space in ${escape(APP.list(r.rented))}`,
+      ].filter(Boolean);
+      const allowed = G.automate && G.rent;
+      const text = !both.length
+        ? '<b>Run every site yourself.</b> Neither automation nor contract space pays at these volumes.'
+        : `<b>${allowed ? 'This plan mixes them' : 'A mix would be cheaper'}: ${both.join(' and ')}.</b> That saves ${money(saves)} a year against running every site yourself${allowed ? '' : `, with ${count(r.sites, 'site')} in all`}.`;
+      const row = r.rows.find(x => x.id === waysOf) || r.rows.find(x => x.options.length > 2) || r.rows[0];
+      const NAMES = { own: 'Your own', automated: 'Automated', contract: 'Contract' };
+      const COLORS = { own: CHARTS.BLUE, automated: CHARTS.GREEN, contract: CHARTS.AMBER };
+      const cell = (x, way) => {
+        const o = x.options.find(y => y.way === way);
+        if (!o) return '<td class="num hint">–</td>';
+        if (x.units > o.most * 1.0001) return '<td class="num hint">too small</td>';
+        const low = Math.min(...x.options.filter(y => x.units <= y.most * 1.0001).map(y => y.cost));
+        return `<td class="num${o.cost <= low + 1e-9 ? ' least' : ''}">$${number(o.cost, 2)}</td>`;
+      };
+      layout(
+        body,
+        say(
+          text,
+          both.length || allowed
+            ? `<div class="knobs"><button class="btn small${allowed ? '' : ' primary'}" data-ways="${allowed ? 0 : 1}">${allowed ? 'Go back to own sites only' : 'Let the plan choose per site'}</button></div>`
+            : '',
+        ),
+        '',
+        `<table><thead><tr><th>Cost per unit at</th><th class="num">Units a year</th><th class="num">Your own</th><th class="num">Automated</th><th class="num">Contract</th><th class="num">Automation pays back</th></tr></thead><tbody>${r.rows
+          .map(
+            x =>
+              `<tr${x === row ? ' class="now"' : ''}><td><button class="link" data-way-of="${escape(x.id)}">${escape(short(x.id))}</button></td><td class="num">${number(x.units)}</td>${['own', 'automated', 'contract'].map(w => cell(x, w)).join('')}<td class="num">${x.payback ? (x.payback > 30 ? 'never' : `in ${number(x.payback, 1)} years`) : '–'}</td></tr>`,
+          )
+          .join(
+            '',
+          )}</tbody></table><p class="hint">Building, handling and one-off costs over ${G.years} years; freight and stock stay the same. Automating costs ${G.autoYears} times the yearly running cost and saves ${G.autoSaves}% of handling. Contract space asks ${G.rentExtra}% more than a full site of your own, and is only offered for new sites. Change these in Setup.</p>`,
+      );
+      const left = plot(body);
+      left.innerHTML = `<h3>${escape(short(row.id))}: cost per unit by volume</h3><div class="plot"></div>`;
+      left.classList.add('stack');
+      CHARTS.breakEven(
+        left.querySelector('.plot'),
+        row.options.map(o => ({ ...o, name: NAMES[o.way], color: COLORS[o.way] })),
+        row.units,
+        { unit: unit(), format: v => (v >= 1000 ? number(v / 1000) + 'k' : number(v)) },
+      );
     },
 
     /* ---- robust ---- */
@@ -296,6 +355,18 @@ APP.questions = (() => {
     const b = e.target.closest('button');
     if (!b) return;
     if (b.dataset.count) APP.panels.setCount(+b.dataset.count);
+    if (b.dataset.wayOf) {
+      waysOf = b.dataset.wayOf;
+      APP.dashboard.render();
+    }
+    if (b.dataset.ways) {
+      const on = +b.dataset.ways;
+      change(
+        on ? 'The plan may automate sites and rent space' : 'Own sites only',
+        s => Object.assign(s.goals, { automate: on, rent: on }),
+        { panels: true },
+      );
+    }
     if (b.dataset.propose) {
       const a = APP.answerTo('greenfield');
       if (!a || !a.result) return;

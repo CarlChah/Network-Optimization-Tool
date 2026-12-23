@@ -48,6 +48,23 @@ test('the roadmap keeps to the yearly pace and beats keeping everything as it is
   assert.ok(quick.total <= r.total * 1.0001); // more freedom cannot cost more
 });
 
+test('each way to run a site is cheapest at the volume where the comparison says so', () => {
+  const scenario = sample({ goals: { automate: 1, rent: 1 } });
+  const plan = MODEL.solve(scenario);
+  const r = ANALYSIS.ways(scenario, plan);
+  assert.ok(r.free <= r.own);
+  assert.equal(r.rows.length, plan.open.length);
+  for (const x of r.rows) {
+    const cost = (way, units) => {
+      const o = x.options.find(y => y.way === way);
+      return o ? o.fixed / units + o.each : Infinity;
+    };
+    if (x.existing) assert.ok(!x.options.some(o => o.way === 'contract'));
+    else assert.ok(cost('contract', 1000) < cost('own', 1000) && cost('contract', 1e6) > cost('own', 1e6));
+    assert.ok(cost('automated', 1e6) < cost('own', 1e6));
+  }
+});
+
 test('faster and greener plans cost more, step by step', () => {
   for (const kind of ['speed', 'carbon']) {
     const points = ANALYSIS.frontier(sample(), kind);

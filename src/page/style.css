@@ -983,6 +983,15 @@ input[type='range']:hover::-webkit-slider-thumb {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 20px;
 }
+.finding .stack {
+  display: flex;
+  flex-direction: column;
+}
+tr.now td.least,
+td.least {
+  color: var(--good);
+  font-weight: 600;
+}
 .finding .facts {
   overflow: auto;
 }

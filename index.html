@@ -993,6 +993,15 @@ input[type='range']:hover::-webkit-slider-thumb {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 20px;
 }
+.finding .stack {
+  display: flex;
+  flex-direction: column;
+}
+tr.now td.least,
+td.least {
+  color: var(--good);
+  font-weight: 600;
+}
 .finding .facts {
   overflow: auto;
 }
@@ -2908,6 +2917,8 @@ const MODEL = (() => {
   const WEEKS = 52;
   const REVIEW_DAYS = 7; // sites reorder once a week
   const MISSED_TARGET_COST = 400; // steering cost per unit short of the delivery target (below any lost sale)
+  const AUTO_ROOM = 1.25; // automated storage fits a quarter more into the same building
+  const RENT_FEE = 0.2; // a contract warehouse's yearly fee, as a share of what running your own would cost
   const SCALE = 0.7; // a building twice the size costs 2^0.7 = 1.6 times as much
 
   const GOALS = {
@@ -2915,6 +2926,7 @@ const MODEL = (() => {
     demand: 1,
     freight: 1,
     fixed: 1,
+    labor: 1, // on what it costs to handle a unit
     season: 1, // strength of the seasonal swing in the monthly run
     // limits (0 = no limit)
     maxSites: 0,
@@ -2928,6 +2940,8 @@ const MODEL = (() => {
     carbonPrice: 0, // $ per tonne
     // what the network is allowed to do
     sizes: 0, // 1 = the model also picks how big each building is
+    automate: 0, // 1 = the model may automate a site
+    rent: 0, // 1 = the model may use a contract warehouse instead of a site of your own
     direct: 0, // most of a customer's demand that may come straight from a source, %
     single: 0, // 1 = every customer is served by one site only
     // how it operates
@@ -2939,6 +2953,9 @@ const MODEL = (() => {
     road: 1.2, // road distance per straight-line distance
     lostSale: 1500, // $ per unit not delivered
     years: 5, // years to spread opening and closing costs over
+    autoYears: 2, // what automating a site takes, in years of its running cost
+    autoSaves: 60, // share of the handling cost that automation saves, %
+    rentExtra: 20, // what a contract warehouse asks on top of the cost per unit in a full site of your own, %
   };
   // share of an average month, a consumer-goods year with a November peak
   const SEASON = [0.86, 0.85, 0.93, 0.95, 0.98, 0.98, 0.96, 1.0, 1.05, 1.12, 1.24, 1.08];
@@ -3000,6 +3017,7 @@ const MODEL = (() => {
           of('storm').filter(e => stormy(e, from, to)),
           e => 1 + e.size / 100,
         ),
+      labor: product(of('labor'), e => 1 + e.size / 100),
       delay: (from, to) => (of('storm').some(e => stormy(e, from, to)) ? 1 : 0),
       output: node =>
         product(
@@ -3034,8 +3052,39 @@ const MODEL = (() => {
     };
   }
 
-  /* ---------------- the sizes a site can have ---------------- */
+  /* ---------------- the sizes a site can have, and the ways to run it ---------------- */
   function sizesOf(net, f, goals) {
+    const list = buildings(net, f, goals).map(o => ({ labor: +f.handling_cost || 0, ...o, way: 'own', rent: 0 }));
+    const ways = [...list];
+    if (goals.automate)
+      for (const o of list)
+        if (o.name !== 'small' && o.capacity)
+          ways.push({
+            ...o,
+            name: o.name === 'as listed' ? 'automated' : `${o.name}, automated`,
+            way: 'automated',
+            capacity: o.capacity * AUTO_ROOM,
+            open: o.open + goals.autoYears * o.fixed,
+            labor: o.labor * (1 - goals.autoSaves / 100),
+          });
+    // a yearly fee and the rest by the unit: cheap to start and while it is quiet, dearer than a full site of your own
+    if (goals.rent && !+f.existing) {
+      const o = list.find(x => x.name === 'as listed') || list[0];
+      const extra = 1 + goals.rentExtra / 100;
+      if (o.capacity)
+        ways.push({
+          ...o,
+          name: 'contract',
+          way: 'contract',
+          fixed: o.fixed * RENT_FEE,
+          open: o.open * 0.1,
+          labor: o.labor * extra,
+          rent: (o.fixed * (extra - RENT_FEE)) / o.capacity,
+        });
+    }
+    return ways;
+  }
+  function buildings(net, f, goals) {
     const listed = {
       name: 'as listed',
       capacity: +f.capacity || 0,
@@ -3044,7 +3093,13 @@ const MODEL = (() => {
     };
     const own = (net.sizes || []).filter(s => s.site === f.id);
     if (own.length)
-      return own.map(s => ({ name: s.size, capacity: +s.capacity, fixed: +s.fixed_cost, open: +s.open_cost || 0 }));
+      return own.map(s => ({
+        name: s.size,
+        capacity: +s.capacity,
+        fixed: +s.fixed_cost,
+        open: +s.open_cost || 0,
+        ...(s.handling_cost != null && s.handling_cost !== '' && { labor: +s.handling_cost }),
+      }));
     if (!goals.sizes || !listed.capacity) return [listed];
     const scaled = (name, by, open) => ({
       name,
@@ -3152,13 +3207,15 @@ const MODEL = (() => {
         let sizes = sizesOf(net, f, goals);
         if (held && held.sites[id]) sizes = sizes.filter(s => s.name === held.sites[id]);
         else if (Array.isArray(fixed)) sizes = sizes.slice(0, 1);
+        // a saved plan may hold a size or a way of running it that the goals no longer allow
+        if (!sizes.length)
+          sizes = sizesOf(net, f, { ...goals, sizes: 1, automate: 1, rent: 1 }).filter(s => s.name === held.sites[id]);
         if (!sizes.length) sizes = sizesOf(net, f, goals).slice(0, 1);
         return {
           id,
           existing,
           offline,
           state: offline ? 'closed' : state,
-          handling: +f.handling_cost || 0,
           least: (+f.min_load || 0) * period,
           only: String(f.products || '')
             .split(/[;,]/)
@@ -3168,8 +3225,12 @@ const MODEL = (() => {
             name: s.name,
             capacity: s.capacity * C.output(id) * period,
             // the spare is there to absorb the months above average, so those may use it
-            usable: s.capacity * C.output(id) * period * (month ? 1 : 1 - goals.spare / 100),
+            // (and a contract warehouse has room to spare of its own)
+            usable: s.capacity * C.output(id) * period * (month || s.way === 'contract' ? 1 : 1 - goals.spare / 100),
             fixed: s.fixed * goals.fixed * period,
+            way: s.way,
+            labor: s.labor * goals.labor * C.labor, // per unit
+            rent: s.rent * goals.fixed,
             // closing is avoided by staying open, so for a site that runs today it counts as a saving
             change: ((existing ? -(+f.close_cost || 0) : 0) + s.open) * (period / goals.years),
           })),
@@ -3365,6 +3426,9 @@ const MODEL = (() => {
           });
           P.prio[o.z] = 1;
         }
+      // what a unit costs to handle, unless that depends on the way the site is run
+      const each = s.sizes.map(o => o.labor + o.rent);
+      s.handling = each.every(c => c === each[0]) ? each[0] : null;
     }
     const bySite = Object.fromEntries(sites.map(s => [s.id, s]));
     for (const a of inbound)
@@ -3376,7 +3440,7 @@ const MODEL = (() => {
       const viaSite = a.kind === 'out';
       a.slope = viaSite ? slope[key(a.from, a.product)] * stock.variance(a.to, a.product) : 0;
       const atSite = viaSite
-        ? bySite[a.from].handling + (stock.on ? stock.hold(a.product) * stock.cycle : 0) + a.slope
+        ? (bySite[a.from].handling ?? 0) + (stock.on ? stock.hold(a.product) * stock.cycle : 0) + a.slope
         : 0;
       a.x = P.addVar({
         obj: a.freight + a.transit + a.duty + a.premium + a.co2 * D.carbon + goals.dayValue * a.days + atSite,
@@ -3450,6 +3514,26 @@ const MODEL = (() => {
       if (!out.length) continue;
       const load = out.map(a => [a.x, use(a.product)]);
       P.addRow([...load, ...s.sizes.map(o => [o.z, -o.usable])], '<', 0, `capacity[${s.id}]`);
+      if (s.handling == null) {
+        // units handled in each way: all of them in the way that is chosen
+        const least = Math.min(...out.map(a => use(a.product)));
+        const units = s.sizes.map(o => [
+          P.addVar({ obj: o.labor + o.rent, name: `handled[${s.id},${o.name}]` }),
+          o.usable / Math.max(0.01, least),
+          o.z,
+        ]);
+        P.addRow([...units.map(u => [u[0], 1]), ...out.map(a => [a.x, -1])], '=', 0, `handled[${s.id}]`);
+        for (const [u, most, z] of units)
+          P.addRow(
+            [
+              [u, 1],
+              [z, -Math.min(most, total)],
+            ],
+            '<',
+            0,
+            `way[${s.id}]`,
+          );
+      }
       if (s.least > 0 && s.state === 'auto') P.addRow([...load, [s.y, -s.least]], '>', 0, `least[${s.id}]`);
       if (goals.maxShare < 100)
         P.addRow(
@@ -3683,7 +3767,10 @@ const MODEL = (() => {
         customers: new Set(mine.map(a => a.to)).size,
         fixed: size.fixed,
         change: size.change,
-        handling: s.handling,
+        way: size.way,
+        handling: size.labor + size.rent,
+        labor: size.labor,
+        rent: size.rent,
         stock: at.units,
         stockCost: at.cost,
       };
@@ -3716,7 +3803,6 @@ const MODEL = (() => {
 
     const running = sites.filter(s => plan.sites[s.id].open);
     const down = sites.filter(s => s.offline && s.existing); // still costs money while it is down
-    const ofSite = Object.fromEntries(sites.map(s => [s.id, s]));
     plan.terms = [
       ['Running the sites', sum([...running, ...down], s => plan.sites[s.id].fixed)],
       // staying open is the reference for a site that runs today: closing it costs, keeping it does not
@@ -3730,7 +3816,8 @@ const MODEL = (() => {
           },
         ),
       ],
-      ['Handling', sum(out, a => a.qty * ofSite[a.from].handling)],
+      ['Handling', sum(running, s => plan.sites[s.id].units * plan.sites[s.id].labor)],
+      ['Contract space', sum(running, s => plan.sites[s.id].units * plan.sites[s.id].rent)],
       ['Freight in', sum(into, a => a.qty * a.freight)],
       ['Freight out', sum(last, a => a.qty * a.freight)],
       ['Stock at the sites', stockCost],
@@ -3882,7 +3969,7 @@ const MODEL = (() => {
     const elsewhere = Object.entries(now).flatMap(([j, from]) =>
       scenario.net.nodes.filter(n => n.type !== 'C' && !from.has(n.id)).map(n => key(n.id, j)),
     );
-    const goals = { ...scenario.goals, spare: 0, sizes: 0, direct: 0 };
+    const goals = { ...scenario.goals, spare: 0, sizes: 0, automate: 0, rent: 0, direct: 0 };
     return solve({ ...scenario, goals, blocked: [...(scenario.blocked || []), ...elsewhere] }, { fixed: ids });
   }
   function year(scenario, plan, each) {
@@ -4285,7 +4372,7 @@ const ANALYSIS = (() => {
     ['Freight prices', (s, f) => withGoals(s, { freight: goal(s, 'freight') * f })],
     ['Site running costs', (s, f) => withGoals(s, { fixed: goal(s, 'fixed') * f })],
     ['Cost to open and close', (s, f) => withGoals(s, { years: goal(s, 'years') / f })],
-    ['Handling', (s, f) => scale(s, 'facilities', ['handling_cost'], f)],
+    ['Labor to handle a unit', (s, f) => withGoals(s, { labor: goal(s, 'labor') * f })],
     ['Duties', (s, f) => scale(s, 'duties', ['rate', 'fee'], f)],
     ['Source prices', (s, f) => scale(s, 'supply', ['purchase_price'], f)],
     ['Site capacity', (s, f) => scale(s, 'facilities', ['capacity'], f)],
@@ -4381,6 +4468,7 @@ const ANALYSIS = (() => {
         demand: goal(scenario, 'demand') * (1 + o.growth / 100) ** (year - 1),
         freight: goal(scenario, 'freight') * rise,
         fixed: goal(scenario, 'fixed') * rise,
+        labor: goal(scenario, 'labor') * rise,
       });
     };
     const start = Object.fromEntries(net.facilities.filter(f => +f.existing).map(f => [f.id, null]));
@@ -4394,11 +4482,16 @@ const ANALYSIS = (() => {
       Math.max((last.sites[id] || {}).units || 0, (first.sites[id] || {}).units || 0, +F[id].capacity * 0.01);
     const plain = id => sizes(id)[0].name;
     const sizeOf = id => target[id] || plain(id);
+    // a site may start in one form and grow into another, such as contract space first and a building of your own later
+    const early = Object.fromEntries(
+      Object.entries(M.keep(first).sites).filter(([id, size]) => !(id in start) && size !== target[id]),
+    );
     const sizes = id => M.sizesOf(net, F[id], { ...M.GOALS, ...scenario.goals });
     let moves = [
       ...Object.keys(target)
         .filter(id => !(id in start))
         .map(id => ({ id, kind: 'open' })),
+      ...Object.keys(early).map(id => ({ id, kind: 'switch' })),
       ...Object.keys(start)
         .filter(id => id in target && sizeOf(id) !== plain(id))
         .map(id => ({ id, kind: 'extend' })),
@@ -4408,11 +4501,14 @@ const ANALYSIS = (() => {
     ].sort((a, b) => volume(b.id) - volume(a.id));
     moves = moves.filter(m => (scenario.sites || {})[m.id] !== 'open' || m.kind !== 'close').slice(0, 7);
     const sets = [];
+    const has = (mask, kind, id) => moves.some((m, i) => (mask >> i) & 1 && m.kind === kind && m.id === id);
     for (let mask = 0; mask < 2 ** moves.length; mask++) {
+      if (moves.some((m, i) => (mask >> i) & 1 && m.kind === 'switch' && !has(mask, 'open', m.id))) continue;
       const sites = Object.fromEntries(Object.keys(start).map(id => [id, plain(id)]));
       moves.forEach((m, i) => {
         if (!((mask >> i) & 1)) return;
         if (m.kind === 'close') delete sites[m.id];
+        else if (m.kind === 'open' && m.id in early && !has(mask, 'switch', m.id)) sites[m.id] = early[m.id];
         else sites[m.id] = sizeOf(m.id);
       });
       if (Object.keys(sites).length) sets.push({ mask, sites });
@@ -4444,19 +4540,24 @@ const ANALYSIS = (() => {
       return +F[id].existing && !s.open ? +F[id].close_cost || 0 : s.open;
     };
     const step = (from, to) => {
-      const out = { opened: [], extended: [], closed: [], cost: 0 };
+      const out = { opened: [], extended: [], closed: [], moves: [], cost: 0 };
+      const wayOf = (id, size) => (sizes(id).find(x => x.name === size) || {}).way;
       for (const [id, size] of Object.entries(to)) {
         if (!(id in from)) {
           out.opened.push(id);
+          out.moves.push([wayOf(id, size) === 'contract' ? 'rent' : 'open', id, wayOf(id, size)]);
           out.cost += openCost(id, size);
         } else if (from[id] !== size) {
           out.extended.push(id);
+          const [was, is] = [wayOf(id, from[id]), wayOf(id, size)];
+          out.moves.push([is === 'automated' ? 'automate' : was === 'contract' ? 'build' : 'extend', id]);
           out.cost += openCost(id, size);
         }
       }
       for (const id of Object.keys(from))
         if (!(id in to)) {
           out.closed.push(id);
+          out.moves.push(['close', id]);
           out.cost += +F[id].close_cost || 0;
         }
       return out;
@@ -4531,6 +4632,55 @@ const ANALYSIS = (() => {
     };
   }
 
+  /* ---------------- run a site yourself, automate it, or rent the space? ---------------- */
+  // What each way costs at every site the plan runs, and what the plan becomes when it may use all three.
+  function ways(scenario, plan) {
+    const G = { ...M.GOALS, ...scenario.goals };
+    const F = Object.fromEntries(scenario.net.facilities.map(f => [f.id, f]));
+    const rows = plan.open.map(id => {
+      const f = F[id];
+      const listed = M.sizesOf(scenario.net, f, { ...G, sizes: 0, automate: 1, rent: 1 });
+      const base = listed.find(o => o.way === 'own');
+      const options = ['own', 'automated', 'contract'].flatMap(way => {
+        const o = listed.find(x => x.way === way);
+        if (!o) return [];
+        const once = +f.existing ? o.open - base.open : o.open;
+        return {
+          way,
+          once,
+          most: o.capacity,
+          fixed: o.fixed * G.fixed + once / G.years, // a year, whatever it handles
+          each: o.labor * G.labor + o.rent * G.fixed, // for every unit
+        };
+      });
+      const { units, way, used } = plan.sites[id];
+      const own = options.find(o => o.way === 'own');
+      const auto = options.find(o => o.way === 'automated');
+      const saves = auto ? (own.each - auto.each) * units : 0;
+      return {
+        id,
+        units,
+        used,
+        way,
+        existing: +f.existing || 0,
+        options: options.map(o => ({ ...o, cost: units ? o.fixed / units + o.each : null })),
+        invest: auto ? auto.once - own.once : 0,
+        payback: saves > 0 ? (auto.once - own.once) / saves : null,
+      };
+    });
+    const solved = more => M.solve(withGoals(scenario, more), quick);
+    const free = solved({ automate: 1, rent: 1 });
+    const own = solved({ automate: 0, rent: 0 });
+    return {
+      rows: rows.sort((a, b) => b.units - a.units),
+      own: own.steered,
+      free: free.steered,
+      automated: (free.open || []).filter(id => free.sites[id].way === 'automated'),
+      rented: (free.open || []).filter(id => free.sites[id].way === 'contract'),
+      sites: (free.open || []).length,
+    };
+  }
+
   /* ---------------- what does each customer cost to serve? ---------------- */
   // Freight and duty go to the customer that causes them. What goods cost on arrival at a site, and what the site costs
   // to run, are shared by the units that pass through it.
@@ -4570,7 +4720,19 @@ const ANALYSIS = (() => {
       .sort((a, b) => b.each - a.each);
   }
 
-  return { greenfield, futures, FUTURES, knockouts, sensitivity, frontier, roadmap, ROADMAP, costToServe, random };
+  return {
+    greenfield,
+    futures,
+    FUTURES,
+    knockouts,
+    sensitivity,
+    frontier,
+    roadmap,
+    ROADMAP,
+    ways,
+    costToServe,
+    random,
+  };
 })();
 
 // The live run: one year, day by day, of the plan the optimizer chose. Customers order random amounts, trucks take a
@@ -6175,7 +6337,7 @@ const TEMPLATE = (() => {
       ],
     },
     sizes: {
-      text: 'Building sizes to choose from, for sites where you have quotes.',
+      text: 'Buildings or ways to run them to choose from, for sites where you have quotes.',
       names: ['size', 'site sizes', 'options'],
       columns: [
         ['site', 'text', 1, 'A site from the sites table', 'DC Chicago', '', ['warehouse', 'dc']],
@@ -6183,6 +6345,7 @@ const TEMPLATE = (() => {
         ['capacity', 'number', 1, 'Units a year', 180000, '', []],
         ['running_cost', 'number', 1, 'Cost a year ($)', 1650000, '', ['fixed cost']],
         ['opening_cost', 'number', 0, 'One-off cost ($)', 2100000, 'None', ['open cost', 'capex']],
+        ['handling_cost', 'number', 0, 'Cost to handle one unit ($)', 6.5, 'As in the sites table', ['variable cost']],
       ],
     },
     months: {
@@ -6769,6 +6932,7 @@ const TEMPLATE = (() => {
                 capacity: r.capacity,
                 fixed_cost: r.running_cost,
                 open_cost: r.opening_cost || 0,
+                ...(r.handling_cost != null && { handling_cost: r.handling_cost }),
               })),
             }
           : {}),
@@ -7177,11 +7341,13 @@ const NetworkMap = (() => {
           ring(x, y, r + 5.5, share, color);
         }
         siteShape(g, x, y, open ? r - 1.5 : r - 2.5);
-        g.fillStyle = open ? COLORS.out : COLORS.sea;
+        const rented = open && site.way === 'contract';
+        g.fillStyle = rented ? '#12304f' : open ? COLORS.out : COLORS.sea;
         g.fill();
         g.lineWidth = 1.6;
-        g.strokeStyle = down ? COLORS.bad : open ? '#dcebfd' : COLORS.muted;
+        g.strokeStyle = down ? COLORS.bad : rented ? COLORS.out : open ? '#dcebfd' : COLORS.muted;
         g.stroke();
+        if (open && site.way === 'automated') bolt(x, y + 0.5, r - 2);
         if (n.locked) lock(x + r + 2, y - r - 2);
         if (down) cross(x, y, r * 0.6);
       } else if (n.type === 'S') {
@@ -7211,6 +7377,21 @@ const NetworkMap = (() => {
       g.setLineDash([3, 3]);
       g.stroke();
       g.setLineDash([]);
+    }
+    function bolt(x, y, r) {
+      g.beginPath();
+      for (const [a, b] of [
+        [0.15, -0.8],
+        [-0.55, 0.15],
+        [-0.08, 0.15],
+        [-0.2, 0.85],
+        [0.55, -0.12],
+        [0.08, -0.12],
+      ])
+        g.lineTo(x + a * r, y + b * r);
+      g.closePath();
+      g.fillStyle = '#fff';
+      g.fill();
     }
     // a small padlock: this one was decided by the user
     function lock(x, y) {
@@ -7491,6 +7672,8 @@ const NetworkMap = (() => {
 const CHARTS = (() => {
   const BLUE = '#338ced';
   const ORANGE = '#f18a59';
+  const GREEN = '#1fa37a';
+  const AMBER = '#d28e05';
   const INK = '#ecebe8';
   const SURFACE = '#14171b';
   const GRID = '#262a30';
@@ -7806,6 +7989,76 @@ const CHARTS = (() => {
     refocus();
   }
 
+  /* ---------------- cost per unit against volume, for a few ways of doing the same ---------------- */
+  // ways: { name, color, fixed, each, most }: a yearly cost, a cost per unit, and the most it can handle
+  function breakEven(root, ways, volume, { unit, format }) {
+    const [W, H] = size(root);
+    const [L, R, T, B] = [44, 104, 10, 36];
+    const far = Math.max(...ways.map(w => w.most));
+    const cost = (w, v) => w.fixed / v + w.each;
+    const low = Math.min(...ways.map(w => cost(w, w.most)));
+    const [y0, y1] = [0, Math.max(low * 3, Math.min(...ways.map(w => cost(w, Math.max(volume, far * 0.05)))) * 1.25)];
+    const x = v => L + ((W - L - R) * v) / far;
+    const y = v => T + (H - T - B) * (1 - (Math.min(v, y1) - y0) / (y1 - y0));
+    const steps = 90;
+    const at = i => (far * (i + 1)) / steps;
+    const curveOf = w =>
+      line(
+        Array.from({ length: steps }, (_, i) => at(i))
+          .filter(v => v <= w.most * 1.0001 && cost(w, v) <= y1)
+          .map(v => [x(v), y(cost(w, v))]),
+      );
+    // names at the right ends, moved apart where the lines end close together
+    const ends = ways.map(w => ({ w, y: y(cost(w, w.most)) })).sort((a, b) => a.y - b.y);
+    for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 15);
+    const over = Math.max(0, ends[ends.length - 1].y - (H - B - 2));
+    const cell = (W - L - R) / 30;
+    const cheapest = v => ways.filter(w => v <= w.most * 1.0001).sort((a, b) => cost(a, v) - cost(b, v))[0];
+    const refocus = draw(
+      root,
+      svg(
+        W,
+        H,
+        `Cost per unit by yearly volume for ${ways.map(w => w.name).join(', ')}`,
+        gridY(ticks(y0, y1, 3), y, L, W - R, v => '$' + number(v, y1 < 8 ? 1 : 0)) +
+          ticks(0, far, W < 420 ? 2 : 4)
+            .map(v => `<text x="${x(v)}" y="${H - 20}" text-anchor="middle">${format(v)}</text>`)
+            .join('') +
+          `<text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle">${escape(unit)} a year</text>` +
+          (volume
+            ? `<path d="M${x(volume)} ${T}V${H - B}" stroke="${INK}" stroke-width="1" stroke-dasharray="3 3"/><text class="strong" x="${x(volume) + (x(volume) > W - R - 65 ? -5 : 5)}" y="${T + 9}" text-anchor="${x(volume) > W - R - 65 ? 'end' : 'start'}">this plan</text>`
+            : '') +
+          ways
+            .map(
+              w =>
+                `<path d="${curveOf(w)}" fill="none" stroke="${w.color}" stroke-width="2"/><circle cx="${x(w.most)}" cy="${y(cost(w, w.most))}" r="3.5" fill="${w.color}" stroke="${SURFACE}" stroke-width="1.5"/>`,
+            )
+            .join('') +
+          ends
+            .map(
+              ({ w, y: to }) =>
+                `<path d="M${W - R + 9} ${to - over}h8" stroke="${w.color}" stroke-width="2.5"/><text class="strong" x="${W - R + 21}" y="${to - over + 4}">${escape(w.name)}</text>`,
+            )
+            .join('') +
+          Array.from({ length: 30 }, (_, i) =>
+            hot(i, `${format(((i + 0.5) * far) / 30)} ${unit}`, L + i * cell, T, cell, H - T - B),
+          ).join(''),
+      ),
+    );
+    hover(root, i => {
+      const v = ((i + 0.5) * far) / 30;
+      const best = cheapest(v);
+      return `<b>${number(v)} ${escape(unit)} a year</b><br>${ways
+        .map(w =>
+          v > w.most
+            ? `${escape(w.name)}: too small`
+            : `${escape(w.name)}: $${number(cost(w, v), 2)}${w === best ? ', the cheapest' : ''}`,
+        )
+        .join('<br>')}`;
+    });
+    refocus();
+  }
+
   /* ---------------- a range per row: how cost spreads over many futures ---------------- */
   // rows: { name, low, median, high, tip, strong }
   function ranges(root, rows, { pick } = {}) {
@@ -7937,12 +8190,15 @@ const CHARTS = (() => {
     year,
     columns,
     tradeoff,
+    breakEven,
     ranges,
     tornado,
     timeline,
     MONTHS,
     BLUE,
     ORANGE,
+    GREEN,
+    AMBER,
   };
 })();
 
@@ -8068,6 +8324,7 @@ const APP = (() => {
       return ANALYSIS.sensitivity(scenario, plan, options, (r, n, of) => post({ ...r, n, of }));
     if (kind === 'frontier') return ANALYSIS.frontier(scenario, options.kind, post);
     if (kind === 'roadmap') return ANALYSIS.roadmap(scenario, options, (n, of) => post({ n, of }));
+    if (kind === 'ways') return ANALYSIS.ways(scenario, plan);
     if (kind === 'simulate') return SIMULATE.many(scenario, plan, options.runs, (n, of) => post({ n, of }));
     throw new Error('Unknown job ' + kind);
   }
@@ -8636,6 +8893,19 @@ APP.place = (() => {
     const direct = ready() && S.plan.direct > 0;
     const items = [
       [house(COLORS.out, '#dcebfd'), 'Site running, ring shows how full'],
+      ...(seen() && Object.values(seen().sites || {}).some(s => s.open && s.way === 'contract')
+        ? [[house('#12304f', COLORS.out), 'Contract warehouse']]
+        : []),
+      ...(seen() && Object.values(seen().sites || {}).some(s => s.open && s.way === 'automated')
+        ? [
+            [
+              mark(
+                `<path d="M8 2l6 4.6V14H2V6.6z" fill="${COLORS.out}" stroke="#dcebfd" stroke-width="1.4"/><path d="M9 5.5L5.6 9.6h2.2L7 13l3.6-4.4H8.4z" fill="#fff"/>`,
+              ),
+              'Automated',
+            ],
+          ]
+        : []),
       [house('none', COLORS.muted), 'Site not used'],
       [mark(`<path d="M8 2l6 11H2z" fill="${COLORS.in}"/>`), 'Source'],
       ...(steps ? [] : [[mark(`<circle cx="8" cy="8" r="4.5" fill="${COLORS.ink}"/>`), 'Customer']]),
@@ -8682,7 +8952,10 @@ APP.place = (() => {
     if (!s) return '';
     if (s.offline) return 'Down because of an event';
     if (s.open) {
-      const size = s.size === 'as listed' ? '' : `<br>Size: ${escape(s.size)}, ${number(s.capacity)} a year`;
+      const size =
+        s.size === 'as listed'
+          ? ''
+          : `<br>${s.way === 'contract' ? 'Contract warehouse' : s.size === 'automated' ? 'Automated' : `Size: ${escape(s.size)}`}, room for ${number(s.capacity)} a year`;
       return `Handles ${number(s.units)} ${u} ${span()}, ${percent(s.used)} full<br>Serves ${s.customers} customer${s.customers === 1 ? '' : 's'}${size}`;
     }
     if (modeOf(n.id) === 'closed') return 'Closed by you';
@@ -8969,6 +9242,7 @@ APP.panels = (() => {
     ['demand', 'Demand', 0.3, 2.5, 0.05, v => number(v * 100) + '%'],
     ['freight', 'Freight rates', 0.4, 2.5, 0.05, v => number(v * 100) + '%'],
     ['fixed', 'Site running costs', 0.2, 3, 0.05, v => number(v * 100) + '%'],
+    ['labor', 'Labor to handle a unit', 0.2, 3, 0.05, v => number(v * 100) + '%'],
     ['season', 'Seasonal swing', 0, 2.5, 0.1, v => off(v, number(v * 100) + '%')],
   ];
   const OPERATIONS = [
@@ -8981,6 +9255,27 @@ APP.panels = (() => {
     ['years', 'Years to spread one-off costs', 1, 15, 1, v => v + (v > 1 ? ' years' : ' year')],
     ['road', 'Road distance vs straight line', 1, 1.6, 0.05, v => number(v, 2) + '×'],
   ];
+  const RUNNING = [
+    [
+      'autoYears',
+      'What automating a site takes',
+      0.5,
+      6,
+      0.25,
+      v => `${v} year${v === 1 ? '' : 's'} of running cost`,
+      'One-off. 2 means a site that costs $1.3M a year to run takes $2.6M to automate.',
+    ],
+    ['autoSaves', 'Handling cost it saves', 10, 90, 5, v => v + '%'],
+    [
+      'rentExtra',
+      'What a contract warehouse asks on top',
+      0,
+      80,
+      5,
+      v => v + '%',
+      'On top of the cost per unit in a full site of your own.',
+    ],
+  ];
   const LONG = [
     ['years', 'Years to plan', 2, 10, 1, v => v + ' years'],
     ['growth', 'Demand growth a year', -10, 40, 1, v => signed(v, '%')],
@@ -8988,7 +9283,7 @@ APP.panels = (() => {
     ['pace', 'Most moves in one year', 1, 7, 1, v => (v > 6 ? 'no limit' : `${v} site${v > 1 ? 's' : ''}`)],
     ['discount', 'Discount rate', 0, 20, 1, v => v + '%'],
   ];
-  const ALL = Object.fromEntries([...TARGETS, ...MARKET, ...OPERATIONS].map(g => [g[0], g]));
+  const ALL = Object.fromEntries([...TARGETS, ...MARKET, ...RUNNING, ...OPERATIONS].map(g => [g[0], g]));
   const slider = ([key, text, min, max, step, read, help], value, attr = 'goal') =>
     `<label class="control"${help ? ` title="${escape(help)}"` : ''}>${text}<output>${read(value)}</output><input type="range" data-${attr}="${key}" min="${min}" max="${max}" step="${step}" value="${value}"></label>`;
 
@@ -9048,6 +9343,16 @@ APP.panels = (() => {
       'Small, as listed or large for new sites; an extension for today’s. Twice the size costs about 1.6 times as much.',
     ],
     [
+      'automate',
+      'Let the model automate sites',
+      'Takes money up front, then handling costs less and the building holds a quarter more. The amounts are under “Automation and contract space”.',
+    ],
+    [
+      'rent',
+      'Let the model use contract warehouses',
+      'A yearly fee and a price per unit instead of a building of your own: cheap to start and for small volumes. Only for new sites.',
+    ],
+    [
       'single',
       'Serve each customer from one site',
       'No customer is split between sites. Takes a little longer to solve.',
@@ -9063,6 +9368,7 @@ APP.panels = (() => {
       ${slider(['direct', 'Share a source may ship straight to a customer', 0, 100, 10, v => off(v, v + '%', 'none')], G.direct)}
       <details open><summary>Long-term plan</summary><p class="hint">Used by “When should we make each move?”</p>${LONG.map(g => slider(g, S.scenario.longTerm[g[0]], 'long')).join('')}</details>
       <details><summary>Market</summary>${MARKET.map(g => slider(g, G[g[0]])).join('')}</details>
+      <details><summary>Automation and contract space</summary>${RUNNING.map(g => slider(g, G[g[0]])).join('')}</details>
       <details><summary>Operations and costs</summary>${OPERATIONS.map(g => slider(g, G[g[0]])).join('')}</details>
       <p class="hint">Products, transport, duties and every site and customer can be edited in <button class="link" data-tables>the tables</button>.</p>`;
     wasOpen.forEach((is, i) => (root.querySelectorAll('details')[i].open = is));
@@ -9123,6 +9429,7 @@ APP.panels = (() => {
       targets: () => [['', 'Everywhere'], ...ofType('C').map(n => [n.id, 'Around ' + n.id])],
     },
     fuel: { name: 'Freight price', min: -50, max: 150, step: 5, size: 30, read: v => signed(v, '%') },
+    labor: { name: 'Labor cost', min: -30, max: 150, step: 5, size: 25, read: v => signed(v, '%') },
     outage: {
       name: 'Site or source down',
       min: 10,
@@ -9279,6 +9586,15 @@ APP.panels = (() => {
       text: 'Freight costs 40% more all year',
       fits: () => true,
       run: s => s.events.push(all({ kind: 'fuel', size: 40 })),
+    },
+    {
+      name: 'Labor gets scarce',
+      text: 'Handling costs 40% more. Is it time to automate or rent?',
+      fits: () => ofType('W').length,
+      run: s => {
+        s.events.push(all({ kind: 'labor', size: 40 }));
+        Object.assign(s.goals, { automate: 1, rent: 1 });
+      },
     },
     {
       name: 'Peak-season storm',
@@ -9882,8 +10198,8 @@ APP.dashboard = (() => {
     building: [
       'Sites and handling',
       p => [
-        money(term(p, 'Running the sites', 'Handling')),
-        `${percent(term(p, 'Running the sites', 'Handling') / p.cost)} of the cost`,
+        money(term(p, 'Running the sites', 'Handling', 'Contract space')),
+        `${percent(term(p, 'Running the sites', 'Handling', 'Contract space') / p.cost)} of the cost`,
       ],
     ],
     duty: [
@@ -9920,14 +10236,14 @@ APP.dashboard = (() => {
     const opens = rows.filter(([, s]) => s.open && !s.existing).sort((a, b) => b[1].units - a[1].units);
     const closes = rows.filter(([, s]) => !s.open && s.existing && !s.offline);
     const grows = rows.filter(([, s]) => s.open && s.existing && s.size !== 'as listed');
+    const first = s => (s.way === 'contract' ? 'Rent' : 'Open');
+    const what = s => (s.size === 'as listed' || s.size === 'contract' ? '' : escape(s.size) + ', ');
     const stays = rows
       .filter(([, s]) => s.open && s.existing && s.size === 'as listed')
       .sort((a, b) => b[1].units - a[1].units);
     return [
-      ...opens.map(([id, s]) =>
-        line('open', 'Open', id, (s.size === 'as listed' ? '' : escape(s.size) + ', ') + units(id)),
-      ),
-      ...grows.map(([id]) => line('open', 'Extend', id, units(id))),
+      ...opens.map(([id, s]) => line('open', first(s), id, what(s) + units(id))),
+      ...grows.map(([id, s]) => line('open', s.way === 'automated' ? 'Automate' : 'Extend', id, units(id))),
       ...closes.map(([id]) => line('close', 'Close', id, `costs ${money(+(facility(id) || {}).close_cost || 0)} once`)),
       ...stays.map(([id]) => line('keep', 'Keep', id, units(id))),
     ].join('');
@@ -10441,6 +10757,7 @@ APP.questions = (() => {
     ['count', 'How many sites do we need?', 'Cost of running one more or one fewer'],
     ['where', 'Where should new sites go?', 'Best spots anywhere on the map, not just the candidates'],
     ['when', 'When should we make each move?', 'A yearly plan with growth, inflation and investment'],
+    ['ways', 'Own, automate or rent?', 'How to run each site, and from what volume it pays'],
     ['robust', 'Will it hold up?', '200 random futures, and losing any site or source'],
     ['matters', 'What could change the answer?', 'Every assumption 20% lower and higher'],
     ['trade', 'What do speed and carbon cost?', 'The price of faster or greener delivery'],
@@ -10518,6 +10835,7 @@ APP.questions = (() => {
     (body.innerHTML = `${text}<div class="finding"><div class="plot" data-left>${left || ''}</div><div class="facts" data-right>${right || ''}</div></div>`);
   const plot = body => body.querySelector('[data-left]');
 
+  let waysOf = null; // the site whose curves are drawn
   const DRAW = {
     /* ---- how many ---- */
     count(body) {
@@ -10589,15 +10907,14 @@ APP.questions = (() => {
       if (!r)
         return (body.innerHTML =
           '<p class="wait">No path fits. Allow more moves in one year in Setup, under “Long-term plan”.</p>');
-      const all = r.steps.flatMap(s => [
-        ...s.opened.map(id => ['open', id, s.year]),
-        ...s.extended.map(id => ['extend', id, s.year]),
-        ...s.closed.map(id => ['close', id, s.year]),
-      ]);
+      const all = r.steps.flatMap(s => s.moves.map(([what, id]) => [what, id, s.year]));
       const doing = [
-        ['open', 'opening'],
-        ['extend', 'extending'],
-        ['close', 'closing'],
+        ['open', 'opening', 'Open'],
+        ['rent', 'renting space in', 'Rent'],
+        ['build', 'moving from rented space into your own building in', 'Own'],
+        ['automate', 'automating', 'Automate'],
+        ['extend', 'extending', 'Extend'],
+        ['close', 'closing', 'Close'],
       ];
       const first = doing
         .map(([what, word]) => [word, all.filter(m => m[2] === 1 && m[0] === what).map(m => m[1])])
@@ -10612,10 +10929,13 @@ APP.questions = (() => {
           : 'Today’s sites stay the right ones.';
       const high = Math.max(...r.steps.map(s => s.run));
       const card = s => {
-        const line = (list, tone, what) =>
-          list.map(id => `<li><em class="${tone}">${what}</em> ${escape(short(id))}</li>`).join('');
-        const moves =
-          line(s.opened, 'open', 'Open') + line(s.extended, 'open', 'Extend') + line(s.closed, 'close', 'Close');
+        const moves = doing
+          .flatMap(([what, , verb]) => s.moves.filter(m => m[0] === what).map(m => [what, verb, m[1], m[2]]))
+          .map(
+            ([what, verb, id, way]) =>
+              `<li><em class="${what === 'close' ? what : 'open'}">${verb}</em> ${escape(short(id))}${way === 'automated' ? ', automated' : ''}</li>`,
+          )
+          .join('');
         return `<button class="year-card" data-year="${s.year}" aria-pressed="${s.year === year}" title="Show year ${s.year} on the map"><h4>Year ${s.year}</h4><ul class="moves">${moves || '<li class="hint">No moves</li>'}</ul>
           <div class="mini"><i style="height:${((100 * s.run) / high).toFixed(0)}%"></i></div>
           <dl><dt>Running</dt><dd>${money(s.run)}</dd><dt>Investment</dt><dd>${s.cost ? money(s.cost) : '–'}</dd><dt>Sites</dt><dd>${Object.keys(s.sites).length}, ${percent(s.used)} full</dd>${s.unmet > 1 ? `<dt class="worse">Not delivered</dt><dd class="worse">${number(s.unmet)}</dd>` : ''}</dl></button>`;
@@ -10639,6 +10959,61 @@ APP.questions = (() => {
           `<div class="knobs"><button class="btn small" id="playYears">▶ Play the years</button>${knobs.join('')}</div>`,
         ) +
         `<div class="years">${r.steps.map(card).join('')}</div><p class="hint">Demand grows ${o.growth}% and costs ${o.inflation}% a year; future money is discounted at ${o.discount}%. Capacity kept free: ${APP.goals().spare}%. Change these in Setup.</p>`;
+    },
+
+    /* ---- own, automate or rent ---- */
+    ways(body) {
+      const a = APP.ask('ways', { kind: 'ways' });
+      const r = a.result;
+      if (!r) return (body.innerHTML = progress(a, 'Pricing every site in three ways…'));
+      if (!r.rows.length) return (body.innerHTML = '<p class="wait">No site runs in this plan.</p>');
+      const G = APP.goals();
+      const saves = r.own - r.free;
+      const both = [
+        r.automated.length && `automate ${escape(APP.list(r.automated))}`,
+        r.rented.length && `rent space in ${escape(APP.list(r.rented))}`,
+      ].filter(Boolean);
+      const allowed = G.automate && G.rent;
+      const text = !both.length
+        ? '<b>Run every site yourself.</b> Neither automation nor contract space pays at these volumes.'
+        : `<b>${allowed ? 'This plan mixes them' : 'A mix would be cheaper'}: ${both.join(' and ')}.</b> That saves ${money(saves)} a year against running every site yourself${allowed ? '' : `, with ${count(r.sites, 'site')} in all`}.`;
+      const row = r.rows.find(x => x.id === waysOf) || r.rows.find(x => x.options.length > 2) || r.rows[0];
+      const NAMES = { own: 'Your own', automated: 'Automated', contract: 'Contract' };
+      const COLORS = { own: CHARTS.BLUE, automated: CHARTS.GREEN, contract: CHARTS.AMBER };
+      const cell = (x, way) => {
+        const o = x.options.find(y => y.way === way);
+        if (!o) return '<td class="num hint">–</td>';
+        if (x.units > o.most * 1.0001) return '<td class="num hint">too small</td>';
+        const low = Math.min(...x.options.filter(y => x.units <= y.most * 1.0001).map(y => y.cost));
+        return `<td class="num${o.cost <= low + 1e-9 ? ' least' : ''}">$${number(o.cost, 2)}</td>`;
+      };
+      layout(
+        body,
+        say(
+          text,
+          both.length || allowed
+            ? `<div class="knobs"><button class="btn small${allowed ? '' : ' primary'}" data-ways="${allowed ? 0 : 1}">${allowed ? 'Go back to own sites only' : 'Let the plan choose per site'}</button></div>`
+            : '',
+        ),
+        '',
+        `<table><thead><tr><th>Cost per unit at</th><th class="num">Units a year</th><th class="num">Your own</th><th class="num">Automated</th><th class="num">Contract</th><th class="num">Automation pays back</th></tr></thead><tbody>${r.rows
+          .map(
+            x =>
+              `<tr${x === row ? ' class="now"' : ''}><td><button class="link" data-way-of="${escape(x.id)}">${escape(short(x.id))}</button></td><td class="num">${number(x.units)}</td>${['own', 'automated', 'contract'].map(w => cell(x, w)).join('')}<td class="num">${x.payback ? (x.payback > 30 ? 'never' : `in ${number(x.payback, 1)} years`) : '–'}</td></tr>`,
+          )
+          .join(
+            '',
+          )}</tbody></table><p class="hint">Building, handling and one-off costs over ${G.years} years; freight and stock stay the same. Automating costs ${G.autoYears} times the yearly running cost and saves ${G.autoSaves}% of handling. Contract space asks ${G.rentExtra}% more than a full site of your own, and is only offered for new sites. Change these in Setup.</p>`,
+      );
+      const left = plot(body);
+      left.innerHTML = `<h3>${escape(short(row.id))}: cost per unit by volume</h3><div class="plot"></div>`;
+      left.classList.add('stack');
+      CHARTS.breakEven(
+        left.querySelector('.plot'),
+        row.options.map(o => ({ ...o, name: NAMES[o.way], color: COLORS[o.way] })),
+        row.units,
+        { unit: unit(), format: v => (v >= 1000 ? number(v / 1000) + 'k' : number(v)) },
+      );
     },
 
     /* ---- robust ---- */
@@ -10725,6 +11100,18 @@ APP.questions = (() => {
     const b = e.target.closest('button');
     if (!b) return;
     if (b.dataset.count) APP.panels.setCount(+b.dataset.count);
+    if (b.dataset.wayOf) {
+      waysOf = b.dataset.wayOf;
+      APP.dashboard.render();
+    }
+    if (b.dataset.ways) {
+      const on = +b.dataset.ways;
+      change(
+        on ? 'The plan may automate sites and rent space' : 'Own sites only',
+        s => Object.assign(s.goals, { automate: on, rent: on }),
+        { panels: true },
+      );
+    }
     if (b.dataset.propose) {
       const a = APP.answerTo('greenfield');
       if (!a || !a.result) return;
@@ -11363,7 +11750,9 @@ APP.data = (() => {
           ['Risk score (0 safe, 100 exposed)', S.knock ? S.knock.risk.score : '', ''],
           [
             'How sure',
-            p.status === 'optimal' ? 'proven best (0.01% tolerance)' : `within ${r(p.gap * 100)}% of the best possible`,
+            p.status === 'optimal'
+              ? `proven best, to within ${r(Math.max(p.gap, 1e-4) * 100)}%`
+              : `within ${r(p.gap * 100)}% of the best possible`,
             '',
           ],
         ],
@@ -11382,6 +11771,7 @@ APP.data = (() => {
           'Customers',
           'Average stock',
           'Running cost ($)',
+          'Handling per unit ($)',
         ],
         widths: [24],
         rows: Object.entries(p.sites).map(([id, s]) => [
@@ -11396,6 +11786,7 @@ APP.data = (() => {
           s.customers,
           r(s.stock),
           r(s.fixed),
+          s.open ? Math.round(s.handling * 100) / 100 : '',
         ]),
       },
       {
@@ -11458,13 +11849,11 @@ APP.data = (() => {
         ? [
             {
               name: 'Roadmap',
-              headers: ['Year', 'Open', 'Extend', 'Close', 'Running cost ($)', 'Investment ($)', 'Share full'],
-              widths: [8, 30, 30, 30],
+              headers: ['Year', 'Moves', 'Running cost ($)', 'Investment ($)', 'Share full'],
+              widths: [8, 60],
               rows: roadmap.result.steps.map(s => [
                 s.year,
-                s.opened.join(', '),
-                s.extended.join(', '),
-                s.closed.join(', '),
+                s.moves.map(([what, id]) => `${what} ${id}`).join(', '),
                 r(s.run),
                 r(s.cost),
                 r(s.used),
@@ -11673,6 +12062,17 @@ APP.start = (() => {
         run: () => APP.panels.addEvent('fuel', '', { size: v }),
       });
     }
+    if (/\b(labor|labour|wages?)\b/.test(s) && percentOf(s) != null) {
+      const v = Math.max(-50, Math.min(150, percentOf(s) * (down(s) ? -1 : 1)));
+      out.push({
+        text: `Labor cost ${v > 0 ? '+' : ''}${v}%`,
+        run: () => APP.panels.addEvent('labor', '', { size: v }),
+      });
+    }
+    if (/^(automate|automation|robots?)\b/.test(s))
+      out.push(goal('automate', 1, 'Let the plan automate sites where it pays'));
+    if (/^(rent|contract|3pl|outsource)\b/.test(s))
+      out.push(goal('rent', 1, 'Let the plan rent contract space where it pays'));
     if (/\b(tariff|duty|duties)\b/.test(s)) {
       const v = percentOf(s) ?? 25;
       const countries = [

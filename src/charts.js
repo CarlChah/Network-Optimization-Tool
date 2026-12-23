@@ -3,6 +3,8 @@
 const CHARTS = (() => {
   const BLUE = '#338ced';
   const ORANGE = '#f18a59';
+  const GREEN = '#1fa37a';
+  const AMBER = '#d28e05';
   const INK = '#ecebe8';
   const SURFACE = '#14171b';
   const GRID = '#262a30';
@@ -318,6 +320,76 @@ const CHARTS = (() => {
     refocus();
   }
 
+  /* ---------------- cost per unit against volume, for a few ways of doing the same ---------------- */
+  // ways: { name, color, fixed, each, most }: a yearly cost, a cost per unit, and the most it can handle
+  function breakEven(root, ways, volume, { unit, format }) {
+    const [W, H] = size(root);
+    const [L, R, T, B] = [44, 104, 10, 36];
+    const far = Math.max(...ways.map(w => w.most));
+    const cost = (w, v) => w.fixed / v + w.each;
+    const low = Math.min(...ways.map(w => cost(w, w.most)));
+    const [y0, y1] = [0, Math.max(low * 3, Math.min(...ways.map(w => cost(w, Math.max(volume, far * 0.05)))) * 1.25)];
+    const x = v => L + ((W - L - R) * v) / far;
+    const y = v => T + (H - T - B) * (1 - (Math.min(v, y1) - y0) / (y1 - y0));
+    const steps = 90;
+    const at = i => (far * (i + 1)) / steps;
+    const curveOf = w =>
+      line(
+        Array.from({ length: steps }, (_, i) => at(i))
+          .filter(v => v <= w.most * 1.0001 && cost(w, v) <= y1)
+          .map(v => [x(v), y(cost(w, v))]),
+      );
+    // names at the right ends, moved apart where the lines end close together
+    const ends = ways.map(w => ({ w, y: y(cost(w, w.most)) })).sort((a, b) => a.y - b.y);
+    for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 15);
+    const over = Math.max(0, ends[ends.length - 1].y - (H - B - 2));
+    const cell = (W - L - R) / 30;
+    const cheapest = v => ways.filter(w => v <= w.most * 1.0001).sort((a, b) => cost(a, v) - cost(b, v))[0];
+    const refocus = draw(
+      root,
+      svg(
+        W,
+        H,
+        `Cost per unit by yearly volume for ${ways.map(w => w.name).join(', ')}`,
+        gridY(ticks(y0, y1, 3), y, L, W - R, v => '$' + number(v, y1 < 8 ? 1 : 0)) +
+          ticks(0, far, W < 420 ? 2 : 4)
+            .map(v => `<text x="${x(v)}" y="${H - 20}" text-anchor="middle">${format(v)}</text>`)
+            .join('') +
+          `<text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle">${escape(unit)} a year</text>` +
+          (volume
+            ? `<path d="M${x(volume)} ${T}V${H - B}" stroke="${INK}" stroke-width="1" stroke-dasharray="3 3"/><text class="strong" x="${x(volume) + (x(volume) > W - R - 65 ? -5 : 5)}" y="${T + 9}" text-anchor="${x(volume) > W - R - 65 ? 'end' : 'start'}">this plan</text>`
+            : '') +
+          ways
+            .map(
+              w =>
+                `<path d="${curveOf(w)}" fill="none" stroke="${w.color}" stroke-width="2"/><circle cx="${x(w.most)}" cy="${y(cost(w, w.most))}" r="3.5" fill="${w.color}" stroke="${SURFACE}" stroke-width="1.5"/>`,
+            )
+            .join('') +
+          ends
+            .map(
+              ({ w, y: to }) =>
+                `<path d="M${W - R + 9} ${to - over}h8" stroke="${w.color}" stroke-width="2.5"/><text class="strong" x="${W - R + 21}" y="${to - over + 4}">${escape(w.name)}</text>`,
+            )
+            .join('') +
+          Array.from({ length: 30 }, (_, i) =>
+            hot(i, `${format(((i + 0.5) * far) / 30)} ${unit}`, L + i * cell, T, cell, H - T - B),
+          ).join(''),
+      ),
+    );
+    hover(root, i => {
+      const v = ((i + 0.5) * far) / 30;
+      const best = cheapest(v);
+      return `<b>${number(v)} ${escape(unit)} a year</b><br>${ways
+        .map(w =>
+          v > w.most
+            ? `${escape(w.name)}: too small`
+            : `${escape(w.name)}: $${number(cost(w, v), 2)}${w === best ? ', the cheapest' : ''}`,
+        )
+        .join('<br>')}`;
+    });
+    refocus();
+  }
+
   /* ---------------- a range per row: how cost spreads over many futures ---------------- */
   // rows: { name, low, median, high, tip, strong }
   function ranges(root, rows, { pick } = {}) {
@@ -449,12 +521,15 @@ const CHARTS = (() => {
     year,
     columns,
     tradeoff,
+    breakEven,
     ranges,
     tornado,
     timeline,
     MONTHS,
     BLUE,
     ORANGE,
+    GREEN,
+    AMBER,
   };
 })();
 if (typeof module !== 'undefined') module.exports = CHARTS;

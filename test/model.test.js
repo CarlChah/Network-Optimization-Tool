@@ -99,6 +99,30 @@ test('building sizes only help, and direct shipping stays within its share', () 
     assert.ok(flow(direct, l => l.kind === 'direct' && l.to === id) <= c.demand * 0.4 + 1);
 });
 
+test('automation and contract space are used where they pay, and priced as promised', () => {
+  const scenario = sample();
+  const plain = MODEL.solve(scenario);
+  const mixed = MODEL.solve(sample({ goals: { automate: 1, rent: 1 } }));
+  assert.ok(mixed.steered <= plain.steered + 1);
+  const ways = new Set(mixed.open.map(id => mixed.sites[id].way));
+  assert.ok(ways.has('contract') && ways.has('automated'));
+  for (const id of mixed.open) if (mixed.sites[id].way === 'contract') assert.ok(!mixed.sites[id].existing);
+  // the cost of a site is its yearly part and its units, whichever way it is run
+  const term = label => mixed.terms.find(t => t.label === label).cost;
+  const units = part => mixed.open.reduce((t, id) => t + mixed.sites[id].units * mixed.sites[id][part], 0);
+  close(term('Handling'), units('labor'));
+  close(term('Contract space'), units('rent'));
+  // keeping the plan as it is, also when the goals no longer allow it, gives the same plan
+  for (const goals of [{ automate: 1, rent: 1 }, {}])
+    close(MODEL.solve(sample({ goals }), { fixed: MODEL.keep(mixed) }).steered, mixed.steered);
+  // dearer labor makes automation worth more
+  const saved = labor => {
+    const at = more => MODEL.solve(sample({ goals: { labor, ...more } })).steered;
+    return at({}) - at({ automate: 1 });
+  };
+  assert.ok(saved(2) > saved(1));
+});
+
 test('small orders cost more to deliver than full trucks, and more stock costs more', () => {
   const often = MODEL.solve(sample({ goals: { deliveries: 7 } }));
   const rarely = MODEL.solve(sample({ goals: { deliveries: 1 } }));

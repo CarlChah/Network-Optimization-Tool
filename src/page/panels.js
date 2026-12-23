@@ -43,6 +43,7 @@ APP.panels = (() => {
     ['demand', 'Demand', 0.3, 2.5, 0.05, v => number(v * 100) + '%'],
     ['freight', 'Freight rates', 0.4, 2.5, 0.05, v => number(v * 100) + '%'],
     ['fixed', 'Site running costs', 0.2, 3, 0.05, v => number(v * 100) + '%'],
+    ['labor', 'Labor to handle a unit', 0.2, 3, 0.05, v => number(v * 100) + '%'],
     ['season', 'Seasonal swing', 0, 2.5, 0.1, v => off(v, number(v * 100) + '%')],
   ];
   const OPERATIONS = [
@@ -55,6 +56,27 @@ APP.panels = (() => {
     ['years', 'Years to spread one-off costs', 1, 15, 1, v => v + (v > 1 ? ' years' : ' year')],
     ['road', 'Road distance vs straight line', 1, 1.6, 0.05, v => number(v, 2) + '×'],
   ];
+  const RUNNING = [
+    [
+      'autoYears',
+      'What automating a site takes',
+      0.5,
+      6,
+      0.25,
+      v => `${v} year${v === 1 ? '' : 's'} of running cost`,
+      'One-off. 2 means a site that costs $1.3M a year to run takes $2.6M to automate.',
+    ],
+    ['autoSaves', 'Handling cost it saves', 10, 90, 5, v => v + '%'],
+    [
+      'rentExtra',
+      'What a contract warehouse asks on top',
+      0,
+      80,
+      5,
+      v => v + '%',
+      'On top of the cost per unit in a full site of your own.',
+    ],
+  ];
   const LONG = [
     ['years', 'Years to plan', 2, 10, 1, v => v + ' years'],
     ['growth', 'Demand growth a year', -10, 40, 1, v => signed(v, '%')],
@@ -62,7 +84,7 @@ APP.panels = (() => {
     ['pace', 'Most moves in one year', 1, 7, 1, v => (v > 6 ? 'no limit' : `${v} site${v > 1 ? 's' : ''}`)],
     ['discount', 'Discount rate', 0, 20, 1, v => v + '%'],
   ];
-  const ALL = Object.fromEntries([...TARGETS, ...MARKET, ...OPERATIONS].map(g => [g[0], g]));
+  const ALL = Object.fromEntries([...TARGETS, ...MARKET, ...RUNNING, ...OPERATIONS].map(g => [g[0], g]));
   const slider = ([key, text, min, max, step, read, help], value, attr = 'goal') =>
     `<label class="control"${help ? ` title="${escape(help)}"` : ''}>${text}<output>${read(value)}</output><input type="range" data-${attr}="${key}" min="${min}" max="${max}" step="${step}" value="${value}"></label>`;
 
@@ -122,6 +144,16 @@ APP.panels = (() => {
       'Small, as listed or large for new sites; an extension for today’s. Twice the size costs about 1.6 times as much.',
     ],
     [
+      'automate',
+      'Let the model automate sites',
+      'Takes money up front, then handling costs less and the building holds a quarter more. The amounts are under “Automation and contract space”.',
+    ],
+    [
+      'rent',
+      'Let the model use contract warehouses',
+      'A yearly fee and a price per unit instead of a building of your own: cheap to start and for small volumes. Only for new sites.',
+    ],
+    [
       'single',
       'Serve each customer from one site',
       'No customer is split between sites. Takes a little longer to solve.',
@@ -137,6 +169,7 @@ APP.panels = (() => {
       ${slider(['direct', 'Share a source may ship straight to a customer', 0, 100, 10, v => off(v, v + '%', 'none')], G.direct)}
       <details open><summary>Long-term plan</summary><p class="hint">Used by “When should we make each move?”</p>${LONG.map(g => slider(g, S.scenario.longTerm[g[0]], 'long')).join('')}</details>
       <details><summary>Market</summary>${MARKET.map(g => slider(g, G[g[0]])).join('')}</details>
+      <details><summary>Automation and contract space</summary>${RUNNING.map(g => slider(g, G[g[0]])).join('')}</details>
       <details><summary>Operations and costs</summary>${OPERATIONS.map(g => slider(g, G[g[0]])).join('')}</details>
       <p class="hint">Products, transport, duties and every site and customer can be edited in <button class="link" data-tables>the tables</button>.</p>`;
     wasOpen.forEach((is, i) => (root.querySelectorAll('details')[i].open = is));
@@ -197,6 +230,7 @@ APP.panels = (() => {
       targets: () => [['', 'Everywhere'], ...ofType('C').map(n => [n.id, 'Around ' + n.id])],
     },
     fuel: { name: 'Freight price', min: -50, max: 150, step: 5, size: 30, read: v => signed(v, '%') },
+    labor: { name: 'Labor cost', min: -30, max: 150, step: 5, size: 25, read: v => signed(v, '%') },
     outage: {
       name: 'Site or source down',
       min: 10,
@@ -353,6 +387,15 @@ APP.panels = (() => {
       text: 'Freight costs 40% more all year',
       fits: () => true,
       run: s => s.events.push(all({ kind: 'fuel', size: 40 })),
+    },
+    {
+      name: 'Labor gets scarce',
+      text: 'Handling costs 40% more. Is it time to automate or rent?',
+      fits: () => ofType('W').length,
+      run: s => {
+        s.events.push(all({ kind: 'labor', size: 40 }));
+        Object.assign(s.goals, { automate: 1, rent: 1 });
+      },
     },
     {
       name: 'Peak-season storm',

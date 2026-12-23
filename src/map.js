@@ -396,11 +396,13 @@ const NetworkMap = (() => {
           ring(x, y, r + 5.5, share, color);
         }
         siteShape(g, x, y, open ? r - 1.5 : r - 2.5);
-        g.fillStyle = open ? COLORS.out : COLORS.sea;
+        const rented = open && site.way === 'contract';
+        g.fillStyle = rented ? '#12304f' : open ? COLORS.out : COLORS.sea;
         g.fill();
         g.lineWidth = 1.6;
-        g.strokeStyle = down ? COLORS.bad : open ? '#dcebfd' : COLORS.muted;
+        g.strokeStyle = down ? COLORS.bad : rented ? COLORS.out : open ? '#dcebfd' : COLORS.muted;
         g.stroke();
+        if (open && site.way === 'automated') bolt(x, y + 0.5, r - 2);
         if (n.locked) lock(x + r + 2, y - r - 2);
         if (down) cross(x, y, r * 0.6);
       } else if (n.type === 'S') {
@@ -430,6 +432,21 @@ const NetworkMap = (() => {
       g.setLineDash([3, 3]);
       g.stroke();
       g.setLineDash([]);
+    }
+    function bolt(x, y, r) {
+      g.beginPath();
+      for (const [a, b] of [
+        [0.15, -0.8],
+        [-0.55, 0.15],
+        [-0.08, 0.15],
+        [-0.2, 0.85],
+        [0.55, -0.12],
+        [0.08, -0.12],
+      ])
+        g.lineTo(x + a * r, y + b * r);
+      g.closePath();
+      g.fillStyle = '#fff';
+      g.fill();
     }
     // a small padlock: this one was decided by the user
     function lock(x, y) {

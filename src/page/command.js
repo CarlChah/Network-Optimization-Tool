@@ -81,6 +81,17 @@
         run: () => APP.panels.addEvent('fuel', '', { size: v }),
       });
     }
+    if (/\b(labor|labour|wages?)\b/.test(s) && percentOf(s) != null) {
+      const v = Math.max(-50, Math.min(150, percentOf(s) * (down(s) ? -1 : 1)));
+      out.push({
+        text: `Labor cost ${v > 0 ? '+' : ''}${v}%`,
+        run: () => APP.panels.addEvent('labor', '', { size: v }),
+      });
+    }
+    if (/^(automate|automation|robots?)\b/.test(s))
+      out.push(goal('automate', 1, 'Let the plan automate sites where it pays'));
+    if (/^(rent|contract|3pl|outsource)\b/.test(s))
+      out.push(goal('rent', 1, 'Let the plan rent contract space where it pays'));
     if (/\b(tariff|duty|duties)\b/.test(s)) {
       const v = percentOf(s) ?? 25;
       const countries = [
