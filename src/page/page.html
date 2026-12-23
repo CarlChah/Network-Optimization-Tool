@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Network Optimization</title>
+<meta name="description" content="Decide which warehouses to run, where to add the next one and when. A live map and optimizer for distribution networks that runs in the browser.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>/*@@STYLE@@*/</style>
+</head>
+<body>
+<header class="top">
+  <h1>Network Optimization</h1>
+  <button class="btn ghost" id="openStart" title="Pick another network or start over"><span id="networkName"></span> <span aria-hidden="true">▾</span></button>
+  <div class="command"><input type="text" id="command" placeholder="Type a change or a question: close Chicago, demand +20%, at most 4 sites" aria-label="Type a change or a question" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="commandList"><kbd>/</kbd><ul id="commandList" role="listbox" hidden></ul></div>
+  <button class="btn" id="undo" title="Undo (Ctrl+Z)">Undo</button>
+  <button class="btn" id="redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
+  <button class="btn" id="openData">Your data</button>
+  <button class="btn primary" id="saveResults" title="The plan, its costs, sites, customers, lanes and months as a workbook">Export plan</button>
+</header>
+
+<div class="app">
+  <aside class="side">
+    <div class="tabs" role="tablist" aria-label="Controls" id="sideTabs">
+      <button role="tab" data-side="questions" aria-selected="true">Questions</button><button role="tab" data-side="goals" aria-selected="false">Goals</button><button role="tab" data-side="events" aria-selected="false">What if</button><button role="tab" data-side="setup" aria-selected="false">Setup</button>
+    </div>
+    <div class="side-body" id="side-questions"></div>
+    <div class="side-body" id="side-goals" hidden></div>
+    <div class="side-body" id="side-events" hidden></div>
+    <div class="side-body" id="side-setup" hidden></div>
+  </aside>
+
+  <main class="stage">
+    <div class="answer" id="answer" role="status" aria-live="polite"></div>
+    <div class="map-box" id="mapBox">
+      <canvas id="map" aria-label="Map of the network. Every place on it can also be edited in the tables below."></canvas>
+      <div class="map-tools" id="tools" role="group" aria-label="Map tool">
+        <button data-tool="move" aria-pressed="true" title="Select and drag">Select</button><button data-tool="W" aria-pressed="false">+ Site</button><button data-tool="C" aria-pressed="false">+ Customer</button><button data-tool="S" aria-pressed="false">+ Source</button>
+      </div>
+      <div class="map-live"><button class="btn primary" id="startLive">▶ Live run</button></div>
+      <div class="map-view">
+        <label>Color customers by <select id="paint"><option value="">nothing</option><option value="days">delivery days</option><option value="cost">cost to serve</option></select></label>
+        <div class="seg"><button id="zoomOut" aria-label="Zoom out">−</button><button id="zoomIn" aria-label="Zoom in">+</button><button id="zoomFit">Fit</button><button id="flows" aria-pressed="true" title="Move the flows along their lanes">Motion</button></div>
+      </div>
+      <div class="map-hint" id="toolHint" hidden></div>
+      <div class="legend" id="legend"></div>
+      <div class="inspector" id="inspector" hidden></div>
+      <div class="live-bar" id="liveBar" hidden></div>
+      <div class="tip" id="tip" hidden></div>
+    </div>
+    <section class="dock" id="dock" aria-label="Dashboard">
+      <div class="dock-head">
+        <div class="seg" id="views" role="tablist" aria-label="Dashboard"></div>
+        <span class="dock-title" id="dockTitle"></span>
+        <label class="against">Compare with <select id="compare"></select></label>
+        <button class="btn small" id="savePlan">Save plan</button>
+        <button class="btn small" id="grow" aria-pressed="false" title="Give the dashboard more room">Expand</button>
+      </div>
+      <div class="dock-body" id="dockBody"></div>
+    </section>
+  </main>
+</div>
+
+<dialog id="start" class="sheet"></dialog>
+<dialog id="data" class="sheet"></dialog>
+<script id="engine">
+/*@@ENGINE@@*/
+</script>
+<script>
+/*@@APP@@*/
+</script>
+</body>
+</html>

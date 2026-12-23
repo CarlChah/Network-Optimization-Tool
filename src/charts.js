@@ -1,37 +1,55 @@
-// Small SVG charts and number formats. Each chart draws into an element and calls back when a mark is picked.
+// Small charts and number formats. Each chart draws into an element, explains its marks on hover, and calls back when
+// one is picked. Blue is the plan on screen; a light mark is what it is compared with.
 const CHARTS = (() => {
-  const escape = s =>
-    String(s ?? '').replace(
-      /[&<>"']/g,
-      c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
-    );
+  const BLUE = '#338ced';
+  const ORANGE = '#f18a59';
+  const INK = '#ecebe8';
+  const SURFACE = '#14171b';
+  const GRID = '#262a30';
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const ENTITIES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  const escape = s => String(s ?? '').replace(/[&<>"']/g, c => ENTITIES[c]);
+  const short = id => escape(String(id).replace(/^(DC|Plant|Port of) /, ''));
+
+  /* ---------------- numbers ---------------- */
   const number = (v, digits = 0) =>
     v == null || !isFinite(v)
       ? '–'
-      : Number(v).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+      : (Math.round(v * 10 ** digits) / 10 ** digits + 0).toLocaleString('en-US', {
+          minimumFractionDigits: digits,
+          maximumFractionDigits: digits,
+        });
   function money(v, sign = false) {
     if (v == null || !isFinite(v)) return '–';
-    const a = Math.abs(v),
-      s =
-        a >= 1e9
-          ? (a / 1e9).toFixed(2) + 'B'
-          : a >= 1e6
-            ? (a / 1e6).toFixed(1) + 'M'
-            : a >= 1e3
-              ? (a / 1e3).toFixed(0) + 'k'
-              : a.toFixed(0);
-    return (v < 0 && s !== '0' ? '−' : sign && s !== '0' ? '+' : '') + '$' + s;
+    const a = Math.abs(v);
+    const text =
+      a >= 1e9
+        ? (a / 1e9).toFixed(2) + 'B'
+        : a >= 999500
+          ? (a / 1e6).toFixed(1) + 'M'
+          : a >= 1e3
+            ? (a / 1e3).toFixed(0) + 'k'
+            : a.toFixed(0);
+    return (v < 0 && text !== '0' ? '−' : sign && text !== '0' ? '+' : '') + '$' + text;
   }
-  const ticks = (low, high, count = 4) => {
-    const raw = (high - low || 1) / count,
-      mag = 10 ** Math.floor(Math.log10(raw)),
-      step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw),
-      out = [];
+  const percent = (v, digits = 0) => number(v * 100, digits) + '%';
+  function ticks(low, high, count = 4) {
+    const raw = (high - low || 1) / count;
+    const size = 10 ** Math.floor(Math.log10(raw));
+    const step = [1, 2, 2.5, 5, 10].map(m => m * size).find(s => s >= raw);
+    const out = [];
     for (let v = Math.ceil(low / step - 1e-9) * step; v <= high + step * 1e-6; v += step) out.push(v);
     return out;
-  };
+  }
+  // axis labels in one unit, with just enough decimals to tell the ticks apart
+  function axis(low, high) {
+    const top = Math.max(Math.abs(low), Math.abs(high));
+    const [by, unit] = top >= 1e9 ? [1e9, 'B'] : top >= 1e6 ? [1e6, 'M'] : top >= 1e3 ? [1e3, 'k'] : [1, ''];
+    const digits = by === 1 ? 0 : Math.max(0, Math.min(2, Math.ceil(-Math.log10((high - low) / by / 4))));
+    return v => (v < 0 ? '−' : '') + '$' + (Math.abs(v) / by).toFixed(digits) + unit;
+  }
 
-  // one tooltip for every chart, next to the pointer or the focused mark
+  /* ---------------- hover, focus and picking, the same for every chart ---------------- */
   let tip = null;
   function hover(root, html, pick) {
     if (!tip) {
@@ -41,164 +59,402 @@ const CHARTS = (() => {
       tip.hidden = true;
       document.body.append(tip);
     }
+    const hide = () => (tip.hidden = true);
     const show = (el, x, y) => {
-      tip.innerHTML = html(+el.dataset.i);
+      const text = html(+el.dataset.i);
+      if (!text) return;
+      tip.innerHTML = text;
       tip.hidden = false;
-      const w = tip.offsetWidth,
-        h = tip.offsetHeight;
+      const [w, h] = [tip.offsetWidth, tip.offsetHeight];
       tip.style.left = Math.max(6, Math.min(innerWidth - w - 6, x + 12)) + 'px';
-      tip.style.top = Math.max(6, y - h - 10) + 'px';
+      tip.style.top = (y - h - 10 > 6 ? y - h - 10 : y + 16) + 'px';
     };
     for (const el of root.querySelectorAll('[data-i]')) {
       el.addEventListener('pointermove', e => show(el, e.clientX, e.clientY));
-      el.addEventListener('pointerleave', () => {
-        tip.hidden = true;
-      });
+      el.addEventListener('pointerleave', hide);
       el.addEventListener('focus', () => {
         if (!el.matches(':focus-visible')) return;
         const r = el.getBoundingClientRect();
         show(el, r.left + r.width / 2, r.top + 10);
       });
-      el.addEventListener('blur', () => {
-        tip.hidden = true;
-      });
-      el.addEventListener('click', () => {
-        tip.hidden = true;
-        pick(+el.dataset.i);
-      });
+      el.addEventListener('blur', hide);
+      if (!pick) continue;
+      el.addEventListener('click', () => (hide(), pick(+el.dataset.i)));
       el.addEventListener('keydown', e => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          tip.hidden = true;
-          pick(+el.dataset.i);
-        }
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        hide();
+        pick(+el.dataset.i);
       });
     }
   }
   // redrawing replaces the marks, so hand keyboard focus to the new copy of the focused one
-  function draw(root, svg) {
-    const i =
-      root.contains(document.activeElement) && document.activeElement.matches(':focus-visible')
-        ? document.activeElement.dataset.i
-        : null;
-    root.innerHTML = svg;
+  function draw(root, html) {
+    const at = root.contains(document.activeElement) && document.activeElement.matches(':focus-visible');
+    const i = at ? document.activeElement.dataset.i : null;
+    root.innerHTML = html;
     if (tip) tip.hidden = true;
     return () => {
-      if (i != null) {
-        const el = root.querySelector(`[data-i="${i}"]`);
-        if (el) el.focus();
-      }
+      const el = i != null && root.querySelector(`[data-i="${i}"]`);
+      if (el) el.focus();
     };
   }
+  const size = (root, height) => [Math.max(200, root.clientWidth), height || Math.max(130, root.clientHeight || 170)];
+  const hot = (i, label, x, y, w, h, pick) =>
+    `<rect class="${pick ? 'hot' : ''}" data-i="${i}" tabindex="0" role="${pick ? 'button' : 'img'}" aria-label="${escape(label)}" x="${x}" y="${y}" width="${Math.max(0, w)}" height="${Math.max(0, h)}" fill="transparent"/>`;
+  const svg = (W, H, label, body) =>
+    `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="group" aria-label="${escape(label)}">${body}</svg>`;
+  const gridY = (list, y, x0, x1, text) =>
+    list
+      .map(
+        v =>
+          `<line x1="${x0}" x2="${x1}" y1="${y(v)}" y2="${y(v)}" stroke="${GRID}"/><text x="${x0 - 7}" y="${y(v) + 4}" text-anchor="end">${text(v)}</text>`,
+      )
+      .join('');
+  const line = pts => pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join('');
+  // a column with a rounded top
+  function column(x, w, y0, y1, color) {
+    const h = y0 - y1;
+    if (h < 0.5) return '';
+    const r = Math.min(4, h, w / 2);
+    return `<path d="M${x} ${y0}V${y1 + r}q0 ${-r} ${r} ${-r}H${x + w - r}q${r} 0 ${r} ${r}V${y0}Z" fill="${color}"/>`;
+  }
 
-  // cost against the number of sites
+  /* ---------------- cost against the number of sites ---------------- */
   function curve(root, points, current, pick) {
-    const W = Math.max(260, root.clientWidth),
-      H = 210,
-      L = 52,
-      R = 16,
-      T = 24,
-      B = 34;
-    const lows = points.map(p => p.cost),
-      low = Math.min(...lows),
-      high = Math.max(...lows),
-      pad = (high - low) * 0.12 || high * 0.02 || 1,
-      y0 = low - pad * 2.2,
-      y1 = high + pad;
-    const n0 = points[0].n,
-      n1 = points[points.length - 1].n,
-      x = n => L + (W - L - R) * (n1 === n0 ? 0.5 : (n - n0) / (n1 - n0)),
-      y = v => T + (H - T - B) * (1 - (v - y0) / (y1 - y0));
-    const best = points.reduce((a, b) => (b.cost < a.cost ? b : a)),
-      digits = Math.max(0, Math.min(2, Math.ceil(-Math.log10((y1 - y0) / 1e6 / 4)))),
-      axis = v => (high >= 1e6 ? '$' + (v / 1e6).toFixed(digits) + 'M' : money(v)),
-      slot = points.length > 1 ? x(points[1].n) - x(points[0].n) : 60;
+    const [W, H] = size(root);
+    const [L, R, T, B] = [50, 14, 14, 24];
+    const costs = points.map(p => p.cost);
+    const [low, high] = [Math.min(...costs), Math.max(...costs)];
+    const pad = (high - low) * 0.12 || high * 0.02 || 1;
+    const [y0, y1] = [low - pad * 2.4, high + pad];
+    const [n0, n1] = [points[0].n, points[points.length - 1].n];
+    const x = n => L + 12 + (W - L - R - 24) * (n1 === n0 ? 0.5 : (n - n0) / (n1 - n0));
+    const y = v => T + (H - T - B) * (1 - (v - y0) / (y1 - y0));
+    const best = points.reduce((a, b) => (b.cost < a.cost ? b : a));
+    const slot = points.length > 1 ? x(points[1].n) - x(points[0].n) : 60;
+    const dot = p =>
+      `<circle cx="${x(p.n)}" cy="${y(p.cost)}" r="${p.n === current ? 6.5 : 4.5}" fill="${p.n === current ? INK : BLUE}" stroke="${SURFACE}" stroke-width="2"/>` +
+      `<text class="${p.n === current ? 'strong' : ''}" x="${x(p.n)}" y="${H - 6}" text-anchor="middle">${p.n}</text>`;
     const refocus = draw(
       root,
-      `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="group" aria-label="Yearly cost by number of sites">
-      ${ticks(y0, y1)
-        .map(
-          v =>
-            `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#26282d"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${axis(v)}</text>`,
-        )
-        .join('')}
-      <path d="${points.map((p, i) => (i ? 'L' : 'M') + x(p.n) + ' ' + y(p.cost)).join('')}" fill="none" stroke="#338ced" stroke-width="2" stroke-linejoin="round"/>
-      ${points.map(p => `<circle cx="${x(p.n)}" cy="${y(p.cost)}" r="${p.n === current ? 7 : 4.5}" fill="${p.n === current ? '#ecebe8' : '#338ced'}" stroke="#141518" stroke-width="2"/><text class="${p.n === current ? 'strong' : ''}" x="${x(p.n)}" y="${H - 14}" text-anchor="middle">${p.n}</text>`).join('')}
-      <text class="strong" x="${Math.max(L + 30, Math.min(W - R - 30, x(best.n)))}" y="${y(best.cost) + 22}" text-anchor="middle">Lowest cost</text>
-      ${points.map((p, i) => `<rect class="hot" data-i="${i}" tabindex="0" role="button" aria-label="${p.n} sites, ${money(p.cost)} a year" x="${x(p.n) - slot / 2}" y="${T - 10}" width="${slot}" height="${H - T}" fill="transparent"/>`).join('')}
-    </svg>`,
+      svg(
+        W,
+        H,
+        'Yearly cost by number of sites',
+        gridY(ticks(y0, y1, 3), y, L, W - R, axis(y0, y1)) +
+          `<path d="${line(points.map(p => [x(p.n), y(p.cost)]))}" fill="none" stroke="${BLUE}" stroke-width="2" stroke-linejoin="round"/>` +
+          points.map(dot).join('') +
+          `<text class="strong" x="${Math.max(L + 34, Math.min(W - R - 34, x(best.n)))}" y="${y(best.cost) + 20}" text-anchor="middle">Lowest cost</text>` +
+          points
+            .map((p, i) => hot(i, `${p.n} sites, ${money(p.cost)} a year`, x(p.n) - slot / 2, 0, slot, H, pick))
+            .join(''),
+      ),
     );
     hover(
       root,
       i => {
         const p = points[i];
-        return `<b>${p.n} site${p.n > 1 ? 's' : ''}</b><br>${money(p.cost)} a year (${money(p.cost - best.cost, true)} vs the lowest)<br>${number(p.days, 1)} days on average<br>${p.open.map(s => escape(s.replace(/^DC /, ''))).join(', ')}`;
+        const more = p === best ? 'the lowest' : `${money(p.cost - best.cost, true)} against the lowest`;
+        return `<b>${p.n} site${p.n > 1 ? 's' : ''}</b><br>${money(p.cost)} a year, ${more}<br>${number(p.days, 1)} days on average<br>${p.open.map(short).join(', ')}`;
       },
-      i => pick(points[i].n),
+      pick && (i => pick(points[i])),
     );
     refocus();
   }
 
-  // cost by month, with the part lost to undelivered orders on top and the months each event covers above
-  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  /* ---------------- rows of bars ---------------- */
+  // rows: { label, value, mark (what it is compared with), text, note, tip, color }
+  function bars(root, rows, { most, pick, wide = false } = {}) {
+    const top = most || Math.max(1e-9, ...rows.map(r => Math.max(r.value, r.mark || 0)));
+    const at = v => (100 * Math.max(0, Math.min(1, v / top))).toFixed(1);
+    const refocus = draw(
+      root,
+      rows
+        .map(
+          (
+            r,
+            i,
+          ) => `<div class="bar-row${wide ? ' wide' : ''}${pick ? ' pick' : ''}" data-i="${i}" tabindex="0" ${pick ? 'role="button"' : ''}>
+            <span class="name">${escape(r.label)}</span>
+            <span class="track"><i style="width:${at(r.value)}%${r.color ? `;background:${r.color}` : ''}"></i>${r.mark != null ? `<u style="left:calc(${at(r.mark)}% - 1px)"></u>` : ''}</span>
+            <span class="num">${r.text}</span>${r.note != null ? `<span class="num note">${r.note}</span>` : ''}
+          </div>`,
+        )
+        .join(''),
+    );
+    hover(root, i => rows[i].tip || '', pick && (i => pick(rows[i])));
+    refocus();
+  }
+
+  /* ---------------- the year by month ---------------- */
   function year(root, months, bands, current, pick) {
-    const W = Math.max(280, root.clientWidth),
-      L = 48,
-      R = 4,
-      top = 10 + bands.length * 20,
-      H = top + 142,
-      B = 24,
-      slot = (W - L - R) / 12,
-      bar = Math.min(24, slot * 0.6);
-    const lost = m => (m.terms.find(t => t.label === 'Lost sales') || { cost: 0 }).cost,
-      high = Math.max(1, ...months.map(m => m.cost)),
-      y = v => top + (H - top - B) * (1 - v / (high * 1.05));
-    const column = (x, a, b, color, round) => {
-      const h = Math.max(0, y(a) - y(b));
-      if (h < 0.5) return '';
-      const r = round ? Math.min(4, h) : 0;
-      return `<path d="M${x} ${y(a)}V${y(b) + r}q0 ${-r} ${r} ${-r}H${x + bar - r}q${r} 0 ${r} ${r}V${y(a)}Z" fill="${color}"/>`;
+    const [W, H] = size(root);
+    const top = 8 + bands.length * 18;
+    const [L, R, B] = [46, 4, 20];
+    const slot = (W - L - R) / 12;
+    const w = Math.min(22, slot * 0.62);
+    const lost = m => (m.terms.find(t => t.label === 'Lost sales') || { cost: 0 }).cost;
+    const high = Math.max(1, ...months.map(m => m.cost)) * 1.05;
+    const y = v => top + (H - top - B) * (1 - v / high);
+    const band = (b, i) => {
+      const x = L + slot * (b.from - 1);
+      const long = slot * (b.to - b.from + 1);
+      const text = b.label.length * 6.2;
+      const spot =
+        text < long - 12
+          ? `x="${x + 8}"`
+          : x + long + 6 + text < W
+            ? `x="${x + long + 5}"`
+            : `x="${x - 5}" text-anchor="end"`;
+      return `<rect x="${x + 2}" y="${3 + i * 18}" width="${long - 4}" height="14" rx="4" fill="#363b43"/><text class="strong" y="${14 + i * 18}" ${spot}>${escape(b.label)}</text>`;
+    };
+    const bar = (m, i) => {
+      const x = L + slot * i + (slot - w) / 2;
+      const l = lost(m);
+      const gap = l ? high * 0.014 : 0;
+      return (
+        `<g opacity="${current && current !== i + 1 ? 0.45 : 1}">${column(x, w, y(0), y(m.cost - l), BLUE)}${column(x, w, y(m.cost - l + gap), y(m.cost + gap), ORANGE)}</g>` +
+        `<text class="${current === i + 1 ? 'strong' : ''}" x="${x + w / 2}" y="${H - 5}" text-anchor="middle">${slot < 30 ? MONTHS[i][0] : MONTHS[i]}</text>`
+      );
     };
     const refocus = draw(
       root,
-      `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="group" aria-label="Cost by month">
-      ${bands
-        .map((b, i) => {
-          const x = L + slot * (b.from - 1),
-            w = slot * (b.to - b.from + 1),
-            fits = b.label.length * 6.4 < w - 12,
-            right = x + w + 6 + b.label.length * 6.4 < W;
-          return `<rect x="${x + 2}" y="${4 + i * 20}" width="${w - 4}" height="15" rx="4" fill="#33363d"/><text class="strong" style="font-weight:500" y="${15.5 + i * 20}" ${fits ? `x="${x + 8}"` : right ? `x="${x + w + 5}"` : `x="${x - 5}" text-anchor="end"`}>${escape(b.label)}</text>`;
-        })
-        .join('')}
-      ${ticks(0, high * 1.05, 4)
-        .map(
-          v =>
-            `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#26282d"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${money(v)}</text>`,
-        )
-        .join('')}
-      ${months
-        .map((m, i) => {
-          const x = L + slot * i + (slot - bar) / 2,
-            l = lost(m);
-          return `<g opacity="${current && current !== i + 1 ? 0.45 : 1}">${column(x, 0, m.cost - l, '#338ced', l < high * 0.004)}${column(x, m.cost - l + (l ? high * 0.014 : 0), m.cost, '#f18a59', true)}</g><text class="${current === i + 1 ? 'strong' : ''}" x="${L + slot * (i + 0.5)}" y="${H - 7}" text-anchor="middle">${slot < 30 ? MONTHS[i][0] : MONTHS[i]}</text>`;
-        })
-        .join('')}
-      ${months.map((m, i) => `<rect class="hot" data-i="${i}" tabindex="0" role="button" aria-label="${MONTHS[i]}, ${money(m.cost)}" x="${L + slot * i}" y="${top}" width="${slot}" height="${H - top}" fill="transparent"/>`).join('')}
-    </svg>${months.some(m => lost(m) > 0) ? '<div class="legend"><span><i style="width:10px;height:10px;border-radius:2px;background:#338ced"></i>Cost to supply</span><span><i style="width:10px;height:10px;border-radius:2px;background:#f18a59"></i>Lost sales</span></div>' : ''}`,
+      svg(
+        W,
+        H,
+        'Cost by month',
+        bands.map(band).join('') +
+          gridY(ticks(0, high, 3), y, L, W - R, v => money(v)) +
+          months.map(bar).join('') +
+          months
+            .map((m, i) => hot(i, `${MONTHS[i]}, ${money(m.cost)}`, L + slot * i, top, slot, H - top, pick))
+            .join(''),
+      ),
     );
     hover(
       root,
       i => {
-        const m = months[i],
-          busiest = Object.entries(m.sites)
-            .filter(([, s]) => s.open)
-            .sort((a, b) => b[1].used - a[1].used)[0];
-        return `<b>${MONTHS[i]}</b><br>${money(m.cost)}${lost(m) ? `, of which ${money(lost(m))} lost sales` : ''}<br>${number(m.served)} delivered${m.unmet ? `, ${number(m.unmet)} not delivered` : ''}${busiest ? `<br>Busiest: ${escape(busiest[0].replace(/^DC /, ''))}, ${number(busiest[1].used * 100)}% full` : ''}`;
+        const m = months[i];
+        const busy = Object.entries(m.sites)
+          .filter(([, s]) => s.open)
+          .sort((a, b) => b[1].used - a[1].used)[0];
+        return (
+          `<b>${MONTHS[i]}</b><br>${money(m.cost)}${lost(m) ? `, of which ${money(lost(m))} lost sales` : ''}` +
+          `<br>${number(m.served)} delivered${m.unmet ? `, ${number(m.unmet)} not delivered` : ''}` +
+          (busy ? `<br>Busiest: ${short(busy[0])}, ${percent(busy[1].used)} full` : '')
+        );
       },
-      i => pick(i + 1),
+      pick && (i => pick(i + 1)),
     );
     refocus();
   }
-  return { escape, number, money, curve, year, MONTHS };
+
+  /* ---------------- columns, for example demand by delivery days ---------------- */
+  // rows: { label, value (share), tip, faint }
+  function columns(root, rows, { format = percent } = {}) {
+    const [W, H] = size(root);
+    const [T, B] = [20, 20];
+    const slot = W / rows.length;
+    const w = Math.min(54, slot * 0.62);
+    const high = Math.max(1e-9, ...rows.map(r => r.value));
+    const y = v => T + (H - T - B) * (1 - v / high);
+    draw(
+      root,
+      svg(
+        W,
+        H,
+        'Shares',
+        `<line x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}" stroke="${GRID}"/>` +
+          rows
+            .map((r, i) => {
+              const x = slot * i + (slot - w) / 2;
+              return `<g opacity="${r.faint ? 0.45 : 1}">${column(x, w, y(0), y(r.value), BLUE)}</g><text class="strong" x="${x + w / 2}" y="${y(r.value) - 6}" text-anchor="middle">${format(r.value)}</text><text x="${x + w / 2}" y="${H - 5}" text-anchor="middle">${escape(r.label)}</text>${hot(i, r.label, slot * i, 0, slot, H)}`;
+            })
+            .join(''),
+      ),
+    );
+    hover(root, i => rows[i].tip);
+  }
+
+  /* ---------------- a trade-off: one point per plan ---------------- */
+  // points: { x, y, tip }   labels: { x: text, format: x axis }
+  function tradeoff(root, points, { label, format, current, pick }) {
+    const [W, H] = size(root);
+    const [L, R, T, B] = [50, 16, 12, 36];
+    const xs = points.map(p => p.x);
+    const ys = points.map(p => p.y);
+    const span = (list, share) => {
+      const [a, b] = [Math.min(...list), Math.max(...list)];
+      const pad = (b - a) * share || Math.abs(b) * 0.05 || 1;
+      return [a - pad, b + pad];
+    };
+    const [x0, x1] = span(xs, 0.06);
+    const [y0, y1] = span(ys, 0.14);
+    const x = v => L + ((W - L - R) * (v - x0)) / (x1 - x0);
+    const y = v => T + (H - T - B) * (1 - (v - y0) / (y1 - y0));
+    const refocus = draw(
+      root,
+      svg(
+        W,
+        H,
+        label,
+        gridY(ticks(y0, y1, 3), y, L, W - R, axis(y0, y1)) +
+          ticks(x0, x1, W < 340 ? 3 : 5)
+            .map(v => `<text x="${x(v)}" y="${H - 20}" text-anchor="middle">${format(v)}</text>`)
+            .join('') +
+          `<text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle">${escape(label)}</text>` +
+          `<path d="${line(points.map(p => [x(p.x), y(p.y)]))}" fill="none" stroke="${BLUE}" stroke-width="2" stroke-linejoin="round"/>` +
+          points
+            .map(
+              (p, i) =>
+                `<circle cx="${x(p.x)}" cy="${y(p.y)}" r="${i === current ? 6.5 : 4.5}" fill="${i === current ? INK : BLUE}" stroke="${SURFACE}" stroke-width="2"/>` +
+                `<circle class="${pick ? 'hot' : ''}" data-i="${i}" tabindex="0" role="button" aria-label="Plan ${i + 1}" cx="${x(p.x)}" cy="${y(p.y)}" r="13" fill="transparent"/>`,
+            )
+            .join(''),
+      ),
+    );
+    hover(root, i => points[i].tip, pick && (i => pick(points[i])));
+    refocus();
+  }
+
+  /* ---------------- a range per row: how cost spreads over many futures ---------------- */
+  // rows: { name, low, median, high, tip, strong }
+  function ranges(root, rows, { pick } = {}) {
+    const W = Math.max(260, root.clientWidth);
+    const [L, R, T, row] = [Math.min(150, W * 0.3), 18, 4, 34];
+    const H = T + rows.length * row + 22;
+    const low = Math.min(...rows.map(r => r.low));
+    const high = Math.max(...rows.map(r => r.high));
+    const pad = (high - low) * 0.04 || 1;
+    const x = v => L + ((W - L - R) * (v - low + pad)) / (high - low + pad * 2);
+    const text = axis(low, high);
+    const refocus = draw(
+      root,
+      svg(
+        W,
+        H,
+        'Range of yearly cost',
+        ticks(low, high, 4)
+          .map(
+            v =>
+              `<line x1="${x(v)}" x2="${x(v)}" y1="${T}" y2="${H - 20}" stroke="${GRID}"/><text x="${x(v)}" y="${H - 5}" text-anchor="middle">${text(v)}</text>`,
+          )
+          .join('') +
+          rows
+            .map((r, i) => {
+              const y = T + row * i + row / 2;
+              return (
+                `<text class="${r.strong ? 'strong' : ''}" x="${L - 10}" y="${y + 4}" text-anchor="end">${escape(r.name)}</text>` +
+                `<rect x="${x(r.low)}" y="${y - 5}" width="${Math.max(2, x(r.high) - x(r.low))}" height="10" rx="4" fill="${BLUE}" opacity="${r.strong ? 0.95 : 0.5}"/>` +
+                `<circle cx="${x(r.median)}" cy="${y}" r="5" fill="${INK}" stroke="${SURFACE}" stroke-width="2"/>${hot(i, r.name, 0, y - row / 2, W, row, pick)}`
+              );
+            })
+            .join(''),
+      ),
+    );
+    hover(root, i => rows[i].tip, pick && (i => pick(rows[i])));
+    refocus();
+  }
+
+  /* ---------------- which assumption moves the cost most ---------------- */
+  // rows: { label, low, high, note, tip }: change in cost when the assumption is lower and higher
+  function tornado(root, rows, by) {
+    const W = Math.max(280, root.clientWidth);
+    const [L, R, T, row] = [Math.min(160, W * 0.34), 10, 22, 26];
+    const H = T + rows.length * row + 4;
+    const most = Math.max(1, ...rows.flatMap(r => [Math.abs(r.low), Math.abs(r.high)]));
+    const mid = L + (W - L - R) / 2;
+    const reach = (W - L - R) / 2 - 46;
+    const bar = (v, y, color) => {
+      const w = (Math.abs(v) / most) * reach;
+      const side = v < 0 ? -1 : 1;
+      return (
+        `<rect x="${v < 0 ? mid - w - 1 : mid + 1}" y="${y}" width="${Math.max(0, w)}" height="13" rx="3" fill="${color}"/>` +
+        (Math.abs(v) > 500
+          ? `<text x="${mid + side * (w + 6)}" y="${y + 11}" text-anchor="${v < 0 ? 'end' : 'start'}">${money(v, true)}</text>`
+          : '')
+      );
+    };
+    draw(
+      root,
+      svg(
+        W,
+        H,
+        'Effect of each assumption on cost',
+        `<line x1="${mid}" x2="${mid}" y1="${T - 2}" y2="${H}" stroke="#4a505a"/>` +
+          `<rect x="${mid - 86}" y="3" width="10" height="10" rx="2" fill="#8dbff2"/><text x="${mid - 71}" y="12">${by}% lower</text><rect x="${mid + 12}" y="3" width="10" height="10" rx="2" fill="${BLUE}"/><text x="${mid + 27}" y="12">${by}% higher</text>` +
+          rows
+            .map((r, i) => {
+              const y = T + row * i + 5;
+              // both changes can push the cost the same way: then the larger one is drawn and the tip tells both
+              const same = Math.sign(r.low) === Math.sign(r.high);
+              const big = Math.abs(r.low) > Math.abs(r.high) ? 'low' : 'high';
+              return (
+                `<text class="strong" x="${L - 10}" y="${y + 11}" text-anchor="end">${escape(r.label)}</text>` +
+                (same && big === 'high' ? '' : bar(r.low, y, '#8dbff2')) +
+                (same && big === 'low' ? '' : bar(r.high, y, BLUE)) +
+                hot(i, r.label, 0, y - 6, W, row)
+              );
+            })
+            .join(''),
+      ),
+    );
+    hover(root, i => rows[i].tip);
+  }
+
+  /* ---------------- a line through the days of a live run ---------------- */
+  // values: one per day so far; days: the whole year
+  function timeline(root, values, { days, low = 0, high, format, label, bands = [] }) {
+    const [W, H] = size(root);
+    const [L, R, T, B] = [44, 6, 8, 18];
+    const top = high ?? Math.max(1e-9, ...values) * 1.1;
+    const x = d => L + ((W - L - R) * d) / days;
+    const y = v => T + (H - T - B) * (1 - (Math.max(low, Math.min(top, v)) - low) / (top - low));
+    const path = line(values.map((v, i) => [x(i + 1), y(v)]));
+    draw(
+      root,
+      svg(
+        W,
+        H,
+        label,
+        bands
+          .map(
+            b =>
+              `<rect x="${x(b.from)}" y="${T}" width="${Math.max(2, x(b.to) - x(b.from))}" height="${H - T - B}" fill="#f18a59" opacity=".13"/>`,
+          )
+          .join('') +
+          gridY(ticks(low, top, 3), y, L, W - R, format) +
+          MONTHS.map((m, i) =>
+            i % (W < 420 ? 3 : 1) ? '' : `<text x="${x((i * days) / 12)}" y="${H - 4}">${m}</text>`,
+          ).join('') +
+          (values.length > 1
+            ? `<path d="${path}" fill="none" stroke="${BLUE}" stroke-width="2" stroke-linejoin="round"/>`
+            : '') +
+          (values.length
+            ? `<circle cx="${x(values.length)}" cy="${y(values[values.length - 1])}" r="4.5" fill="${INK}" stroke="${SURFACE}" stroke-width="2"/>`
+            : ''),
+      ),
+    );
+  }
+
+  return {
+    escape,
+    short,
+    number,
+    money,
+    percent,
+    curve,
+    bars,
+    year,
+    columns,
+    tradeoff,
+    ranges,
+    tornado,
+    timeline,
+    MONTHS,
+    BLUE,
+    ORANGE,
+  };
 })();
+if (typeof module !== 'undefined') module.exports = CHARTS;

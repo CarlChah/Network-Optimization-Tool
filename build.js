@@ -2,21 +2,27 @@
 //   node build.js     (no packages needed)
 const fs = require('fs');
 const path = require('path');
+
+// the engine also runs in a background worker, so it must not touch the page
+const ENGINE = ['solver.js', 'model.js', 'analysis.js', 'simulate.js'];
+const PAGE = [
+  ...['cities.js', 'samples.js', 'xlsx.js', 'validate.js', 'template.js', 'map.js', 'charts.js'],
+  ...['app', 'place', 'panels', 'tables', 'dashboard', 'questions', 'live', 'data', 'start', 'command'].map(
+    f => `page/${f}.js`,
+  ),
+];
+
 const read = file => fs.readFileSync(path.join(__dirname, file), 'utf8');
-const module_ = file => read('src/' + file).replace(/\nif \(typeof module[^\n]*\n?/, '\n'); // drop the Node export line
+const code = files => files.map(f => read('src/' + f).replace(/\nif \(typeof module[^\n]*\n?/, '\n')).join('\n'); // drop the Node export line
 const put = (page, marker, text) => {
   if (page.split(marker).length !== 2) throw new Error('Expected one marker ' + marker);
   return page.replace(marker, () => text);
 };
 
-let page = read('src/page.html');
-page = put(page, '/*@@STYLE@@*/', '\n' + read('src/style.css'));
-page = put(page, '/*@@ENGINE@@*/', ['solver.js', 'model.js'].map(module_).join('\n')); // also the worker's code
-page = put(
-  page,
-  '/*@@APP@@*/',
-  ['samples.js', 'xlsx.js', 'validate.js', 'template.js', 'map.js', 'charts.js', 'app.js'].map(module_).join('\n'),
-);
+let page = read('src/page/page.html');
+page = put(page, '/*@@STYLE@@*/', '\n' + read('src/page/style.css'));
+page = put(page, '/*@@ENGINE@@*/', code(ENGINE));
+page = put(page, '/*@@APP@@*/', code(PAGE));
 page = put(page, '/*@@BASEMAP@@*/ null', read('data/basemap.json').trim());
 fs.writeFileSync(path.join(__dirname, 'index.html'), page);
 console.log(`index.html: ${Math.round(page.length / 1024)} KB`);

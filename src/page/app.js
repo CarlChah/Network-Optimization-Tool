@@ -1,0 +1,461 @@
+// The heart of the page: holds the scenario, sends it to the solver on every change, and tells the other parts of the
+// page when something is new. The parts (map, panels, dashboard, questions, live run, data) live in their own files and
+// talk to each other only through APP.
+const APP = (() => {
+  'use strict';
+  const BASEMAP = /*@@BASEMAP@@*/ null;
+  const STORE = 'network-optimization/v3';
+  const $ = selector => document.querySelector(selector);
+  const clone = x => structuredClone(x);
+  const sum = (list, f = x => x) => list.reduce((t, x) => t + f(x), 0);
+  const short = NetworkMap.short;
+  const LONG_TERM = { ...ANALYSIS.ROADMAP };
+  const fresh = (net, more = {}) => ({
+    net,
+    goals: { ...MODEL.GOALS },
+    scope: 'all',
+    sites: {},
+    blocked: [],
+    events: [],
+    longTerm: { ...LONG_TERM },
+    ...more,
+  });
+
+  const S = {
+    scenario: fresh(SAMPLES.templates.northAmerica()),
+    past: [],
+    future: [],
+    saved: [],
+    compare: 'today',
+    view: 'strategy',
+    mine: null, // the numbers and charts the user picked for their own dashboard
+    plan: null,
+    today: null,
+    months: null,
+    knock: null,
+    points: null,
+    month: 0,
+    selected: null,
+    told: '',
+    first: true, // nothing stored yet: show the start screen
+  };
+
+  /* ---------------- keep the work between visits ---------------- */
+  try {
+    const kept = JSON.parse(localStorage.getItem(STORE));
+    if (kept && kept.scenario && kept.scenario.net) {
+      S.scenario = { ...fresh(kept.scenario.net), ...kept.scenario, goals: { ...MODEL.GOALS, ...kept.scenario.goals } };
+      S.scenario.longTerm = { ...LONG_TERM, ...kept.scenario.longTerm };
+      S.saved = kept.saved || [];
+      S.mine = kept.mine || null;
+      S.view = kept.view || 'strategy';
+      S.first = false;
+    }
+  } catch {
+    /* storage is off: start from the sample */
+  }
+  let keepTimer = 0;
+  function keep() {
+    clearTimeout(keepTimer);
+    keepTimer = setTimeout(() => {
+      try {
+        const { scenario, saved, mine, view } = S;
+        localStorage.setItem(STORE, JSON.stringify({ scenario, saved, mine, view }));
+      } catch {
+        /* storage is off or full */
+      }
+    }, 400);
+  }
+
+  /* ---------------- tell the other parts ---------------- */
+  // 'scenario' data or settings changed, 'plan' there is a new answer, 'panels' redraw the controls, 'view', 'busy'
+  const listeners = {};
+  const on = (event, f) => (listeners[event] ||= []).push(f);
+  const emit = (event, data) => (listeners[event] || []).forEach(f => f(data));
+
+  /* ---------------- looking things up ---------------- */
+  const net = () => S.scenario.net;
+  const goals = () => S.scenario.goals;
+  const node = id => net().nodes.find(n => n.id === id);
+  const facility = id => net().facilities.find(f => f.id === id);
+  const ofType = t => net().nodes.filter(n => n.type === t);
+  const demandOf = id =>
+    sum(
+      net().demand.filter(d => d.customer === id),
+      d => d.qty,
+    );
+  const modeOf = id => S.scenario.sites[id] || 'auto';
+  const unit = () => net().unit || 'units';
+  const ready = () => !!(S.plan && S.plan.lanes);
+  // the plan on screen: the year, or one month of it
+  const shown = () => (S.month && S.months ? S.months[S.month - 1] : ready() ? S.plan : null);
+  const reference = () => {
+    if (S.compare !== 'today') {
+      const s = S.saved.find(x => x.id === S.compare);
+      if (s) return { name: s.name, plan: s.summary };
+    }
+    return S.today && S.today.lanes ? { name: 'today', plan: S.today } : null;
+  };
+
+  /* ---------------- the solver runs in the background ---------------- */
+  // Everything a worker can be asked for. "post" sends partial results.
+  function work(job, post) {
+    const { kind, scenario, plan, options } = job;
+    if (kind === 'plan') {
+      const best = MODEL.solve(scenario, { timeLimit: 6000 });
+      if (job.quick || !best.lanes) return { plan: best };
+      post({ plan: best });
+      return {
+        plan: best,
+        today: MODEL.today(scenario),
+        months: MODEL.year(scenario, best),
+        knock: ANALYSIS.knockouts(scenario, best),
+      };
+    }
+    if (kind === 'curve') return MODEL.curve(scenario);
+    if (kind === 'greenfield') return ANALYSIS.greenfield(scenario, options, post);
+    if (kind === 'futures')
+      return ANALYSIS.futures(scenario, job.networks, options, (r, n, of) => post({ rows: r, n, of }));
+    if (kind === 'sensitivity')
+      return ANALYSIS.sensitivity(scenario, plan, options, (r, n, of) => post({ ...r, n, of }));
+    if (kind === 'frontier') return ANALYSIS.frontier(scenario, options.kind, post);
+    if (kind === 'roadmap') return ANALYSIS.roadmap(scenario, options, (n, of) => post({ n, of }));
+    if (kind === 'simulate') return SIMULATE.many(scenario, plan, options.runs, (n, of) => post({ n, of }));
+    throw new Error('Unknown job ' + kind);
+  }
+  // one job at a time and always the latest: a new job replaces the one that waits, and a slow one is stopped
+  function channel(patience = 1500) {
+    let worker = null;
+    let current = null;
+    let waiting = null;
+    let count = 0;
+    let started = 0;
+    let broken = false;
+    function start() {
+      const code =
+        $('#engine').textContent +
+        `\nconst work = ${work.toString()};
+         onmessage = e => {
+           const { id, job } = e.data;
+           try { postMessage({ id, done: true, result: work(job, part => postMessage({ id, result: part })) }); }
+           catch (err) { postMessage({ id, done: true, error: String((err && err.message) || err) }); }
+         };`;
+      worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+      worker.onmessage = e => {
+        if (e.data.id === count) answer(e.data);
+      };
+      worker.onerror = e => {
+        e.preventDefault(); // no workers here: solve on the page
+        broken = true;
+        worker = null;
+        const again = waiting || current;
+        current = waiting = null;
+        if (again) send(again);
+      };
+    }
+    function answer({ done, result, error }) {
+      const job = current;
+      if (!done) {
+        job.part(result);
+        return;
+      }
+      current = null;
+      if (waiting) {
+        const next = waiting;
+        waiting = null;
+        send(next);
+      }
+      job.done(result, error);
+    }
+    function send(job) {
+      if (current) {
+        waiting = job;
+        if (performance.now() - started < patience || !worker) return;
+        stop();
+      }
+      current = job;
+      waiting = null;
+      started = performance.now();
+      const id = ++count;
+      if (!broken && !worker) {
+        try {
+          start();
+        } catch {
+          broken = true;
+        }
+      }
+      if (!broken) {
+        worker.postMessage({ id, job: job.data });
+        return;
+      }
+      setTimeout(() => {
+        if (id !== count || current !== job) return;
+        try {
+          answer({ done: true, result: work(job.data, () => {}) });
+        } catch (err) {
+          answer({ done: true, error: String(err.message || err) });
+        }
+      }, 0);
+    }
+    function stop() {
+      if (worker) worker.terminate();
+      worker = current = waiting = null;
+      count++;
+    }
+    return {
+      stop,
+      ask: (data, part) =>
+        new Promise((done, fail) => {
+          const job = {
+            data,
+            part: part || (() => {}),
+            done: (r, error) => (error ? fail(new Error(error)) : done(r)),
+          };
+          send(job);
+        }),
+    };
+  }
+
+  const planner = channel();
+  const curves = channel();
+  let version = 0;
+  let arrived = 0;
+  let loaded = 0; // answers to questions about an earlier network do not count
+  let curveTimer = 0;
+  let busyTimer = 0;
+  let label = '';
+
+  function solve(quick = false) {
+    const mine = ++version;
+    clearTimeout(busyTimer);
+    clearTimeout(curveTimer);
+    busyTimer = setTimeout(() => arrived < mine && emit('busy', true), 350);
+    const take = r => {
+      if (mine < arrived || mine <= loaded || !r.plan) return;
+      const isNew = mine > arrived || !S.plan;
+      arrived = mine;
+      const before = ready() ? S.plan : null;
+      if (isNew) {
+        S.plan = r.plan;
+        S.told = tell(S.anchor || before, S.plan);
+        if (!quick) S.anchor = null;
+      }
+      if (!r.plan.lanes) {
+        S.today = S.months = S.points = S.knock = null;
+        S.month = 0;
+      }
+      if (r.months) {
+        S.today = r.today;
+        S.months = r.months;
+        S.knock = r.knock;
+        S.told = tellYear(S.told);
+      }
+      if (mine === version) emit('busy', false);
+      emit('plan', { quick, complete: !!r.months });
+    };
+    planner.ask({ kind: 'plan', scenario: S.scenario, quick }, take).then(take, error => {
+      if (mine !== version) return;
+      S.plan = { status: 'error', error: error.message };
+      emit('busy', false);
+      emit('plan', { quick, complete: false });
+    });
+    S.stale = true;
+    if (!quick)
+      curveTimer = setTimeout(() => {
+        if (MODEL.missing(S.scenario).length) return;
+        curves.ask({ kind: 'curve', scenario: S.scenario }).then(
+          points => {
+            if (mine !== version) return;
+            S.points = points;
+            S.stale = false;
+            emit('curve');
+          },
+          () => {},
+        );
+      }, 300);
+  }
+
+  /* ---------------- longer questions, kept until the scenario changes ---------------- */
+  const analysts = {};
+  const answers = {}; // name -> { version, state: 'busy'|'done'|'error', result, progress }
+  // ask once per scenario; the answer arrives as an 'answer' event, partial ones too
+  function ask(name, data, { again = false } = {}) {
+    const known = answers[name];
+    if (known && known.version === version && !again) return known;
+    const a = (answers[name] = { version, state: 'busy', result: null, progress: null, error: '' });
+    const job = { scenario: S.scenario, plan: S.plan, ...data };
+    (analysts[name] ||= channel(0))
+      .ask(job, part => {
+        if (answers[name] !== a) return;
+        if (part && part.of) a.progress = part.n / part.of;
+        if (part && (part.rows || Array.isArray(part))) a.result = part;
+        emit('answer', name);
+      })
+      .then(
+        result => Object.assign(a, { state: 'done', result }),
+        error => Object.assign(a, { state: 'error', error: error.message }),
+      )
+      .then(() => answers[name] === a && emit('answer', name));
+    return a;
+  }
+  const answerTo = name => (answers[name] && answers[name].version === version ? answers[name] : null);
+
+  /* ---------------- changing things ---------------- */
+  let lastKey = '';
+  let lastTime = 0;
+  // Every edit goes through here: undo step, solve, save. Edits with the same key in quick succession are one undo step.
+  function change(what, edit, { key = '', quick = false, panels = false } = {}) {
+    const now = Date.now();
+    const together = key && key === lastKey && now - lastTime < 1200;
+    if (!together) {
+      S.past.push(clone(S.scenario));
+      if (S.past.length > 60) S.past.shift();
+      S.anchor = ready() ? S.plan : null;
+      S.anchorYear = yearCost(S.months);
+    }
+    lastKey = key;
+    lastTime = now;
+    S.future = [];
+    label = what;
+    edit(S.scenario);
+    after(quick, panels);
+  }
+  // while something is dragged, every move belongs to the same undo step however long it takes
+  const hold = () => (lastTime = Date.now() + 1e6);
+  function release(what) {
+    lastKey = '';
+    label = what;
+    after(false, false);
+  }
+  function after(quick, panels) {
+    emit('scenario');
+    if (panels) emit('panels');
+    solve(quick);
+    keep();
+  }
+  function restore(from, to, what) {
+    if (!from.length) return;
+    to.push(clone(S.scenario));
+    const { name } = S.scenario.net;
+    S.scenario = from.pop();
+    lastKey = '';
+    label = what;
+    // stepping back over “load another network” leaves nothing to compare with
+    const same = ready() && name === S.scenario.net.name;
+    S.anchor = same ? S.plan : null;
+    if (!same) S.plan = S.today = S.months = S.points = S.knock = null;
+    if (S.selected && !S.selected.includes('|') && !node(S.selected)) S.selected = null;
+    after(false, true);
+    if (!same) emit('load');
+  }
+  const undo = () => restore(S.past, S.future, 'Undone');
+  const redo = () => restore(S.future, S.past, 'Redone');
+  function load(scenario, what) {
+    S.past.push(clone(S.scenario));
+    S.future = [];
+    S.scenario = scenario;
+    S.selected = null;
+    S.month = 0;
+    S.anchor = null;
+    S.plan = S.today = S.months = S.points = S.knock = null;
+    loaded = version;
+    label = what;
+    emit('load');
+    after(false, true);
+  }
+
+  // An event that lasts a few months leaves the yearly plan as it is, but not what those months cost
+  const yearCost = months => (months ? { cost: sum(months, m => m.cost), unmet: sum(months, m => m.unmet) } : null);
+  function tellYear(told) {
+    const before = S.anchorYear;
+    const now = yearCost(S.months);
+    if (!before || !/stays the same\.$/.test(told)) return told;
+    const delta = now.cost - before.cost;
+    if (Math.abs(delta) < Math.max(500, before.cost * 5e-5)) return told;
+    const missed = now.unmet - before.unmet;
+    const orders = missed > 1 ? `, with ${CHARTS.number(missed)} ${unit()} not delivered` : '';
+    return `${label}: the same sites stay best, but the year costs ${CHARTS.money(Math.abs(delta))} ${delta > 0 ? 'more' : 'less'}${orders}.`;
+  }
+
+  /* ---------------- what the last change did, in a sentence or two ---------------- */
+  const list = ids =>
+    (ids.length > 3 ? [...ids.slice(0, 2).map(short), `${ids.length - 2} more`] : ids.map(short))
+      .join(', ')
+      .replace(/, ([^,]*)$/, ' and $1');
+  function tell(before, now) {
+    if (!now || !now.lanes) return '';
+    if (!before) return label ? label + '.' : '';
+    const { money } = CHARTS;
+    const opened = now.open.filter(s => !before.open.includes(s));
+    const closed = before.open.filter(s => !now.open.includes(s));
+    const source = (p, c) => p.customers[c] && p.customers[c].from[0];
+    const moved = Object.keys(now.customers).filter(
+      c => source(before, c) && source(now, c) && source(before, c) !== source(now, c),
+    );
+    const buys = p => Object.keys(p.sources).filter(s => p.sources[s].units > 1);
+    const [bought, buying] = [buys(before), buys(now)];
+    const started = buying.filter(s => !bought.includes(s));
+    const stopped = bought.filter(s => !buying.includes(s));
+    const delta = now.cost - before.cost;
+    const parts = [];
+    if (opened.length) parts.push(`the plan now runs ${list(opened)}`);
+    if (closed.length) parts.push(`${opened.length ? '' : 'the plan '}drops ${list(closed)}`);
+    if (started.length)
+      parts.push(`${opened.length || closed.length ? 'it' : 'the plan'} now buys from ${list(started)}`);
+    if (stopped.length) parts.push(`nothing comes from ${list(stopped)} any more`);
+    if (moved.length) parts.push(`${moved.length} customer${moved.length > 1 ? 's change' : ' changes'} site`);
+    if (Math.abs(delta) > Math.max(500, before.cost * 5e-5)) {
+      const by = now.terms
+        .map((t, i) => ({ label: t.label.toLowerCase(), d: t.cost - before.terms[i].cost }))
+        .filter(t => Math.sign(t.d) === Math.sign(delta))
+        .sort((a, b) => Math.abs(b.d) - Math.abs(a.d))[0];
+      parts.push(
+        `cost goes ${delta > 0 ? 'up' : 'down'} ${money(Math.abs(delta))} a year${by ? `, mostly ${by.label}` : ''}`,
+      );
+    } else if (!parts.length) parts.push('the best plan stays the same');
+    return `${label}: ${parts.join('; ')}.`;
+  }
+
+  return {
+    $,
+    S,
+    BASEMAP,
+    LONG_TERM,
+    clone,
+    sum,
+    short,
+    list,
+    fresh,
+    keep,
+    on,
+    emit,
+    net,
+    goals,
+    node,
+    facility,
+    ofType,
+    demandOf,
+    modeOf,
+    unit,
+    ready,
+    shown,
+    reference,
+    solve,
+    ask,
+    answerTo,
+    stopAnalysis: name => analysts[name] && analysts[name].stop(),
+    change,
+    hold,
+    release,
+    undo,
+    redo,
+    load,
+    // the first solve, once every part of the page is listening
+    begin(what) {
+      label = what;
+      emit('panels');
+      emit('scenario');
+      solve();
+    },
+  };
+})();

@@ -1,0 +1,501 @@
+// The controls on the left: goals, events and the setup of the study.
+APP.panels = (() => {
+  const { $, S, change, net, goals, node, ofType, demandOf, short, ready } = APP;
+  const { escape, number, MONTHS } = CHARTS;
+  const signed = (v, unit) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v) + unit;
+  const off = (v, text, none = 'off') => (+v ? text : none);
+
+  /* ---------------- sliders ---------------- */
+  // key, label, min, max, step, how the value reads, what it means
+  const TARGETS = [
+    [
+      'fastShare',
+      'Demand delivered on time',
+      0,
+      100,
+      5,
+      v => off(v, v + '%'),
+      'The plan opens closer sites or pays for faster freight to reach this.',
+    ],
+    ['fastDays', '“On time” means within', 1, 5, 0.5, v => v + ' days'],
+    [
+      'maxShare',
+      'Most demand through one site',
+      10,
+      100,
+      5,
+      v => (v >= 100 ? 'no limit' : v + '%'),
+      'Spreads the risk of losing a site.',
+    ],
+    ['spare', 'Capacity kept free', 0, 50, 5, v => v + '%', 'Room for busy months and growth.'],
+    ['carbonPrice', 'Carbon price', 0, 600, 20, v => off(v, `$${v} a tonne`), 'Steers the plan; not booked as a cost.'],
+    [
+      'dayValue',
+      'Worth of a day faster',
+      0,
+      60,
+      2,
+      v => off(v, `$${v} a unit`),
+      'Steers the plan; not booked as a cost.',
+    ],
+  ];
+  const MARKET = [
+    ['demand', 'Demand', 0.3, 2.5, 0.05, v => number(v * 100) + '%'],
+    ['freight', 'Freight rates', 0.4, 2.5, 0.05, v => number(v * 100) + '%'],
+    ['fixed', 'Site running costs', 0.2, 3, 0.05, v => number(v * 100) + '%'],
+    ['season', 'Seasonal swing', 0, 2.5, 0.1, v => off(v, number(v * 100) + '%')],
+  ];
+  const OPERATIONS = [
+    ['deliveries', 'Deliveries per customer', 1, 7, 1, v => v + ' a week', 'Fewer, larger deliveries fill the trucks.'],
+    ['fill', 'How full a full truck is', 50, 100, 5, v => v + '%'],
+    ['service', 'Weeks the safety stock covers', 0, 99, 1, v => off(v, v + '%', 'leave stock out')],
+    ['variability', 'Weekly swing in demand', 0, 100, 5, v => v + '%'],
+    ['holding', 'Yearly cost of holding stock', 0, 50, 1, v => v + '% of value'],
+    ['lostSale', 'Cost of a lost sale', 0, 5000, 50, v => `$${number(v)} a unit`],
+    ['years', 'Years to spread one-off costs', 1, 15, 1, v => v + (v > 1 ? ' years' : ' year')],
+    ['road', 'Road distance vs straight line', 1, 1.6, 0.05, v => number(v, 2) + '×'],
+  ];
+  const LONG = [
+    ['years', 'Years to plan', 2, 10, 1, v => v + ' years'],
+    ['growth', 'Demand growth a year', -10, 40, 1, v => signed(v, '%')],
+    ['inflation', 'Cost inflation a year', 0, 12, 0.5, v => v + '%'],
+    ['pace', 'Most moves in one year', 1, 7, 1, v => (v > 6 ? 'no limit' : `${v} site${v > 1 ? 's' : ''}`)],
+    ['discount', 'Discount rate', 0, 20, 1, v => v + '%'],
+  ];
+  const ALL = Object.fromEntries([...TARGETS, ...MARKET, ...OPERATIONS].map(g => [g[0], g]));
+  const slider = ([key, text, min, max, step, read, help], value, attr = 'goal') =>
+    `<label class="control"${help ? ` title="${escape(help)}"` : ''}>${text}<output>${read(value)}</output><input type="range" data-${attr}="${key}" min="${min}" max="${max}" step="${step}" value="${value}"></label>`;
+
+  /* ---------------- goals ---------------- */
+  const STYLES = [
+    ['Lowest cost', 'The cheapest network that delivers everything', {}],
+    ['Fast delivery', '90% of demand within a day and a half', { fastDays: 1.5, fastShare: 90, dayValue: 10 }],
+    ['Low carbon', 'Pays up to $400 to avoid a tonne of CO₂', { carbonPrice: 400 }],
+    ['Low risk', 'No site carries more than 25%, a quarter stays free', { maxShare: 25, spare: 25 }],
+  ];
+  const STEERING = ['minSites', 'maxSites', 'fastDays', 'fastShare', 'dayValue', 'carbonPrice', 'maxShare', 'spare'];
+  const isStyle = set => STEERING.every(k => goals()[k] === (set[k] ?? MODEL.GOALS[k]));
+  const styleName = () => (STYLES.find(([, , set]) => isStyle(set)) || ['My mix'])[0];
+  const setStyle = name => {
+    const [, , set] = STYLES.find(s => s[0] === name);
+    change(name, s => STEERING.forEach(k => (s.goals[k] = set[k] ?? MODEL.GOALS[k])), { panels: true });
+  };
+  const setCount = (n, exactly = true) => {
+    const text = !n
+      ? 'The model decides how many sites'
+      : exactly
+        ? `Exactly ${n} site${n > 1 ? 's' : ''}`
+        : `At most ${n} site${n > 1 ? 's' : ''}`;
+    change(text, s => Object.assign(s.goals, { maxSites: n, minSites: exactly ? n : 0 }), { panels: true });
+  };
+  const dragging = root => root.contains(document.activeElement) && document.activeElement.type === 'range';
+  function styles() {
+    return `<div class="cards" id="styles">${STYLES.map(([name, text, set]) => `<button class="card" data-style="${name}" aria-pressed="${isStyle(set)}"><b>${name}</b><span>${text}</span></button>`).join('')}</div>`;
+  }
+  function renderGoals() {
+    const root = $('#side-goals');
+    if (dragging(root)) {
+      root.querySelectorAll('[data-style]').forEach((b, i) => b.setAttribute('aria-pressed', isStyle(STYLES[i][2])));
+      return;
+    }
+    const G = goals();
+    const options = [0, ...ofType('W').map((_, i) => i + 1)];
+    root.innerHTML =
+      `<h2>What matters most?</h2>${styles()}<h2>Fine-tune</h2>
+      <label class="control">Number of sites<select data-count>${options.map(n => `<option value="${n}" ${G.maxSites === n ? 'selected' : ''}>${n ? (G.minSites || G.maxSites !== n ? 'exactly ' : 'at most ') + n : 'model decides'}</option>`).join('')}</select></label>` +
+      TARGETS.map(g => slider(g, G[g[0]])).join('');
+  }
+
+  /* ---------------- setup: the study, the rules, the market ---------------- */
+  const SCOPES = [
+    ['all', 'Redesign everything', 'Any site may open or close'],
+    ['add', 'Keep today’s sites', 'Only add new ones where they pay'],
+    ['fewer', 'Consolidate', 'Only choose which of today’s sites to keep'],
+  ];
+  const setScope = scope => change(SCOPES.find(s => s[0] === scope)[1], s => (s.scope = scope), { panels: true });
+  const scopes = () =>
+    `<div class="cards one" role="group">${SCOPES.map(([id, name, text]) => `<button class="card" data-scope="${id}" aria-pressed="${S.scenario.scope === id}"><b>${name}</b><span>${text}</span></button>`).join('')}</div>`;
+  const RULES = [
+    [
+      'sizes',
+      'Let the model pick building sizes',
+      'Small, as listed or large for new sites; an extension for today’s. Twice the size costs about 1.6 times as much.',
+    ],
+    [
+      'single',
+      'Serve each customer from one site',
+      'No customer is split between sites. Takes a little longer to solve.',
+    ],
+  ];
+  function renderSetup() {
+    const root = $('#side-setup');
+    if (dragging(root)) return;
+    const G = goals();
+    const wasOpen = [...root.querySelectorAll('details')].map(d => d.open);
+    root.innerHTML = `<h2>What may change?</h2>${scopes()}
+      ${RULES.map(([k, name, text]) => `<label class="switch" title="${escape(text)}"><input type="checkbox" data-rule="${k}" ${G[k] ? 'checked' : ''}><span>${name}</span></label>`).join('')}
+      ${slider(['direct', 'Share a source may ship straight to a customer', 0, 100, 10, v => off(v, v + '%', 'none')], G.direct)}
+      <details open><summary>Long-term plan</summary><p class="hint">Used by “When should we make each move?”</p>${LONG.map(g => slider(g, S.scenario.longTerm[g[0]], 'long')).join('')}</details>
+      <details><summary>Market</summary>${MARKET.map(g => slider(g, G[g[0]])).join('')}</details>
+      <details><summary>Operations and costs</summary>${OPERATIONS.map(g => slider(g, G[g[0]])).join('')}</details>
+      <p class="hint">Products, transport, duties and every site and customer can be edited in <button class="link" data-tables>the tables</button>.</p>`;
+    wasOpen.forEach((is, i) => (root.querySelectorAll('details')[i].open = is));
+  }
+
+  for (const root of ['#side-goals', '#side-setup']) {
+    $(root).addEventListener('input', e => {
+      const { goal, long } = e.target.dataset;
+      const v = +e.target.value;
+      const out = e.target.parentElement.querySelector('output');
+      if (goal) {
+        const [, text, , , , read] = ALL[goal] || [
+          0,
+          'Straight from the source',
+          0,
+          0,
+          0,
+          x => off(x, x + '%', 'none'),
+        ];
+        out.textContent = read(v);
+        change(`${text}: ${read(v)}`, s => (s.goals[goal] = v), { key: 'goal ' + goal });
+        renderGoals();
+      }
+      if (long) {
+        out.textContent = LONG.find(g => g[0] === long)[5](v);
+        S.scenario.longTerm[long] = long === 'pace' && v > 6 ? 99 : v;
+        APP.keep();
+        APP.emit('long');
+      }
+    });
+    $(root).addEventListener('change', e => {
+      if (e.target.dataset.count != null) setCount(+e.target.value);
+      const rule = e.target.dataset.rule;
+      if (rule)
+        change(
+          `${RULES.find(r => r[0] === rule)[1]}: ${e.target.checked ? 'on' : 'off'}`,
+          s => (s.goals[rule] = e.target.checked ? 1 : 0),
+        );
+    });
+    $(root).addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.dataset.style) setStyle(b.dataset.style);
+      if (b.dataset.scope) setScope(b.dataset.scope);
+      if (b.dataset.tables != null) APP.dashboard.show('tables');
+    });
+  }
+
+  /* ---------------- events ---------------- */
+  const EVENTS = {
+    demand: {
+      name: 'Demand change',
+      min: -80,
+      max: 200,
+      step: 5,
+      size: 30,
+      read: v => signed(v, '%'),
+      targets: () => [['', 'Everywhere'], ...ofType('C').map(n => [n.id, 'Around ' + n.id])],
+    },
+    fuel: { name: 'Freight price', min: -50, max: 150, step: 5, size: 30, read: v => signed(v, '%') },
+    outage: {
+      name: 'Site or source down',
+      min: 10,
+      max: 100,
+      step: 5,
+      size: 100,
+      read: v => v + '% lost',
+      targets: () => [...ofType('W'), ...ofType('S')].map(n => [n.id, n.id]),
+    },
+    storm: {
+      name: 'Storm',
+      min: 0,
+      max: 200,
+      step: 10,
+      size: 50,
+      read: v => `+${v}% freight, +1 day`,
+      targets: () => net().nodes.map(n => [n.id, 'Around ' + n.id]),
+    },
+    tariff: {
+      name: 'New tariff',
+      min: -10,
+      max: 100,
+      step: 5,
+      size: 25,
+      read: v => signed(v, ' pts'),
+      targets: () =>
+        [
+          ...new Set(
+            net()
+              .nodes.map(n => n.country)
+              .filter(Boolean),
+          ),
+        ].map(c => [c, 'Goods from ' + c]),
+    },
+  };
+  function defaultTarget(kind) {
+    if (kind === 'outage') {
+      const busiest =
+        ready() &&
+        Object.entries(S.plan.sites)
+          .filter(([, s]) => s.open)
+          .sort((a, b) => b[1].units - a[1].units)[0];
+      return busiest ? busiest[0] : (ofType('W')[0] || ofType('S')[0] || {}).id || '';
+    }
+    if (kind === 'storm')
+      return ([...ofType('C')].sort((a, b) => demandOf(b.id) - demandOf(a.id))[0] || net().nodes[0] || {}).id || '';
+    if (kind === 'tariff') {
+      const homes = new Set([...ofType('W'), ...ofType('C')].map(n => n.country));
+      return (ofType('S').find(n => !homes.has(n.country)) || ofType('S')[0] || {}).country || '';
+    }
+    return '';
+  }
+  const eventName = e =>
+    `${EVENTS[e.kind].name}${e.target ? ', ' + (e.kind === 'tariff' ? e.target : short(e.target)) : ''}`;
+  function addEvent(kind, target, more = {}) {
+    const E = EVENTS[kind];
+    if (E.targets && !E.targets().length) return;
+    const id = Date.now().toString(36) + Math.floor(Math.random() * 1e4);
+    const e = {
+      id,
+      kind,
+      target: target ?? defaultTarget(kind),
+      size: E.size,
+      radius: 600,
+      from: 1,
+      to: 12,
+      on: true,
+      ...more,
+    };
+    change(`${eventName(e)}, ${E.read(e.size)}`, s => s.events.push(e), { panels: true });
+    if (!APP.live.on()) showSide('events');
+  }
+  function surprise() {
+    const pick = a => a[Math.floor(Math.random() * a.length)];
+    const kind = pick(Object.keys(EVENTS));
+    const E = EVENTS[kind];
+    const targets = E.targets ? E.targets().map(t => t[0]) : [''];
+    const open = (S.plan && S.plan.open) || [];
+    const target =
+      kind === 'outage' && open.length
+        ? pick([...open, ...ofType('S').map(n => n.id)])
+        : kind === 'tariff'
+          ? defaultTarget(kind)
+          : pick(targets);
+    const size = kind === 'outage' ? 100 : Math.max(E.step, 10) + Math.round((Math.random() * 60) / E.step) * E.step;
+    const from = 1 + Math.floor(Math.random() * 10);
+    addEvent(kind, target, { size, ...(Math.random() < 0.4 ? { from, to: Math.min(12, from + 2) } : {}) });
+  }
+  /* ---------------- situations companies plan for: each one is a ready-made set of events or changes ---------------- */
+  const all = more => ({
+    id: Math.random().toString(36).slice(2),
+    radius: 600,
+    from: 1,
+    to: 12,
+    on: true,
+    target: '',
+    ...more,
+  });
+  const total = () => net().demand.reduce((t, d) => t + d.qty, 0);
+  const abroad = () => {
+    const homes = new Set(ofType('C').map(n => n.country));
+    return [...new Set(ofType('S').map(n => n.country))].filter(c => c && !homes.has(c));
+  };
+  const bySize = () => [...ofType('C')].sort((a, b) => demandOf(b.id) - demandOf(a.id));
+  const biggestSource = () => {
+    const sold = id => (ready() ? S.plan.lanes.filter(l => l.from === id).reduce((t, l) => t + l.qty, 0) : 0);
+    return [...ofType('S')].sort((a, b) => sold(b.id) - sold(a.id))[0];
+  };
+  const SITUATIONS = [
+    {
+      name: 'New tariffs',
+      text: 'Everything made in another country costs 25 points more to import',
+      fits: () => new Set(net().nodes.map(n => n.country)).size > 1,
+      run: s => {
+        const from = abroad().length ? abroad() : [...new Set(ofType('S').map(n => n.country))];
+        for (const c of from) s.events.push(all({ kind: 'tariff', target: c, size: 25 }));
+      },
+    },
+    {
+      name: 'Bring production closer',
+      text: 'A new plant near your largest market, 10% dearer to make in. Does it pay?',
+      fits: () => ofType('C').length && ofType('S').length,
+      run: s => {
+        const home = bySize()[0];
+        const id = APP.place.uniqueName('Plant ' + home.id);
+        s.net.nodes.push({ id, type: 'S', country: home.country, lat: home.lat + 0.6, lon: home.lon + 0.6 });
+        for (const p of net().products) {
+          const rows = net().supply.filter(x => x.product === p.id);
+          const units = net()
+            .demand.filter(d => d.product === p.id)
+            .reduce((t, d) => t + d.qty, 0);
+          const price = rows.length
+            ? rows.reduce((t, x) => t + (x.purchase_price ?? p.value), 0) / rows.length
+            : +p.value;
+          if (units)
+            s.net.supply.push({
+              supplier: id,
+              product: p.id,
+              qty: Math.round(units * 0.4),
+              purchase_price: Math.round(price * 1.1),
+            });
+        }
+        (s.net.sources ||= []).push({ id, fixed_cost: Math.round(total() * 3), min_share: 0 });
+      },
+    },
+    {
+      name: 'Main source stops',
+      text: 'The busiest plant or port is down from May to July',
+      fits: () => ofType('S').length > 1,
+      run: s => s.events.push(all({ kind: 'outage', target: biggestSource().id, size: 100, from: 5, to: 7 })),
+    },
+    {
+      name: 'Fuel shock',
+      text: 'Freight costs 40% more all year',
+      fits: () => true,
+      run: s => s.events.push(all({ kind: 'fuel', size: 40 })),
+    },
+    {
+      name: 'Peak-season storm',
+      text: 'Freight doubles around the largest market in November and December',
+      fits: () => ofType('C').length,
+      run: s => s.events.push(all({ kind: 'storm', target: bySize()[0].id, size: 100, from: 11, to: 12 })),
+    },
+    {
+      name: 'Demand falls',
+      text: '20% fewer orders everywhere. Which sites still pay?',
+      fits: () => true,
+      run: s => s.events.push(all({ kind: 'demand', size: -20 })),
+    },
+    {
+      name: 'Buy a competitor',
+      text: '35% more demand and three more warehouses. Which of them stay?',
+      fits: () => ofType('C').length > 5 && ofType('W').length,
+      run: s => {
+        const sites = [...ofType('W')];
+        const typical = net().facilities.reduce((a, b) => (+b.capacity > +a.capacity ? b : a));
+        const picked = [];
+        // the largest markets, each away from the ones picked before it
+        const gap = (a, b) => MODEL.straight(a, b);
+        for (const c of bySize()) if (picked.length < 3 && picked.every(p => gap(p, c) > 400)) picked.push(c);
+        for (const c of picked) {
+          const id = APP.place.uniqueName(`DC ${c.id} (bought)`);
+          const capacity = Math.round(((total() * 0.35) / 3) * 1.5);
+          s.net.nodes.push({ id, type: 'W', country: c.country, lat: c.lat - 0.35, lon: c.lon - 0.35 });
+          s.net.facilities.push({
+            ...SAMPLES.newSite(
+              id,
+              1,
+              capacity,
+              Math.round((capacity * typical.fixed_cost) / typical.capacity),
+              typical.handling_cost,
+            ),
+          });
+        }
+        for (const d of s.net.demand) d.qty = Math.round(d.qty * 1.35);
+        for (const x of s.net.supply) x.qty = Math.round(x.qty * 1.35);
+        if (sites.length && s.scope === 'add') s.scope = 'all';
+      },
+    },
+    {
+      name: 'Carbon gets a price',
+      text: 'Every tonne of freight CO₂ weighs $300 in the plan',
+      fits: () => true,
+      run: s => (s.goals.carbonPrice = 300),
+    },
+  ];
+  function situation(name) {
+    const it = SITUATIONS.find(x => x.name === name);
+    if (it && it.fits()) change(it.name, it.run, { panels: true });
+  }
+  function renderEvents() {
+    const root = $('#side-events');
+    if (dragging(root)) return;
+    const months = v =>
+      MONTHS.map((m, i) => `<option value="${i + 1}" ${v === i + 1 ? 'selected' : ''}>${m}</option>`).join('');
+    const card = e => {
+      const E = EVENTS[e.kind];
+      const where = E.targets
+        ? `<select data-e="target" aria-label="Where">${E.targets()
+            .map(([v, t]) => `<option value="${escape(v)}" ${v === e.target ? 'selected' : ''}>${escape(t)}</option>`)
+            .join('')}</select>`
+        : '';
+      return `<div class="event${e.on ? '' : ' off'}" data-id="${e.id}">
+        <div class="event-head"><label><input type="checkbox" data-e="on" ${e.on ? 'checked' : ''}>${E.name}</label><button class="x" data-e="remove" aria-label="Remove this event">×</button></div>
+        ${where}<label class="control">Size<output>${E.read(e.size)}</output><input type="range" data-e="size" min="${E.min}" max="${E.max}" step="${E.step}" value="${e.size}"></label>
+        <div class="row">From <select data-e="from" aria-label="From">${months(e.from)}</select> to <select data-e="to" aria-label="To">${months(e.to)}</select></div></div>`;
+    };
+    const list = S.scenario.events;
+    root.innerHTML = `${list.length ? `<h2>In effect</h2>${list.map(card).join('')}` : ''}
+      <h2>What if…</h2><div class="cards" id="situations">${SITUATIONS.map(x => `<button class="card" data-situation="${x.name}" ${x.fits() ? '' : 'disabled'}><b>${x.name}</b><span>${x.text}</span></button>`).join('')}</div>
+      <h2>Or build your own</h2><p class="hint">All-year events change the plan. Shorter ones hit the monthly costs and the live run.</p>
+      <div class="chips" id="addEvent">${Object.entries(EVENTS)
+        .map(([k, e]) => `<button class="chip" data-kind="${k}">+ ${e.name}</button>`)
+        .join('')}<button class="chip" data-kind="surprise">Surprise me</button></div>`;
+  }
+  const events = $('#side-events');
+  const eventOf = el => S.scenario.events.find(x => x.id === el.closest('.event').dataset.id);
+  events.addEventListener('input', e => {
+    if (e.target.dataset.e !== 'size') return;
+    const ev = eventOf(e.target);
+    const v = +e.target.value;
+    const text = EVENTS[ev.kind].read(v);
+    e.target.parentElement.querySelector('output').textContent = text;
+    change(`${eventName(ev)}, ${text}`, () => (ev.size = v), { key: 'event ' + ev.id });
+  });
+  events.addEventListener('change', e => {
+    const t = e.target;
+    const k = t.dataset.e;
+    if (!k || k === 'size') return;
+    const ev = eventOf(t);
+    const edit = () => {
+      if (k === 'on') ev.on = t.checked;
+      else if (k === 'target') ev.target = t.value;
+      else {
+        ev[k] = +t.value;
+        if (ev.to < ev.from) ev[k === 'from' ? 'to' : 'from'] = +t.value;
+      }
+    };
+    change(k === 'on' ? `${eventName(ev)} ${t.checked ? 'on' : 'off'}` : `Changed the event`, edit, { panels: true });
+  });
+  events.addEventListener('click', e => {
+    const ready = e.target.closest('[data-situation]');
+    if (ready) return situation(ready.dataset.situation);
+    const { kind, e: act } = e.target.dataset;
+    if (kind === 'surprise') return net().nodes.length ? surprise() : undefined;
+    if (kind) return addEvent(kind);
+    if (act !== 'remove') return;
+    const ev = eventOf(e.target);
+    change(`Removed the event ${eventName(ev)}`, s => (s.events = s.events.filter(x => x !== ev)), { panels: true });
+  });
+
+  /* ---------------- tabs ---------------- */
+  function showSide(name) {
+    for (const b of document.querySelectorAll('#sideTabs button'))
+      b.setAttribute('aria-selected', b.dataset.side === name);
+    for (const el of document.querySelectorAll('.side-body')) el.hidden = el.id !== 'side-' + name;
+  }
+  $('#sideTabs').addEventListener('click', e => e.target.dataset.side && showSide(e.target.dataset.side));
+
+  const render = () => {
+    renderGoals();
+    renderSetup();
+    renderEvents();
+  };
+  APP.on('panels', render);
+  return {
+    render,
+    showSide,
+    addEvent,
+    eventName,
+    EVENTS,
+    STYLES,
+    SCOPES,
+    SITUATIONS,
+    situation,
+    styleName,
+    setStyle,
+    setScope,
+    setCount,
+    settings: () => Object.values(ALL).map(([k, t, , , , read]) => [t, String(read(goals()[k]))]),
+  };
+})();

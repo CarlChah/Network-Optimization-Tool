@@ -1,95 +1,219 @@
-// The map: pan, zoom, drag places, drop new ones, and draw the plan's flows. It knows nothing about the model;
-// the page gives it nodes and lanes and listens to its events.
+// The map: pan, zoom, drag places, drop new ones, and draw what moves between them. It knows nothing about the model;
+// the page gives it nodes, lanes and trucks and listens to its events.
 const NetworkMap = (() => {
-  const mercator = lat =>
-    (Math.log(Math.tan(Math.PI / 4 + (Math.max(-84, Math.min(84, lat)) * Math.PI) / 360)) * 180) / Math.PI;
-  const inverse = y => ((Math.atan(Math.exp((y * Math.PI) / 180)) - Math.PI / 4) * 360) / Math.PI;
+  const RAD = Math.PI / 180;
+  const mercator = lat => Math.log(Math.tan(Math.PI / 4 + (Math.max(-84, Math.min(84, lat)) * RAD) / 2)) / RAD;
+  const inverse = y => ((Math.atan(Math.exp(y * RAD)) - Math.PI / 4) * 2) / RAD;
   const COLORS = {
     in: '#d28e05',
     out: '#338ced',
+    direct: '#1fa37a',
     ink: '#ecebe8',
-    land: '#191a1e',
-    border: '#2b2d32',
-    back: '#0e0f11',
+    sea: '#0b0d10',
+    land: '#171a1f',
+    border: '#2d323a',
+    state: '#21252b',
     muted: '#8e8d89',
     bad: '#f18a59',
+    scale: ['#1c4a7a', '#2a6db3', '#4f97df', '#8dbff2', '#d4e8fd'], // low to high
   };
+  const DASH = { in: '#f0bd55', out: '#a9d0fa', direct: '#7fdcbc' };
   const short = id => id.replace(/^(DC|Plant|Port of) /, '');
+  const FONT = '"IBM Plex Sans", system-ui, sans-serif';
 
   // which country a point is in, from the basemap outlines
   function countryAt(basemap, lat, lon) {
     for (const c of basemap.countries) {
       let inside = false;
       for (const r of c.rings)
-        for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2)
-          if (
-            r[i + 1] > lat !== r[j + 1] > lat &&
-            lon < ((r[j] - r[i]) * (lat - r[i + 1])) / (r[j + 1] - r[i + 1]) + r[i]
-          )
-            inside = !inside;
+        for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+          const crosses = r[i + 1] > lat !== r[j + 1] > lat;
+          if (crosses && lon < ((r[j] - r[i]) * (lat - r[i + 1])) / (r[j + 1] - r[i + 1]) + r[i]) inside = !inside;
+        }
       if (inside) return c.code;
     }
     return '';
   }
+  function project(ring) {
+    const out = new Float32Array(ring.length);
+    for (let i = 0; i < ring.length; i += 2) {
+      out[i] = ring[i];
+      out[i + 1] = mercator(ring[i + 1]);
+    }
+    return out;
+  }
+  const shapes = new WeakMap(); // projected outlines, shared by every map on the page
+  function outlines(basemap) {
+    if (!shapes.has(basemap))
+      shapes.set(basemap, {
+        land: basemap.countries.flatMap(c => c.rings.map(project)),
+        states: basemap.stateLines.map(project),
+      });
+    return shapes.get(basemap);
+  }
+
+  /* ---------------- drawing pieces shared by the big map and the small previews ---------------- */
+  function drawLand(g, basemap, W, H, view) {
+    const { land, states } = outlines(basemap);
+    const trace = r => {
+      g.moveTo(W / 2 + (r[0] - view.lon) * view.scale, H / 2 - (r[1] - view.y) * view.scale);
+      for (let i = 2; i < r.length; i += 2)
+        g.lineTo(W / 2 + (r[i] - view.lon) * view.scale, H / 2 - (r[i + 1] - view.y) * view.scale);
+    };
+    g.fillStyle = COLORS.sea;
+    g.fillRect(0, 0, W, H);
+    g.beginPath();
+    for (const r of land) {
+      trace(r);
+      g.closePath();
+    }
+    g.fillStyle = COLORS.land;
+    g.fill('evenodd');
+    g.strokeStyle = COLORS.border;
+    g.lineWidth = 1;
+    g.stroke();
+    if (view.scale < 7) return;
+    g.beginPath();
+    for (const r of states) trace(r);
+    g.strokeStyle = COLORS.state;
+    g.lineWidth = 0.8;
+    g.stroke();
+  }
+  function viewOf(nodes, W, H, pad = [90, 80]) {
+    const list = nodes.length
+      ? nodes
+      : [
+          { lat: 25, lon: -124 },
+          { lat: 52, lon: -65 },
+        ];
+    const xs = list.map(n => n.lon);
+    const ys = list.map(n => mercator(n.lat));
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const scale = Math.min(120, (W - pad[0]) / Math.max(2, x1 - x0), (H - pad[1]) / Math.max(2, y1 - y0));
+    return { lon: (x0 + x1) / 2, y: (y0 + y1) / 2, scale: Math.max(1.5, scale) };
+  }
+  // lanes bow a little, so the two directions and near-parallel lanes stay apart
+  function bow(ax, ay, bx, by) {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const side = dx >= 0 ? -1 : 1;
+    return [(ax + bx) / 2 - side * dy * 0.12, (ay + by) / 2 + side * dx * 0.12];
+  }
+  const along = (t, a, c, b) => (1 - t) * (1 - t) * a + 2 * (1 - t) * t * c + t * t * b;
+
+  function siteShape(g, x, y, r) {
+    // a gabled building
+    g.beginPath();
+    g.moveTo(x, y - r);
+    g.lineTo(x + r, y - r * 0.28);
+    g.lineTo(x + r, y + r * 0.8);
+    g.lineTo(x - r, y + r * 0.8);
+    g.lineTo(x - r, y - r * 0.28);
+    g.closePath();
+  }
+  function sourceShape(g, x, y, r) {
+    g.beginPath();
+    g.moveTo(x, y - r);
+    g.lineTo(x + r, y + r * 0.8);
+    g.lineTo(x - r, y + r * 0.8);
+    g.closePath();
+  }
+
+  // a still picture of a network, for the start screen
+  function preview(canvas, basemap, net) {
+    const ratio = Math.min(2, devicePixelRatio || 1);
+    const W = canvas.clientWidth || 280;
+    const H = canvas.clientHeight || 120;
+    canvas.width = W * ratio;
+    canvas.height = H * ratio;
+    const g = canvas.getContext('2d');
+    g.setTransform(ratio, 0, 0, ratio, 0, 0);
+    const view = viewOf(net.nodes, W, H, [36, 26]);
+    drawLand(g, basemap, W, H, view);
+    const at = n => [W / 2 + (n.lon - view.lon) * view.scale, H / 2 - (mercator(n.lat) - view.y) * view.scale];
+    const running = net.nodes.filter(n => net.facilities.some(f => f.id === n.id && +f.existing));
+    g.lineWidth = 1;
+    g.strokeStyle = COLORS.out;
+    g.globalAlpha = 0.45;
+    for (const c of net.nodes.filter(n => n.type === 'C')) {
+      if (!running.length) break;
+      const near = s => (s.lon - c.lon) ** 2 + (s.lat - c.lat) ** 2;
+      const s = running.reduce((a, b) => (near(b) < near(a) ? b : a));
+      const [[ax, ay], [bx, by]] = [at(s), at(c)];
+      g.beginPath();
+      g.moveTo(ax, ay);
+      g.quadraticCurveTo(...bow(ax, ay, bx, by), bx, by);
+      g.stroke();
+    }
+    g.globalAlpha = 1;
+    for (const n of net.nodes) {
+      const [x, y] = at(n);
+      if (n.type === 'C') {
+        g.beginPath();
+        g.arc(x, y, 1.6, 0, 7);
+        g.fillStyle = COLORS.ink;
+        g.fill();
+      } else if (n.type === 'S') {
+        sourceShape(g, x, y, 4);
+        g.fillStyle = COLORS.in;
+        g.fill();
+      }
+    }
+    for (const n of running) {
+      siteShape(g, ...at(n), 5.5);
+      g.fillStyle = COLORS.out;
+      g.fill();
+      g.strokeStyle = '#dcebfd';
+      g.stroke();
+    }
+  }
 
   function create(canvas, basemap, on) {
-    const g = canvas.getContext('2d'),
-      calm = matchMedia('(prefers-reduced-motion: reduce)');
+    const g = canvas.getContext('2d');
+    const calm = matchMedia('(prefers-reduced-motion: reduce)');
     const M = {
       nodes: [],
+      at: {},
       plan: null,
       lanes: new Map(),
+      blocked: [],
+      ghosts: [], // suggested sites that are not part of the network yet
+      paint: null, // { of: node id -> 0..4, names: [...] } colors customers by a value
+      live: null, // { trucks, time, sites } while the live run is on
       selected: null,
       hover: null,
       tool: 'move',
       motion: !calm.matches,
       view: { lon: -96, y: mercator(39), scale: 12 },
     };
-    let W = 0,
-      H = 0,
-      raf = 0,
-      last = 0,
-      phase = 0,
-      visible = true;
-    const paths = basemap.countries.map(c => ({ rings: c.rings.map(r => project(r)) })),
-      stateLines = basemap.stateLines.map(project);
-    function project(r) {
-      const out = new Float32Array(r.length);
-      for (let i = 0; i < r.length; i += 2) {
-        out[i] = r[i];
-        out[i + 1] = mercator(r[i + 1]);
-      }
-      return out;
-    }
-    const X = lon => W / 2 + (lon - M.view.lon) * M.view.scale,
-      Y = lat => H / 2 - (mercator(lat) - M.view.y) * M.view.scale;
+    let W = 0;
+    let H = 0;
+    let frame = 0;
+    let last = 0;
+    let phase = 0;
+    let visible = true;
+    const X = lon => W / 2 + (lon - M.view.lon) * M.view.scale;
+    const Y = lat => H / 2 - (mercator(lat) - M.view.y) * M.view.scale;
     const place = (px, py) => ({
       lon: M.view.lon + (px - W / 2) / M.view.scale,
       lat: inverse(M.view.y - (py - H / 2) / M.view.scale),
     });
+    const path = l => {
+      const a = M.at[l.from];
+      const b = M.at[l.to];
+      if (!a || !b) return null;
+      const [ax, ay, bx, by] = [X(a.lon), Y(a.lat), X(b.lon), Y(b.lat)];
+      return [ax, ay, ...bow(ax, ay, bx, by), bx, by];
+    };
 
     function fit() {
-      const nodes = M.nodes.length
-        ? M.nodes
-        : [
-            { lat: 25, lon: -124 },
-            { lat: 52, lon: -65 },
-          ];
-      const xs = nodes.map(n => n.lon),
-        ys = nodes.map(n => mercator(n.lat)),
-        x0 = Math.min(...xs),
-        x1 = Math.max(...xs),
-        y0 = Math.min(...ys),
-        y1 = Math.max(...ys);
-      M.view = {
-        lon: (x0 + x1) / 2,
-        y: (y0 + y1) / 2,
-        scale: Math.max(1.5, Math.min(120, (W - 90) / Math.max(2, x1 - x0), (H - 70) / Math.max(2, y1 - y0))),
-      };
+      M.view = viewOf([...M.nodes, ...M.ghosts], W, H);
+      M.fitted = true; // until the user moves the map, it keeps showing everything
       draw();
     }
     function zoom(factor, px = W / 2, py = H / 2) {
       const before = place(px, py);
+      M.fitted = false;
       M.view.scale = Math.max(1.5, Math.min(300, M.view.scale * factor));
       const after = place(px, py);
       M.view.lon += before.lon - after.lon;
@@ -98,154 +222,125 @@ const NetworkMap = (() => {
     }
 
     /* ---------------- drawing ---------------- */
-    function trace(r) {
-      const { lon, y, scale } = M.view;
-      g.moveTo(W / 2 + (r[0] - lon) * scale, H / 2 - (r[1] - y) * scale);
-      for (let i = 2; i < r.length; i += 2) g.lineTo(W / 2 + (r[i] - lon) * scale, H / 2 - (r[i + 1] - y) * scale);
+    // the land only changes when the view does, so it is kept as a picture
+    const ground = document.createElement('canvas');
+    let groundKey = '';
+    function drawGround(ratio) {
+      const key = [W, H, ratio, M.view.lon, M.view.y, M.view.scale].join();
+      if (key !== groundKey) {
+        groundKey = key;
+        ground.width = canvas.width;
+        ground.height = canvas.height;
+        const back = ground.getContext('2d');
+        back.setTransform(ratio, 0, 0, ratio, 0, 0);
+        drawLand(back, basemap, W, H, M.view);
+      }
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.drawImage(ground, 0, 0);
+      g.setTransform(ratio, 0, 0, ratio, 0, 0);
     }
     function paint(now) {
-      raf = 0;
+      frame = 0;
       const dt = Math.min(60, now - last);
       last = now;
       if (M.motion) phase = (phase + dt * 0.018) % 1e6;
       let easing = false;
       for (const [k, l] of M.lanes) {
-        const step = calm.matches ? 1 : Math.min(1, dt / 130);
-        l.now += (l.goal - l.now) * step;
+        l.now += (l.goal - l.now) * (calm.matches ? 1 : Math.min(1, dt / 130));
         if (Math.abs(l.goal - l.now) < 0.02) l.now = l.goal;
         else easing = true;
         if (!l.goal && l.now < 0.05) M.lanes.delete(k);
       }
-      const ratio = Math.min(2, devicePixelRatio || 1);
-      g.setTransform(ratio, 0, 0, ratio, 0, 0);
-      g.fillStyle = COLORS.back;
-      g.fillRect(0, 0, W, H);
-      g.beginPath();
-      for (const c of paths)
-        for (const r of c.rings) {
-          trace(r);
-          g.closePath();
-        }
-      g.fillStyle = COLORS.land;
-      g.fill('evenodd');
-      g.strokeStyle = COLORS.border;
-      g.lineWidth = 1;
-      g.stroke();
-      g.beginPath();
-      for (const r of stateLines) trace(r);
-      g.strokeStyle = '#232529';
-      g.lineWidth = 0.8;
-      g.stroke();
-
-      const at = Object.fromEntries(M.nodes.map(n => [n.id, n])),
-        busy = id => [...M.lanes.values()].some(l => l.goal && (l.from === id || l.to === id)),
-        focus = (M.hover && M.hover.id) || (M.selected && at[M.selected] && busy(M.selected) ? M.selected : null);
+      drawGround(Math.min(2, devicePixelRatio || 1));
+      const used = new Set([...M.lanes.values()].filter(l => l.goal).flatMap(l => [l.from, l.to]));
+      const focus =
+        (M.hover && M.hover.id) || (M.selected && M.at[M.selected] && used.has(M.selected) ? M.selected : null);
+      drawLanes(focus);
+      drawBlocked();
+      if (M.live) drawTrucks(focus);
+      const order = { C: 0, S: 1, W: 2 };
+      for (const n of M.ghosts) drawGhost(n);
+      for (const n of [...M.nodes].sort((a, b) => order[a.type] - order[b.type])) drawNode(n, focus);
+      drawLabels();
+      if (visible && !document.hidden && (easing || (M.motion && M.lanes.size && !M.live))) schedule();
+    }
+    function drawLanes(focus) {
       g.lineCap = 'round';
-      for (const l of [...M.lanes.values()].sort((a, b) => (a.kind === 'in' ? 1 : 0) - (b.kind === 'in' ? 1 : 0))) {
-        const a = at[l.from],
-          b = at[l.to];
-        if (!a || !b) continue;
-        const picked = M.selected === l.key || (M.hover && M.hover.key === l.key),
-          dim = focus && l.from !== focus && l.to !== focus;
+      const inFirst = (a, b) => (a.kind === 'in' ? 1 : 0) - (b.kind === 'in' ? 1 : 0);
+      for (const l of [...M.lanes.values()].sort(inFirst)) {
+        const p = path(l);
+        if (!p) continue;
+        const picked = M.selected === l.key || (M.hover && M.hover.key === l.key);
+        const dim = focus && l.from !== focus && l.to !== focus;
+        const line = () => {
+          g.beginPath();
+          g.moveTo(p[0], p[1]);
+          g.quadraticCurveTo(p[2], p[3], p[4], p[5]);
+          g.stroke();
+        };
+        const shown = Math.min(1, l.now);
         g.strokeStyle = COLORS[l.kind];
         g.lineWidth = Math.max(0.6, l.now) + (picked ? 2 : 0);
-        g.globalAlpha = (dim ? 0.12 : picked ? 1 : 0.5) * Math.min(1, l.now);
-        g.beginPath();
-        g.moveTo(X(a.lon), Y(a.lat));
-        g.lineTo(X(b.lon), Y(b.lat));
-        g.stroke();
-        if (M.motion && !dim) {
-          g.globalAlpha = Math.min(0.95, l.now);
-          g.lineWidth = Math.max(1.6, l.now * 0.8);
-          g.strokeStyle = l.kind === 'in' ? '#f0bd55' : '#9dc8f7';
-          g.setLineDash([3, 26]);
-          g.lineDashOffset = -phase * (l.kind === 'in' ? 0.7 : 1);
-          g.stroke();
-          g.setLineDash([]);
-        }
+        g.globalAlpha = (dim ? 0.1 : picked ? 1 : M.live ? 0.22 : 0.5) * shown;
+        line();
+        if (!M.motion || dim || M.live) continue;
+        g.globalAlpha = 0.95 * shown;
+        g.lineWidth = Math.max(1.6, l.now * 0.7);
+        g.strokeStyle = DASH[l.kind];
+        g.setLineDash([3, 26]);
+        g.lineDashOffset = -phase * (l.kind === 'in' ? 0.7 : 1);
+        line();
+        g.setLineDash([]);
       }
       g.globalAlpha = 1;
-      for (const id of M.blocked || []) {
-        const [a, b] = id.split('|').map(x => at[x]);
-        if (!a || !b) continue;
-        g.strokeStyle = COLORS.bad;
-        g.lineWidth = 1.2;
-        g.setLineDash([4, 5]);
-        g.beginPath();
-        g.moveTo(X(a.lon), Y(a.lat));
-        g.lineTo(X(b.lon), Y(b.lat));
-        g.stroke();
-        g.setLineDash([]);
-      }
-      const order = { C: 0, S: 1, W: 2 };
-      for (const n of [...M.nodes].sort((a, b) => order[a.type] - order[b.type])) node(n, focus);
-      labels();
-      if (visible && !document.hidden && (easing || (M.motion && M.lanes.size))) schedule();
     }
-    function shape(type, x, y, r) {
+    function drawBlocked() {
+      g.strokeStyle = COLORS.bad;
+      g.lineWidth = 1.2;
+      g.setLineDash([4, 5]);
+      for (const id of M.blocked) {
+        const [from, to] = id.split('|');
+        const p = path({ from, to });
+        if (!p) continue;
+        g.beginPath();
+        g.moveTo(p[0], p[1]);
+        g.quadraticCurveTo(p[2], p[3], p[4], p[5]);
+        g.stroke();
+      }
+      g.setLineDash([]);
+    }
+    function drawTrucks(focus) {
+      const { trucks, time } = M.live;
+      for (const t of trucks) {
+        const p = path(t);
+        if (!p) continue;
+        const s = Math.max(0, Math.min(1, (time - t.left) / Math.max(0.5, t.due - t.left)));
+        const x = along(s, p[0], p[2], p[4]);
+        const y = along(s, p[1], p[3], p[5]);
+        const e = Math.min(1, s + 0.01);
+        const angle = Math.atan2(along(e, p[1], p[3], p[5]) - y, along(e, p[0], p[2], p[4]) - x);
+        const size = 2.2 + Math.min(2.4, Math.sqrt(t.qty) * 0.22);
+        g.globalAlpha = focus && t.from !== focus && t.to !== focus ? 0.15 : 1;
+        g.save();
+        g.translate(x, y);
+        if (s < 1) g.rotate(angle);
+        g.fillStyle = DASH[t.kind];
+        g.fillRect(-size, -size * 0.6, size * 2, size * 1.2);
+        g.restore();
+      }
+      g.globalAlpha = 1;
+    }
+    const radius = n => (n.type === 'W' ? 9 : n.type === 'S' ? 8 : 3 + 6 * Math.sqrt(Math.min(1, n.size || 0)));
+    function ring(x, y, r, share, color) {
+      g.lineWidth = 2.5;
       g.beginPath();
-      if (type === 'C') g.arc(x, y, r, 0, 7);
-      else if (type === 'W') {
-        g.moveTo(x, y - r);
-        g.lineTo(x + r, y);
-        g.lineTo(x, y + r);
-        g.lineTo(x - r, y);
-        g.closePath();
-      } else {
-        g.moveTo(x, y - r);
-        g.lineTo(x + r, y + r * 0.8);
-        g.lineTo(x - r, y + r * 0.8);
-        g.closePath();
-      }
-    }
-    function node(n, focus) {
-      const x = X(n.lon),
-        y = Y(n.lat),
-        r = radius(n),
-        site = M.plan && M.plan.sites && M.plan.sites[n.id],
-        customer = M.plan && M.plan.customers && M.plan.customers[n.id];
-      const lit = n.id === focus;
-      g.lineWidth = 2;
-      if (n.type === 'W') {
-        const open = site && site.open;
-        shape('W', x, y, r + (lit ? 2 : 0));
-        g.fillStyle = open ? COLORS.out : COLORS.back;
-        g.fill();
-        g.strokeStyle = site && site.offline ? COLORS.bad : open ? '#dcebfd' : COLORS.muted;
-        g.stroke();
-        if (n.locked) {
-          g.beginPath();
-          g.arc(x, y, r + 5, 0, 7);
-          g.strokeStyle = COLORS.ink;
-          g.lineWidth = 1.2;
-          g.stroke();
-        }
-        if (site && site.offline) cross(x, y, r * 0.55);
-      } else if (n.type === 'S') {
-        shape('S', x, y, r + (lit ? 2 : 0));
-        g.fillStyle = COLORS.in;
-        g.fill();
-        g.strokeStyle = COLORS.back;
-        g.stroke();
-        if (n.down) cross(x, y + 1, r * 0.55);
-      } else {
-        shape('C', x, y, r + (lit ? 1.5 : 0));
-        const short = customer && customer.served < customer.demand * 0.999;
-        g.fillStyle = COLORS.ink;
-        g.fill();
-        g.strokeStyle = short ? COLORS.bad : COLORS.back;
-        g.lineWidth = short ? 3 : 2;
-        g.stroke();
-      }
-      if (n.id === M.selected) {
-        g.beginPath();
-        g.arc(x, y, r + 8, 0, 7);
-        g.strokeStyle = COLORS.ink;
-        g.lineWidth = 1.5;
-        g.setLineDash([3, 3]);
-        g.stroke();
-        g.setLineDash([]);
-      }
+      g.arc(x, y, r, 0, 7);
+      g.strokeStyle = 'rgba(255,255,255,.14)';
+      g.stroke();
+      g.beginPath();
+      g.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.001, Math.min(1, share)));
+      g.strokeStyle = color;
+      g.stroke();
     }
     function cross(x, y, r) {
       g.beginPath();
@@ -254,66 +349,141 @@ const NetworkMap = (() => {
       g.moveTo(x + r, y - r);
       g.lineTo(x - r, y + r);
       g.strokeStyle = COLORS.bad;
-      g.lineWidth = 2;
+      g.lineWidth = 2.4;
       g.stroke();
     }
-    const radius = n => (n.type === 'W' ? 8.5 : n.type === 'S' ? 8 : 3 + 6 * Math.sqrt(Math.min(1, n.size || 0)));
-    function labels() {
+    function drawGhost(n) {
+      const [x, y] = [X(n.lon), Y(n.lat)];
+      siteShape(g, x, y, 10);
+      g.fillStyle = 'rgba(51,140,237,.18)';
+      g.fill();
+      g.setLineDash([3, 3]);
+      g.strokeStyle = '#a9d0fa';
+      g.lineWidth = 1.6;
+      g.stroke();
+      g.setLineDash([]);
+    }
+    function drawNode(n, focus) {
+      const x = X(n.lon);
+      const y = Y(n.lat);
+      if (x < -30 || y < -30 || x > W + 30 || y > H + 30) return;
+      const r = radius(n) + (n.id === focus ? 1.5 : 0);
+      const site = M.plan && M.plan.sites && M.plan.sites[n.id];
+      const customer = M.plan && M.plan.customers && M.plan.customers[n.id];
+      const live = M.live && M.live.sites[n.id];
+      g.lineWidth = 2;
+      if (n.type === 'W') {
+        const open = site && site.open;
+        const down = (site && site.offline) || (live && live.down);
+        if (open && !down) {
+          g.beginPath();
+          g.arc(x, y, r + 5.5, 0, 7);
+          g.fillStyle = 'rgba(11,13,16,.72)';
+          g.fill();
+          const share = live ? live.level : site.used;
+          const color = live
+            ? live.waiting > 1
+              ? COLORS.bad
+              : COLORS.ink
+            : site.used > 0.97
+              ? COLORS.bad
+              : COLORS.ink;
+          ring(x, y, r + 5.5, share, color);
+        }
+        siteShape(g, x, y, open ? r - 1.5 : r - 2.5);
+        g.fillStyle = open ? COLORS.out : COLORS.sea;
+        g.fill();
+        g.lineWidth = 1.6;
+        g.strokeStyle = down ? COLORS.bad : open ? '#dcebfd' : COLORS.muted;
+        g.stroke();
+        if (n.locked) lock(x + r + 2, y - r - 2);
+        if (down) cross(x, y, r * 0.6);
+      } else if (n.type === 'S') {
+        sourceShape(g, x, y, r);
+        g.fillStyle = COLORS.in;
+        g.fill();
+        g.strokeStyle = COLORS.sea;
+        g.stroke();
+        if (n.locked) lock(x + r + 2, y - r - 2);
+        if (n.down || (M.live && M.live.broken.has(n.id))) cross(x, y + 1, r * 0.6);
+      } else {
+        const missing = customer && customer.served < customer.demand * 0.999;
+        const step = M.paint && M.paint.of[n.id];
+        g.beginPath();
+        g.arc(x, y, r, 0, 7);
+        g.fillStyle = step == null ? COLORS.ink : COLORS.scale[step];
+        g.fill();
+        g.strokeStyle = missing ? COLORS.bad : COLORS.sea;
+        g.lineWidth = missing ? 3 : 2;
+        g.stroke();
+      }
+      if (n.id !== M.selected) return;
+      g.beginPath();
+      g.arc(x, y, r + (n.type === 'W' ? 11 : 8), 0, 7);
+      g.strokeStyle = COLORS.ink;
+      g.lineWidth = 1.5;
+      g.setLineDash([3, 3]);
+      g.stroke();
+      g.setLineDash([]);
+    }
+    // a small padlock: this one was decided by the user
+    function lock(x, y) {
+      g.beginPath();
+      g.arc(x, y - 2, 2.4, Math.PI, 0);
+      g.strokeStyle = COLORS.ink;
+      g.lineWidth = 1.4;
+      g.stroke();
+      g.fillStyle = COLORS.ink;
+      g.fillRect(x - 3.4, y - 2, 6.8, 5);
+    }
+    function drawLabels() {
       // open sites and sources first, then customers where there is room
       const boxes = [];
-      g.font = '500 11.5px "IBM Plex Sans", system-ui, sans-serif';
       g.textBaseline = 'middle';
-      const rank = n =>
-        n.id === M.selected || (M.hover && M.hover.id === n.id)
-          ? 0
-          : n.type === 'W'
-            ? M.plan && M.plan.sites && M.plan.sites[n.id] && M.plan.sites[n.id].open
-              ? 1
-              : 3
-            : n.type === 'S'
-              ? 2
-              : 4;
-      for (const n of [...M.nodes].sort((a, b) => rank(a) - rank(b) || (b.size || 0) - (a.size || 0))) {
-        if (n.type === 'C' && rank(n) && M.view.scale < 22) continue;
-        const text = n.type === 'C' ? n.id : short(n.id),
-          w = g.measureText(text).width,
-          x = X(n.lon),
-          y = Y(n.lat),
-          gap = radius(n) + (n.id === M.selected ? 11 : 5);
+      g.lineJoin = 'round';
+      const isOpen = n => M.plan && M.plan.sites && M.plan.sites[n.id] && M.plan.sites[n.id].open;
+      const rank = n => {
+        if (n.id === M.selected || (M.hover && M.hover.id === n.id)) return 0;
+        return n.ghost ? 0.5 : n.type === 'W' ? (isOpen(n) ? 1 : 3) : n.type === 'S' ? 2 : 4;
+      };
+      const list = [...M.ghosts.map(n => ({ ...n, ghost: true })), ...M.nodes];
+      for (const n of list.sort((a, b) => rank(a) - rank(b) || (b.size || 0) - (a.size || 0))) {
+        const x = X(n.lon);
+        const y = Y(n.lat);
+        if (n.type === 'C' && rank(n) && M.view.scale < 24) continue;
         if (x < -20 || y < -20 || x > W + 20 || y > H + 20) continue;
-        const spot = [
+        const strong = n.type === 'W' && isOpen(n);
+        g.font = `${strong ? 600 : 500} ${strong ? 12.5 : 11.5}px ${FONT}`;
+        const text = n.type === 'C' ? n.id : short(n.id);
+        const w = g.measureText(text).width;
+        const gap = radius(n) + (n.id === M.selected ? 13 : strong ? 10 : 5);
+        const spots = [
           [x + gap, y],
           [x - gap - w, y],
           [x - w / 2, y - gap - 6],
           [x - w / 2, y + gap + 7],
-        ]
-          .map(([a, b]) => [a - 2, b - 7, w + 4, 14])
-          .find(
-            b =>
-              b[0] > 2 &&
-              b[0] + b[2] < W - 2 &&
-              !boxes.some(o => b[0] < o[0] + o[2] && b[0] + b[2] > o[0] && b[1] < o[1] + o[3] && b[1] + b[3] > o[1]),
-          );
+        ].map(([a, b]) => [a - 2, b - 7, w + 4, 14]);
+        const clear = b =>
+          !boxes.some(o => b[0] < o[0] + o[2] && b[0] + b[2] > o[0] && b[1] < o[1] + o[3] && b[1] + b[3] > o[1]);
+        const spot = spots.find(b => b[0] > 2 && b[0] + b[2] < W - 2 && clear(b));
         if (!spot) continue;
         boxes.push(spot);
-        g.lineWidth = 3;
-        g.strokeStyle = 'rgba(14,15,17,.85)';
-        g.lineJoin = 'round';
-        g.strokeText(text, spot[0] + 2, y === spot[1] + 7 ? y : spot[1] + 7);
-        g.fillStyle = n.type === 'C' ? '#b5b4b0' : COLORS.ink;
+        g.lineWidth = 3.5;
+        g.strokeStyle = 'rgba(11,13,16,.88)';
+        g.strokeText(text, spot[0] + 2, spot[1] + 7);
+        g.fillStyle = n.type === 'C' ? '#b5b4b0' : n.type === 'W' && !strong && !n.ghost ? '#a5a49f' : COLORS.ink;
         g.fillText(text, spot[0] + 2, spot[1] + 7);
       }
     }
     const schedule = () => {
-        if (!raf) raf = requestAnimationFrame(paint);
-      },
-      draw = () => {
-        schedule();
-      };
+      if (!frame) frame = requestAnimationFrame(paint);
+    };
+    const draw = schedule;
 
     /* ---------------- data ---------------- */
     function setNodes(nodes, blocked) {
       M.nodes = nodes;
+      M.at = Object.fromEntries(nodes.map(n => [n.id, n]));
       M.blocked = blocked || [];
       draw();
     }
@@ -321,12 +491,12 @@ const NetworkMap = (() => {
       M.plan = plan;
       const flows = new Map();
       for (const l of (plan && plan.lanes) || []) {
-        const k = l.from + '|' + l.to,
-          f = flows.get(k) || { key: k, from: l.from, to: l.to, kind: l.kind, qty: 0 };
+        const key = l.from + '|' + l.to;
+        const f = flows.get(key) || { key, from: l.from, to: l.to, kind: l.kind, qty: 0 };
         f.qty += l.qty;
-        flows.set(k, f);
+        flows.set(key, f);
       }
-      const most = Math.max(1, ...[...flows.values()].map(f => f.qty)) || 1;
+      const most = Math.max(1, ...[...flows.values()].map(f => f.qty));
       for (const l of M.lanes.values()) l.goal = 0;
       for (const f of flows.values()) {
         const old = M.lanes.get(f.key);
@@ -341,63 +511,54 @@ const NetworkMap = (() => {
       return [e.clientX - r.left, e.clientY - r.top];
     };
     function nodeAt(px, py, reach) {
-      let best = null,
-        d0 = Infinity;
+      let best = null;
+      let near = Infinity;
       for (const n of M.nodes) {
-        const d = Math.hypot(X(n.lon) - px, Y(n.lat) - py) - radius(n) - (n.type === 'C' ? 0 : 3);
-        if (d < reach && d < d0) {
-          d0 = d;
-          best = n;
-        }
+        const d = Math.hypot(X(n.lon) - px, Y(n.lat) - py) - radius(n) - (n.type === 'C' ? 0 : 4);
+        if (d < reach && d < near) [near, best] = [d, n];
       }
       return best;
     }
     function laneAt(px, py) {
-      const at = Object.fromEntries(M.nodes.map(n => [n.id, n]));
-      let best = null,
-        d0 = 6;
+      let best = null;
+      let near = 6;
       for (const l of M.lanes.values()) {
-        const a = at[l.from],
-          b = at[l.to];
-        if (!a || !b || !l.goal) continue;
-        const ax = X(a.lon),
-          ay = Y(a.lat),
-          dx = X(b.lon) - ax,
-          dy = Y(b.lat) - ay,
-          t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1))),
-          d = Math.hypot(px - ax - t * dx, py - ay - t * dy);
-        if (d < d0) {
-          d0 = d;
-          best = l;
+        const p = l.goal && path(l);
+        if (!p) continue;
+        for (let t = 0.04; t < 1; t += 0.04) {
+          const d = Math.hypot(along(t, p[0], p[2], p[4]) - px, along(t, p[1], p[3], p[5]) - py);
+          if (d < near) [near, best] = [d, l];
         }
       }
       return best;
     }
     const pointers = new Map();
-    let drag = null,
-      pinch = 0;
+    let drag = null;
+    let pinch = 0;
+    const spread = () => {
+      const [a, b] = [...pointers.values()];
+      return [Math.hypot(a[0] - b[0], a[1] - b[1]), (a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    };
     canvas.addEventListener('pointerdown', e => {
       if (e.button) return;
       canvas.setPointerCapture(e.pointerId);
       const [x, y] = point(e);
       pointers.set(e.pointerId, [x, y]);
       if (pointers.size === 2) {
-        const [a, b] = [...pointers.values()];
-        pinch = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        pinch = spread()[0];
         if (drag && drag.moved && drag.node) on.drop(drag.node.id);
         drag = null;
         return;
       }
-      const n = M.tool === 'move' ? nodeAt(x, y, e.pointerType === 'touch' ? 14 : 5) : null;
-      drag = { x, y, node: n, view: { ...M.view }, moved: false };
+      const node = M.tool === 'move' && !M.live ? nodeAt(x, y, e.pointerType === 'touch' ? 14 : 5) : null;
+      drag = { x, y, node, view: { ...M.view }, moved: false };
     });
     canvas.addEventListener('pointermove', e => {
       const [x, y] = point(e);
       if (pointers.has(e.pointerId)) pointers.set(e.pointerId, [x, y]);
       if (pointers.size === 2 && pinch) {
-        const [a, b] = [...pointers.values()],
-          d = Math.hypot(a[0] - b[0], a[1] - b[1]);
-        zoom(d / pinch, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+        const [d, mx, my] = spread();
+        zoom(d / pinch, mx, my);
         pinch = d;
         return;
       }
@@ -405,11 +566,12 @@ const NetworkMap = (() => {
         if (!drag.moved && Math.hypot(x - drag.x, y - drag.y) < 4) return;
         drag.moved = true;
         on.hover(null);
+        canvas.style.cursor = 'grabbing';
         if (drag.node) {
           const p = place(x, y);
           on.drag(drag.node.id, p.lat, p.lon);
-          canvas.style.cursor = 'grabbing';
         } else {
+          M.fitted = false;
           M.view.lon = drag.view.lon - (x - drag.x) / M.view.scale;
           M.view.y = drag.view.y + (y - drag.y) / M.view.scale;
           draw();
@@ -417,11 +579,11 @@ const NetworkMap = (() => {
         return;
       }
       if (e.pointerType === 'touch') return;
-      const n = nodeAt(x, y, 5),
-        l = n ? null : laneAt(x, y),
-        was = M.hover;
+      const n = nodeAt(x, y, 5);
+      const l = n ? null : laneAt(x, y);
+      const was = M.hover;
       M.hover = n || l;
-      canvas.style.cursor = M.tool !== 'move' ? 'copy' : n ? 'grab' : l ? 'pointer' : 'default';
+      canvas.style.cursor = M.tool !== 'move' ? 'copy' : n && !M.live ? 'grab' : n || l ? 'pointer' : 'default';
       on.hover(n ? { node: n } : l ? { lane: l } : null, x, y);
       if (was !== M.hover) draw();
     });
@@ -432,6 +594,7 @@ const NetworkMap = (() => {
       if (!drag) return;
       const d = drag;
       drag = null;
+      canvas.style.cursor = 'default';
       if (d.moved) {
         if (d.node) on.drop(d.node.id);
         return;
@@ -442,47 +605,47 @@ const NetworkMap = (() => {
         on.add(M.tool, p.lat, p.lon);
         return;
       }
-      const l = d.node ? null : laneAt(x, y);
-      on.select(d.node ? d.node.id : l ? l.key : null, l);
+      const n = d.node || nodeAt(x, y, e.pointerType === 'touch' ? 14 : 5);
+      const l = n ? null : laneAt(x, y);
+      on.select(n ? n.id : l ? l.key : null);
     };
     canvas.addEventListener('pointerup', up);
     canvas.addEventListener('pointercancel', up);
     canvas.addEventListener('pointerleave', () => {
-      if (!drag) {
-        M.hover = null;
-        on.hover(null);
-        draw();
-      }
+      if (drag) return;
+      M.hover = null;
+      on.hover(null);
+      draw();
     });
     canvas.addEventListener(
       'wheel',
       e => {
-        if (!e.ctrlKey && !e.metaKey) return;
         e.preventDefault();
-        zoom(Math.exp(-e.deltaY * 0.004), ...point(e));
+        zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0016)), ...point(e));
       },
       { passive: false },
     );
     const resize = () => {
-      const w = canvas.clientWidth,
-        h = canvas.clientHeight;
-      if (!w || (w === W && h === H)) return;
-      const first = !W,
-        ratio = Math.min(2, devicePixelRatio || 1);
-      W = w;
-      H = h;
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      if (!w || !h || (w === W && h === H)) return;
+      const first = !W;
+      const ratio = Math.min(2, devicePixelRatio || 1);
+      [W, H] = [w, h];
       canvas.width = Math.round(w * ratio);
       canvas.height = Math.round(h * ratio);
-      if (first) fit();
-      else draw();
+      if (first || M.fitted) fit();
+      if (first) return;
+      paint(performance.now()); // at once, so a resize never shows an empty map
     };
     new ResizeObserver(resize).observe(canvas);
     resize();
-    new IntersectionObserver(es => {
-      visible = es[0].isIntersecting;
+    new IntersectionObserver(entries => {
+      visible = entries[0].isIntersecting;
       if (visible) draw();
     }).observe(canvas);
     document.addEventListener('visibilitychange', draw);
+    if (document.fonts) document.fonts.ready.then(draw);
 
     return {
       setNodes,
@@ -490,26 +653,37 @@ const NetworkMap = (() => {
       fit,
       zoom,
       draw,
-      select: id => {
+      select(id) {
         M.selected = id;
         draw();
       },
-      tool: t => {
+      tool(t) {
         M.tool = t;
         canvas.style.cursor = t === 'move' ? 'default' : 'copy';
       },
-      motion: v => {
-        if (v != null) {
-          M.motion = v;
-          draw();
-        }
+      motion(v) {
+        if (v != null) M.motion = v;
+        draw();
         return M.motion;
       },
-      screen: id => {
-        const n = M.nodes.find(x => x.id === id);
+      ghosts(list) {
+        M.ghosts = (list || []).map(n => ({ ...n, id: n.name, type: 'W' }));
+        draw();
+      },
+      paint(p) {
+        M.paint = p;
+        draw();
+      },
+      live(state) {
+        M.live = state;
+        draw();
+      },
+      screen(id) {
+        const n = M.at[id];
         return n && [X(n.lon), Y(n.lat)];
       },
     };
   }
-  return { create, countryAt, COLORS, short };
+  return { create, preview, countryAt, COLORS, short };
 })();
+if (typeof module !== 'undefined') module.exports = NetworkMap;

@@ -1,0 +1,498 @@
+// The map on the page: dragging, adding and removing places, the panel that edits the selected one, and the legend.
+APP.place = (() => {
+  const { $, S, change, net, node, facility, ofType, demandOf, modeOf, unit, short, sum, shown } = APP;
+  const { escape, number, money, MONTHS, percent } = CHARTS;
+  const COLORS = NetworkMap.COLORS;
+
+  /* ---------------- adding, removing, renaming ---------------- */
+  function uniqueName(name) {
+    let id = name;
+    for (let i = 2; node(id); i++) id = `${name} ${i}`;
+    return id;
+  }
+  const middle = list => [...list].sort((a, b) => a - b)[list.length >> 1];
+  function nameFor(type, lat, lon) {
+    const near = SAMPLES.CITIES.map(c => ({ c, d: MODEL.straight(c, { lat, lon }) })).sort((a, b) => a.d - b.d)[0];
+    const at = `${number(Math.abs(lat), 1)}${lat < 0 ? 'S' : 'N'} ${number(Math.abs(lon), 1)}${lon < 0 ? 'W' : 'E'}`;
+    const name = near.d < 90 ? near.c.name : near.d < 420 ? 'near ' + near.c.name : at;
+    return { id: uniqueName({ W: 'DC ', S: 'Plant ', C: '' }[type] + name), city: near.d < 90 ? near.c : null };
+  }
+  function add(type, lat, lon) {
+    const { id, city } = nameFor(type, lat, lon);
+    const nearest = [...net().nodes].sort(
+      (a, b) => MODEL.straight(a, { lat, lon }) - MODEL.straight(b, { lat, lon }),
+    )[0];
+    const country = NetworkMap.countryAt(APP.BASEMAP, lat, lon) || (nearest ? nearest.country : '');
+    change(`Added ${id}`, s => {
+      const { net } = s;
+      net.nodes.push({ id, type, country, lat, lon });
+      if (type === 'W') {
+        const sites = net.facilities;
+        net.facilities.push(
+          SAMPLES.newSite(id, 0, middle(sites.map(f => +f.capacity)), middle(sites.map(f => +f.fixed_cost))),
+        );
+      }
+      if (type === 'C') {
+        const others = ofType('C')
+          .filter(n => n.id !== id)
+          .map(n => demandOf(n.id));
+        const perPerson =
+          sum(net.demand, d => d.qty) /
+          Math.max(
+            1,
+            sum(ofType('C'), n => (SAMPLES.CITIES.find(c => c.name === n.id) || { pop: 0 }).pop),
+          );
+        const typical = middle(others) || 10000;
+        const size = city && others.length ? Math.max(100, Math.round((city.pop * perPerson) / 100) * 100) : typical;
+        net.demand.push(...SAMPLES.newDemand(id, Number.isFinite(size) ? size : typical, net.products));
+      }
+      if (type === 'S')
+        for (const p of net.products) {
+          const prices = net.supply
+            .filter(x => x.product === p.id && x.purchase_price != null)
+            .map(x => +x.purchase_price);
+          const wanted =
+            sum(
+              net.demand.filter(d => d.product === p.id),
+              d => d.qty,
+            ) || 100000;
+          net.supply.push({
+            supplier: id,
+            product: p.id,
+            qty: Math.max(100, Math.round(wanted / 200) * 100),
+            purchase_price: Math.round(prices.length ? sum(prices) / prices.length : (+p.value || 0) * 0.9),
+          });
+        }
+    });
+    setTool('move');
+    select(id);
+  }
+  function remove(id) {
+    change(
+      `Removed ${id}`,
+      s => {
+        const n = s.net;
+        n.nodes = n.nodes.filter(x => x.id !== id);
+        n.facilities = n.facilities.filter(x => x.id !== id);
+        n.demand = n.demand.filter(x => x.customer !== id);
+        n.supply = n.supply.filter(x => x.supplier !== id);
+        for (const k of ['sizes', 'rates', 'sources', 'current'])
+          if (n[k]) n[k] = n[k].filter(r => ![r.site, r.from, r.to, r.id, r.customer].includes(id));
+        s.blocked = s.blocked.filter(b => !b.split('|').includes(id));
+        s.events = s.events.filter(e => e.target !== id);
+        delete s.sites[id];
+      },
+      { panels: true },
+    );
+    select(null);
+  }
+  function rename(id, to) {
+    to = to.trim().replace(/\|/g, '/');
+    if (!to || to === id || node(to)) return renderInspector();
+    change(
+      `Renamed ${id} to ${to}`,
+      s => {
+        const swap = (rows, ...keys) => (rows || []).forEach(r => keys.forEach(k => r[k] === id && (r[k] = to)));
+        const n = s.net;
+        swap(n.nodes, 'id');
+        swap(n.facilities, 'id');
+        swap(n.demand, 'customer');
+        swap(n.supply, 'supplier');
+        swap(n.sizes, 'site');
+        swap(n.rates, 'from', 'to');
+        swap(n.sources, 'id');
+        swap(n.current, 'customer', 'site');
+        swap(s.events, 'target');
+        s.blocked = s.blocked.map(b =>
+          b
+            .split('|')
+            .map(x => (x === id ? to : x))
+            .join('|'),
+        );
+        if (s.sites[id]) {
+          s.sites[to] = s.sites[id];
+          delete s.sites[id];
+        }
+      },
+      { panels: true },
+    );
+    select(to);
+  }
+  const MODE_TEXT = {
+    auto: id => `${short(id)} is up to the model again`,
+    open: id => `Kept ${short(id)} open`,
+    closed: id => `Closed ${short(id)}`,
+  };
+  const setMode = (id, mode) =>
+    change(MODE_TEXT[mode](id), s => {
+      if (mode === 'auto') delete s.sites[id];
+      else s.sites[id] = mode;
+    });
+  function setDemand(id, total) {
+    const rows = net().demand.filter(d => d.customer === id);
+    const now = sum(rows, d => d.qty);
+    if (now > 0) return rows.forEach(d => (d.qty = Math.round((d.qty * total) / now)));
+    for (const n of SAMPLES.newDemand(id, total, net().products)) {
+      const row = rows.find(d => d.product === n.product);
+      if (row) row.qty = n.qty;
+      else net().demand.push(n);
+    }
+  }
+  const toggleLane = key => {
+    const closed = S.scenario.blocked.includes(key);
+    const name = key.split('|').map(short).join(' to ');
+    change(`${closed ? 'Reopened' : 'Closed'} the lane ${name}`, s => {
+      s.blocked = closed ? s.blocked.filter(b => b !== key) : [...s.blocked, key];
+    });
+  };
+
+  /* ---------------- the map itself ---------------- */
+  const map = NetworkMap.create($('#map'), APP.BASEMAP, {
+    drag(id, lat, lon) {
+      const move = () => Object.assign(node(id), { lat, lon });
+      change(`Moved ${short(id)}`, move, { key: 'drag ' + id, quick: true });
+      APP.hold();
+    },
+    drop(id) {
+      const n = node(id);
+      if (!n) return;
+      const country = NetworkMap.countryAt(APP.BASEMAP, n.lat, n.lon);
+      if (country && n.type !== 'S') n.country = country;
+      APP.release(`Moved ${short(id)}`);
+      renderInspector();
+    },
+    add,
+    select: id => select(id),
+    hover(hit, x, y) {
+      const tip = $('#tip');
+      tip.hidden = !hit;
+      if (!hit) return;
+      tip.innerHTML = hit.node
+        ? `<b>${escape(hit.node.id)}</b><br>${about(hit.node)}`
+        : `<b>${escape(short(hit.lane.from))} to ${escape(short(hit.lane.to))}</b><br>${aboutLane(hit.lane.key)}`;
+      const box = $('#map');
+      tip.style.left = Math.min(x + 14, box.clientWidth - tip.offsetWidth - 6) + 'px';
+      tip.style.top = Math.min(y + 14, box.clientHeight - tip.offsetHeight - 6) + 'px';
+    },
+  });
+  const span = () => (S.month ? `in ${MONTHS[S.month - 1]}` : 'a year');
+  function sync() {
+    const most = Math.max(1, ...ofType('C').map(n => demandOf(n.id)));
+    const now = e => (S.month ? S.month >= e.from && S.month <= e.to : MODEL.allYear(e));
+    const down = new Set(
+      S.scenario.events.filter(e => e.on !== false && e.kind === 'outage' && e.size >= 99 && now(e)).map(e => e.target),
+    );
+    const nodes = net().nodes.map(n => ({
+      ...n,
+      size: n.type === 'C' ? demandOf(n.id) / most : 0,
+      locked: n.type !== 'C' && modeOf(n.id) !== 'auto',
+      down: down.has(n.id),
+    }));
+    map.setNodes(nodes, S.scenario.blocked);
+  }
+
+  /* ---------------- coloring the customers ---------------- */
+  const DAY_STEPS = ['up to 1 day', '1 to 2', '2 to 3', '3 to 4', 'over 4 days'];
+  function paint() {
+    const by = $('#paint').value;
+    const p = shown();
+    if (!by || !p) {
+      map.paint(null);
+      return null;
+    }
+    if (by === 'days') {
+      const of = {};
+      for (const [id, c] of Object.entries(p.customers))
+        if (c.days != null) of[id] = Math.min(4, Math.max(0, Math.ceil(c.days - 1e-9) - 1));
+      map.paint({ of });
+      return DAY_STEPS;
+    }
+    const rows = ANALYSIS.costToServe(p);
+    const sorted = rows.map(r => r.each).sort((a, b) => a - b);
+    const cut = [0.2, 0.4, 0.6, 0.8].map(q => sorted[Math.floor(q * sorted.length)]);
+    map.paint({ of: Object.fromEntries(rows.map(r => [r.id, cut.filter(c => r.each >= c).length])) });
+    return [`under ${money(cut[0])}`, money(cut[0]), money(cut[1]), money(cut[2]), `over ${money(cut[3])} a unit`];
+  }
+  $('#paint').addEventListener('change', () => renderLegend());
+  function renderLegend() {
+    const steps = paint();
+    const mark = body => `<svg viewBox="0 0 16 16" width="15" height="15">${body}</svg>`;
+    const house = (fill, line) =>
+      mark(`<path d="M8 2l6 4.6V14H2V6.6z" fill="${fill}" stroke="${line}" stroke-width="1.4"/>`);
+    const direct = ready() && S.plan.direct > 0;
+    const items = [
+      [house(COLORS.out, '#dcebfd'), 'Site running, ring shows how full'],
+      [house('none', COLORS.muted), 'Site not used'],
+      [mark(`<path d="M8 2l6 11H2z" fill="${COLORS.in}"/>`), 'Source'],
+      ...(steps ? [] : [[mark(`<circle cx="8" cy="8" r="4.5" fill="${COLORS.ink}"/>`), 'Customer']]),
+      [mark(`<path d="M0 8h16" stroke="${COLORS.in}" stroke-width="3"/>`), 'Into sites'],
+      [mark(`<path d="M0 8h16" stroke="${COLORS.out}" stroke-width="3"/>`), 'To customers'],
+      ...(direct
+        ? [[mark(`<path d="M0 8h16" stroke="${COLORS.direct}" stroke-width="3"/>`), 'Straight from the source']]
+        : []),
+      ...(steps || []).map((text, i) => [mark(`<circle cx="8" cy="8" r="5" fill="${COLORS.scale[i]}"/>`), text]),
+    ];
+    $('#legend').innerHTML = items.map(([i, t]) => `<span>${i}${escape(t)}</span>`).join('');
+  }
+  const ready = APP.ready;
+
+  /* ---------------- what to say about a place or a lane ---------------- */
+  function about(n) {
+    const live = APP.live && APP.live.about(n);
+    if (live) return live;
+    const p = shown();
+    const u = escape(unit());
+    if (n.type === 'C') {
+      const c = p && p.customers[n.id];
+      if (!c) return `${number(demandOf(n.id))} ${u} a year`;
+      const from = c.from.length
+        ? `From ${c.from.map(short).map(escape).join(' and ')}, ${number(c.days, 1)} days`
+        : 'Not served';
+      const missing = c.served < c.demand * 0.999 ? `<br>${number(c.demand - c.served)} not delivered` : '';
+      return `${number(c.demand)} ${u} ${span()}<br>${from}${missing}`;
+    }
+    if (n.type === 'S') {
+      const out = p
+        ? sum(
+            p.lanes.filter(l => l.from === n.id),
+            l => l.qty,
+          )
+        : 0;
+      const can = sum(
+        net().supply.filter(s => s.supplier === n.id),
+        s => s.qty,
+      );
+      return `Ships ${number(out)} ${u} ${span()}${S.month ? '' : ` of ${number(can)} available`}`;
+    }
+    const s = p && p.sites[n.id];
+    if (!s) return '';
+    if (s.offline) return 'Down because of an event';
+    if (s.open) {
+      const size = s.size === 'as listed' ? '' : `<br>Size: ${escape(s.size)}, ${number(s.capacity)} a year`;
+      return `Handles ${number(s.units)} ${u} ${span()}, ${percent(s.used)} full<br>Serves ${s.customers} customer${s.customers === 1 ? '' : 's'}${size}`;
+    }
+    if (modeOf(n.id) === 'closed') return 'Closed by you';
+    return S.scenario.scope === 'fewer' && !s.existing
+      ? 'New sites are not allowed in this setup'
+      : 'Not used: the plan is better without it';
+  }
+  function aboutLane(key) {
+    const p = shown();
+    const rows = p ? p.lanes.filter(l => l.from + '|' + l.to === key) : [];
+    if (!rows.length) return S.scenario.blocked.includes(key) ? 'Closed by you' : 'Not used in this plan';
+    const q = sum(rows, l => l.qty);
+    const modes = [...new Set(rows.map(l => l.mode))].map(escape).join(' and ');
+    const each = sum(rows, l => l.qty * l.freight) / q;
+    return `${number(q)} ${escape(unit())} ${span()} by ${modes}<br>${number(rows[0].km)} km, ${number(sum(rows, l => l.qty * l.days) / q, 1)} days, $${number(each, each < 10 ? 2 : 0)} freight each`;
+  }
+
+  /* ---------------- selecting and editing ---------------- */
+  function select(id) {
+    S.selected = id;
+    map.select(id);
+    renderInspector();
+    const at = id && map.screen(id);
+    $('#inspector').classList.toggle('left', !!at && at[0] > $('#map').clientWidth - 330);
+  }
+  const HINTS = {
+    W: 'Click the map to add a site',
+    C: 'Click the map to add a customer',
+    S: 'Click the map to add a source',
+  };
+  function setTool(tool) {
+    map.tool(tool);
+    for (const b of document.querySelectorAll('#tools button')) b.setAttribute('aria-pressed', b.dataset.tool === tool);
+    $('#toolHint').hidden = tool === 'move';
+    $('#toolHint').textContent = HINTS[tool] || '';
+  }
+
+  const CLOSE = '<button class="x" data-do="close" aria-label="Close">×</button>';
+  const field = (name, value, label, step = 1) =>
+    `<label for="i-${name}">${label}</label><input type="number" id="i-${name}" data-field="${name}" value="${value ?? 0}" min="0" step="${step}">`;
+  const choice = (id, names) =>
+    `<div class="seg" role="group" aria-label="Status">${Object.entries(names)
+      .map(([v, t]) => `<button data-mode="${v}" aria-pressed="${modeOf(id) === v}">${t}</button>`)
+      .join('')}</div>`;
+  function renderInspector() {
+    const box = $('#inspector');
+    const id = S.selected;
+    box.hidden = !id;
+    if (!id) return;
+    const n = node(id);
+    if (!n) return renderLane(id);
+    const head = `<header><input type="text" data-do="rename" value="${escape(id)}" aria-label="Name">${CLOSE}</header><p data-live></p>`;
+    const foot = extra =>
+      `<div class="actions">${extra}<button class="btn small" data-do="remove">Remove</button></div>`;
+    if (APP.live && APP.live.on()) {
+      box.innerHTML = `<header><b>${escape(id)}</b>${CLOSE}</header><p data-live></p>${n.type === 'C' ? '' : `<div class="actions"><button class="btn small" data-do="disturb">${APP.live.isBroken(id) ? 'Bring it back' : 'Take it down now'}</button></div>`}`;
+      return liveInspector();
+    }
+    if (n.type === 'W') {
+      const f = facility(id);
+      const oneOff = +f.existing
+        ? field('close_cost', f.close_cost, 'Cost to close ($)', 50000)
+        : field('open_cost', f.open_cost, 'Cost to open ($)', 50000);
+      box.innerHTML =
+        head +
+        choice(id, { auto: 'Model decides', open: 'Keep open', closed: 'Close' }) +
+        `<div class="grid2">${field('capacity', f.capacity, 'Capacity a year', 5000)}${field('fixed_cost', f.fixed_cost, 'Running cost a year ($)', 50000)}${oneOff}${field('handling_cost', f.handling_cost, 'Handling per unit ($)', 0.1)}
+        <label for="i-existing">Runs today</label><input type="checkbox" id="i-existing" data-field="existing" ${+f.existing ? 'checked' : ''}></div>` +
+        foot('<button class="btn small" data-do="outage">Take it down</button>');
+    } else if (n.type === 'C') {
+      const q = demandOf(id);
+      const top = Math.max(q * 3, 1000);
+      box.innerHTML =
+        head +
+        `<label class="control">Demand a year<output data-out>${number(q)}</output><input type="range" data-do="demand" min="0" max="${top}" step="${Math.max(1, Math.round(top / 200))}" value="${q}"></label>
+        <div class="grid2"><label for="i-days">Promised within (days, 0 = none)</label><input type="number" id="i-days" data-node="max_days" min="0" step="0.5" value="${n.max_days || 0}">
+        <label for="i-orders">Deliveries a week (0 = usual)</label><input type="number" id="i-orders" data-node="orders_per_week" min="0" step="1" value="${n.orders_per_week || 0}"></div>` +
+        foot('<button class="btn small" data-do="storm">Storm here</button>');
+    } else {
+      const terms = (net().sources || []).find(s => s.id === id) || {};
+      const rows = net().products.map((p, i) => {
+        const s = net().supply.find(x => x.supplier === id && x.product === p.id) || {};
+        const input = (key, label, step, value) =>
+          `<label for="i-${key}${i}">${escape(p.id)} ${label}</label><input type="number" id="i-${key}${i}" data-supply="${key}" data-product="${escape(p.id)}" min="0" step="${step}" value="${value}">`;
+        return (
+          input('qty', 'a year', 1000, s.qty || 0) +
+          input('purchase_price', 'price ($)', 5, s.purchase_price ?? p.value ?? 0)
+        );
+      });
+      box.innerHTML =
+        head +
+        choice(id, { auto: 'Model decides', open: 'Always buy', closed: 'Do not use' }) +
+        `<div class="grid2">${rows.join('')}
+        <label for="i-contract">Contract cost a year ($)</label><input type="number" id="i-contract" data-terms="fixed_cost" min="0" step="50000" value="${terms.fixed_cost || 0}">
+        <label for="i-least">Least we must take (%)</label><input type="number" id="i-least" data-terms="min_share" min="0" max="100" step="5" value="${terms.min_share || 0}">
+        <label for="i-country">Goods come from (country)</label><input type="text" id="i-country" data-do="country" maxlength="20" value="${escape(n.country)}"></div>` +
+        foot('<button class="btn small" data-do="outage">Take it down</button>');
+    }
+    liveInspector();
+  }
+  function renderLane(id) {
+    const [a, b] = id.split('|');
+    if (!node(a) || !node(b)) return select(null);
+    const closed = S.scenario.blocked.includes(id);
+    $('#inspector').innerHTML =
+      `<header><b>${escape(short(a))} to ${escape(short(b))}</b>${CLOSE}</header><p data-live></p><div class="actions"><button class="btn small" data-do="lane">${closed ? 'Reopen this lane' : 'Close this lane'}</button></div>`;
+    liveInspector();
+  }
+  function liveInspector() {
+    const p = $('#inspector [data-live]');
+    if (!p || !S.selected) return;
+    const n = node(S.selected);
+    p.innerHTML = n ? about(n) : aboutLane(S.selected);
+  }
+
+  $('#inspector').addEventListener('click', e => {
+    const b = e.target.closest('button');
+    const id = S.selected;
+    if (!b || !id) return;
+    if (b.dataset.mode) {
+      setMode(id, b.dataset.mode);
+      return renderInspector();
+    }
+    const act = b.dataset.do;
+    if (act === 'close') select(null);
+    if (act === 'remove') remove(id);
+    if (act === 'lane') toggleLane(id);
+    if (act === 'outage' || act === 'storm') APP.panels.addEvent(act, id);
+    if (act === 'disturb') APP.live.disturb(id);
+    if (act === 'lane' || act === 'disturb') renderInspector();
+  });
+  $('#inspector').addEventListener('input', e => {
+    if (e.target.dataset.do !== 'demand') return;
+    const v = +e.target.value;
+    const id = S.selected;
+    $('#inspector [data-out]').textContent = number(v);
+    change(`${id} demand set to ${number(v)}`, () => setDemand(id, v), { key: 'demand ' + id });
+  });
+  $('#inspector').addEventListener('change', e => {
+    const t = e.target;
+    const id = S.selected;
+    const v = Math.max(0, +t.value || 0);
+    if (t.dataset.do === 'rename') return rename(id, t.value);
+    if (t.dataset.do === 'country') {
+      const country = t.value.trim();
+      return change(
+        `${short(id)} now ships from ${country || 'an unnamed country'}`,
+        () => (node(id).country = country),
+        { panels: true },
+      );
+    }
+    if (t.dataset.field === 'existing') {
+      change(
+        `${short(id)} ${t.checked ? 'runs' : 'does not run'} today`,
+        () => (facility(id).existing = t.checked ? 1 : 0),
+      );
+      return renderInspector();
+    }
+    if (t.dataset.field) change(`Changed ${short(id)}`, () => (facility(id)[t.dataset.field] = v));
+    if (t.dataset.node) change(`Changed ${short(id)}`, () => (node(id)[t.dataset.node] = v || undefined));
+    if (t.dataset.terms)
+      change(`Changed the contract with ${short(id)}`, s => {
+        const list = (s.net.sources ||= []);
+        let row = list.find(x => x.id === id);
+        if (!row) list.push((row = { id, fixed_cost: 0, min_share: 0 }));
+        row[t.dataset.terms] = v;
+      });
+    if (t.dataset.supply)
+      change(`Changed ${short(id)}`, s => {
+        const product = t.dataset.product;
+        let row = s.net.supply.find(x => x.supplier === id && x.product === product);
+        if (!row) {
+          const price = +s.net.products.find(p => p.id === product).value || 0;
+          s.net.supply.push((row = { supplier: id, product, qty: 0, purchase_price: price }));
+        }
+        row[t.dataset.supply] = v;
+      });
+  });
+
+  /* ---------------- buttons around the map ---------------- */
+  $('#tools').addEventListener('click', e => {
+    const t = e.target.dataset.tool;
+    if (!t) return;
+    setTool(t);
+    if (t !== 'move') select(null);
+  });
+  $('#zoomIn').addEventListener('click', () => map.zoom(1.4));
+  $('#zoomOut').addEventListener('click', () => map.zoom(1 / 1.4));
+  $('#zoomFit').addEventListener('click', () => map.fit());
+  const motion = v => $('#flows').setAttribute('aria-pressed', map.motion(v));
+  $('#flows').addEventListener('click', () => motion(!map.motion()));
+  motion();
+
+  APP.on('scenario', sync);
+  APP.on('panels', renderInspector);
+  APP.on('load', () => {
+    map.select(null);
+    map.ghosts([]);
+    sync();
+    map.fit();
+  });
+  function refresh() {
+    map.setPlan(shown());
+    sync();
+    renderLegend();
+    liveInspector();
+  }
+  APP.on('plan', refresh);
+  APP.on('month', refresh);
+  setTool('move');
+
+  return {
+    map,
+    add,
+    addAt: add,
+    remove,
+    setMode,
+    setDemand,
+    toggleLane,
+    select,
+    setTool,
+    uniqueName,
+    renderInspector,
+    liveInspector,
+    span,
+  };
+})();
