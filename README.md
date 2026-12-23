@@ -20,6 +20,7 @@ New to it? Press **Show me around**. Nine short stops let you try each part on a
 | Where should new sites go? | The best spots anywhere on the map, tested against your own candidates |
 | When should we make each move? | A yearly plan with demand growth, inflation, investment and a limit on moves per year |
 | Own, automate or rent? | How to run each site, and from what volume each way pays |
+| Which orders share a truck? | The actual delivery rounds on the map, stop by stop, what they save, and the network planned with them |
 | Will it hold up? | 200 random futures, and what losing any site or source would cost |
 | What could change the answer? | Every assumption 20% lower and higher, and what sticking to the plan would then cost |
 | What do speed and carbon cost? | The price of each step towards faster or greener delivery |
@@ -83,6 +84,7 @@ npm test         # Node 20 or newer, no packages to install
 | `src/model.js` | The model: goals, events, costs, rules, the monthly run and the plain-language explanations |
 | `src/simplex.js` | Linear programs: a sparse revised simplex |
 | `src/solver.js` | Whole-number decisions on top of that: branch and bound with local search |
+| `src/rounds.js` | Delivery rounds: which customers share a truck, in which order |
 | `src/analysis.js` | New locations, random futures, knock-outs, sensitivity, trade-offs, the yearly plan, cost to serve |
 | `src/simulate.js` | The day-by-day run |
 | `src/template.js`, `src/validate.js`, `src/xlsx.js` | Your own data: tables, checks, Excel and CSV |

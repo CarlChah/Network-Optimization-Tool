@@ -49,6 +49,16 @@ APP.panels = (() => {
   const OPERATIONS = [
     ['deliveries', 'Deliveries per customer', 1, 7, 1, v => v + ' a week', 'Fewer, larger deliveries fill the trucks.'],
     ['fill', 'How full a full truck is', 50, 100, 5, v => v + '%'],
+    [
+      'stops',
+      'Customers one truck may visit',
+      1,
+      8,
+      1,
+      v => (v > 1 ? 'up to ' + v : 'one'),
+      'Trucks that are not full go on a round.',
+    ],
+    ['stopCharge', 'Charge for every extra stop', 0, 300, 10, v => '$' + number(v)],
     ['service', 'Weeks the safety stock covers', 0, 99, 1, v => off(v, v + '%', 'leave stock out')],
     ['variability', 'Weekly swing in demand', 0, 100, 5, v => v + '%'],
     ['holding', 'Yearly cost of holding stock', 0, 50, 1, v => v + '% of value'],

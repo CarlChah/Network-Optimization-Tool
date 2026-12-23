@@ -4,6 +4,7 @@
 // "each" is called with partial results, so the page can show progress.
 const ANALYSIS = (() => {
   const M = typeof MODEL !== 'undefined' ? MODEL : require('./model.js');
+  const TRUCKS = typeof ROUNDS !== 'undefined' ? ROUNDS : require('./rounds.js');
   const sum = (list, f = x => x) => list.reduce((total, x) => total + f(x), 0);
   const middle = list => [...list].sort((a, b) => a - b)[list.length >> 1];
   const copy = x => JSON.parse(JSON.stringify(x));
@@ -466,10 +467,12 @@ const ANALYSIS = (() => {
     };
     // what a set of sites costs to run in one year; opening and closing are charged when they happen, not spread
     const none = { years: 1e9, single: 0 };
+    let sharing; // which customers share a truck: the rounds of the first plan stand for all years
     const price = (sites, year, spare) =>
-      M.solve(withGoals(at(year), { ...none, ...spare }), { fixed: { sites }, rounds: 1 });
+      M.solve(withGoals(at(year), { ...none, ...spare }), { fixed: { sites, sharing }, rounds: 1 });
     const start = Object.fromEntries(net.facilities.filter(f => +f.existing).map(f => [f.id, null]));
     const first = M.solve(at(1), quick);
+    sharing = first.sharing;
     const last = M.solve(at(o.years), quick);
     if (!first.lanes || !last.lanes) return null;
 
@@ -711,6 +714,44 @@ const ANALYSIS = (() => {
     return result;
   }
 
+  /* ---------------- which orders share a truck? ---------------- */
+  // The best network for every number of customers a truck may visit, and the actual rounds for one of them.
+  function rounds(scenario, plan, most, each) {
+    const now = goal(scenario, 'stops');
+    const points = [];
+    let chosen = null;
+    let last = null;
+    const tries = [...new Set([1, 2, 3, 4, 6, 8, most, now])].sort((a, b) => a - b);
+    for (const n of tries) {
+      const s = withGoals(scenario, { stops: n });
+      // when no round is as long as it may be, allowing longer ones changes nothing
+      const settled = last && last.n > 1 && last.longest < last.n && n !== now;
+      const p = n === now ? plan : settled ? last.p : M.solve(s, quick);
+      if (!p.lanes) continue;
+      const trucks = TRUCKS.build(M.prepare(s), p);
+      points.push({
+        n,
+        cost: p.cost,
+        unmet: p.unmet,
+        shared: sum(trucks.list, r => r.stops.length),
+        sites: p.open.length,
+      });
+      last = { n, p, longest: Math.max(1, ...trucks.list.map(r => r.stops.length)) };
+      if (n === most) chosen = { ...trucks, plan: p };
+      if (each) each({ points }, points.length, tries.length);
+    }
+    if (!chosen) return null;
+    const single = points[0];
+    return {
+      now,
+      points,
+      ...chosen,
+      gain: single.cost - chosen.plan.cost,
+      opens: chosen.plan.open.filter(id => !plan.open.includes(id)),
+      closes: plan.open.filter(id => !chosen.plan.open.includes(id)),
+    };
+  }
+
   /* ---------------- run a site yourself, automate it, or rent the space? ---------------- */
   // What each way costs at every site the plan runs, and what the plan becomes when it may use all three.
   function ways(scenario, plan) {
@@ -808,6 +849,7 @@ const ANALYSIS = (() => {
     frontier,
     roadmap,
     ROADMAP,
+    rounds,
     ways,
     why,
     costToServe,

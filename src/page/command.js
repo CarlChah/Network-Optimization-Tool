@@ -103,6 +103,10 @@
     }
     if (/^(automate|automation|robots?)\b/.test(s))
       out.push(goal('automate', 1, 'Let the plan automate sites where it pays'));
+    if ((m = /(\d+)\s*(?:stops|customers|drops)\b/.exec(s)) && +m[1] >= 1 && +m[1] <= 8)
+      out.push(goal('stops', +m[1], +m[1] > 1 ? `Up to ${m[1]} customers per truck` : 'One customer per truck'));
+    if (/^(rounds?|routes?|routing|milk runs?|share trucks?)\b/.test(s))
+      out.push({ text: 'Which orders share a truck?', run: () => APP.questions.ask('rounds') });
     if (/^(rent|contract|3pl|outsource)\b/.test(s))
       out.push(goal('rent', 1, 'Let the plan rent contract space where it pays'));
     if (/\b(tariff|duty|duties)\b/.test(s)) {

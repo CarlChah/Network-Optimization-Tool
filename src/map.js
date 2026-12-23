@@ -179,6 +179,7 @@ const NetworkMap = (() => {
       plan: null,
       lanes: new Map(),
       blocked: [],
+      rounds: [], // trucks that visit several customers: { site, stops, on }
       ghosts: [], // suggested sites that are not part of the network yet
       paint: null, // { of: node id -> 0..4, names: [...] } colors customers by a value
       live: null, // { trucks, time, sites } while the live run is on
@@ -258,22 +259,25 @@ const NetworkMap = (() => {
       const focus =
         (M.hover && M.hover.id) || (M.selected && M.at[M.selected] && used.has(M.selected) ? M.selected : null);
       drawLanes(focus);
+      if (M.rounds.length) drawRounds();
       drawBlocked();
       if (M.live) drawTrucks(focus);
       const order = { C: 0, S: 1, W: 2 };
       for (const n of M.ghosts) drawGhost(n);
       for (const n of [...M.nodes].sort((a, b) => order[a.type] - order[b.type])) drawNode(n, focus);
       drawLabels();
+      if (M.rounds.length) drawStops();
       if (visible && !document.hidden && (easing || (M.motion && M.lanes.size && !M.live))) schedule();
     }
     function drawLanes(focus) {
       g.lineCap = 'round';
+      const toured = new Set(M.rounds.flatMap(r => r.stops.map(id => r.site + '|' + id)));
       const inFirst = (a, b) => (a.kind === 'in' ? 1 : 0) - (b.kind === 'in' ? 1 : 0);
       for (const l of [...M.lanes.values()].sort(inFirst)) {
-        const p = path(l);
+        const p = !toured.has(l.key) && path(l);
         if (!p) continue;
         const picked = M.selected === l.key || (M.hover && M.hover.key === l.key);
-        const dim = focus && l.from !== focus && l.to !== focus;
+        const dim = (focus && l.from !== focus && l.to !== focus) || M.rounds.length;
         const line = () => {
           g.beginPath();
           g.moveTo(p[0], p[1]);
@@ -295,6 +299,50 @@ const NetworkMap = (() => {
         g.setLineDash([]);
       }
       g.globalAlpha = 1;
+    }
+    // a round is drawn stop by stop; the picked one shows the order of its stops
+    function drawRounds() {
+      const any = M.rounds.some(r => r.on);
+      for (const r of [...M.rounds].sort((a, b) => !!a.on - !!b.on)) {
+        const stops = [r.site, ...r.stops].map(id => M.at[id]);
+        if (stops.some(n => !n)) continue;
+        const line = () => {
+          g.beginPath();
+          stops.forEach((n, i) => g[i ? 'lineTo' : 'moveTo'](X(n.lon), Y(n.lat)));
+          g.stroke();
+        };
+        g.lineJoin = 'round';
+        g.strokeStyle = r.on ? DASH.out : COLORS.out;
+        g.lineWidth = r.on ? 3.5 : 2.2;
+        g.globalAlpha = any && !r.on ? 0.3 : 0.9;
+        line();
+        if (M.motion && (!any || r.on)) {
+          g.strokeStyle = r.on ? COLORS.sea : DASH.out;
+          g.lineWidth = 2;
+          g.setLineDash([3, 26]);
+          g.lineDashOffset = -phase;
+          line();
+          g.setLineDash([]);
+        }
+        g.globalAlpha = 1;
+      }
+    }
+    function drawStops() {
+      g.font = `600 11px ${FONT}`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      for (const r of M.rounds.filter(r => r.on))
+        r.stops.forEach((id, i) => {
+          const n = M.at[id];
+          if (!n) return;
+          g.beginPath();
+          g.arc(X(n.lon), Y(n.lat), 9, 0, 7);
+          g.fillStyle = DASH.out;
+          g.fill();
+          g.fillStyle = COLORS.sea;
+          g.fillText(i + 1, X(n.lon), Y(n.lat) + 0.5);
+        });
+      g.textAlign = 'left';
     }
     function drawBlocked() {
       g.strokeStyle = COLORS.bad;
@@ -703,6 +751,10 @@ const NetworkMap = (() => {
       },
       ghosts(list) {
         M.ghosts = (list || []).map(n => ({ ...n, id: n.name, type: 'W' }));
+        draw();
+      },
+      rounds(list) {
+        M.rounds = list || [];
         draw();
       },
       paint(p) {

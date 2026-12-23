@@ -13,6 +13,7 @@ APP.questions = (() => {
     ['where', 'Where should new sites go?', 'Best spots anywhere on the map, not just the candidates'],
     ['when', 'When should we make each move?', 'A yearly plan with growth, inflation and investment'],
     ['ways', 'Own, automate or rent?', 'How to run each site, and from what volume it pays'],
+    ['rounds', 'Which orders share a truck?', 'Rounds with several stops, and what they save'],
     ['robust', 'Will it hold up?', '200 random futures, and losing any site or source'],
     ['matters', 'What could change the answer?', 'Every assumption 20% lower and higher'],
     ['trade', 'What do speed and carbon cost?', 'The price of faster or greener delivery'],
@@ -33,6 +34,7 @@ APP.questions = (() => {
     if (!ready() && id !== 'where') return;
     if (APP.live.on() && id !== 'daily') APP.live.stop();
     place.map.ghosts([]);
+    showRounds(null);
     showYear(0);
     mark(id);
     if (id === 'best') return APP.dashboard.show('strategy');
@@ -89,7 +91,10 @@ APP.questions = (() => {
     stopPlaying();
     showYear(+card.dataset.year === year ? 0 : +card.dataset.year);
   });
-  APP.on('look', () => showYear(0));
+  APP.on('look', () => {
+    showYear(0);
+    if (trucks) APP.dashboard.show('strategy');
+  });
 
   /* ---------------- pieces ---------------- */
   const say = (text, more = '') => `<p class="say">${text}</p>${more}`;
@@ -102,6 +107,21 @@ APP.questions = (() => {
   const plot = body => body.querySelector('[data-left]');
 
   let waysOf = null; // the site whose curves are drawn
+  let roundsOf = 0; // customers per truck looked at, 0 = what the plan uses
+  let roundsAsked = 0;
+  let trucks = null; // the rounds on the map
+  function showRounds(r, on = -1) {
+    if (!r && !trucks) return;
+    if (r && r !== trucks && r.now !== r.stops && r.list.length)
+      place.look(r.plan, `<span>With up to <b>${r.stops} customers per truck</b></span>`);
+    if (!r) place.look(null);
+    trucks = r;
+    place.map.rounds(r ? r.list.map((x, i) => ({ site: x.site, stops: x.stops, on: i === on })) : []);
+  }
+  function pickRounds(n) {
+    roundsOf = n;
+    APP.dashboard.render();
+  }
   const DRAW = {
     /* ---- how many ---- */
     count(body) {
@@ -376,6 +396,70 @@ APP.questions = (() => {
       );
     },
 
+    /* ---- sharing trucks ---- */
+    rounds(body) {
+      const now = { ...MODEL.GOALS, ...S.scenario.goals }.stops;
+      const most = roundsOf || (now > 1 ? now : 4);
+      const a = APP.ask('rounds', { kind: 'rounds', options: { stops: most } }, { again: roundsAsked !== most });
+      roundsAsked = most;
+      const r = a.result;
+      if (a.state !== 'done') return (body.innerHTML = progress(a, 'Building the rounds of every site…'));
+      if (!r) return APP.dashboard.show('strategy');
+      showRounds(r);
+      const shared = r.list.reduce((t, x) => t + x.stops.length, 0);
+      const sites = [
+        r.opens.length && `open ${escape(APP.list(r.opens))}`,
+        r.closes.length && `drop ${escape(APP.list(r.closes))}`,
+      ].filter(Boolean);
+      const text = r.list.length
+        ? `<b>${now === most ? 'Sharing trucks saves' : 'Sharing trucks would save'} ${money(r.gain)} a year.</b> ${count(r.list.length, 'round')} ${r.list.length > 1 ? 'reach' : 'reaches'} ${count(shared, 'customer')} whose orders do not fill a truck. ${r.alone.length ? `The other ${number(r.alone.length)} ${r.alone.length > 1 ? 'are' : 'is'} cheaper alone.` : ''}${sites.length ? ` The plan would then ${sites.join(' and ')}.` : now === most ? '' : ' The sites stay the same.'}`
+        : `<b>Sharing trucks would save nothing here.</b> Most orders fill a truck by themselves, or their customers are too far apart. With smaller, more frequent deliveries this can change.`;
+      layout(
+        body,
+        say(
+          text,
+          `<div class="knobs"><label>Customers per truck <select data-rounds>${[
+            2,
+            3,
+            4,
+            6,
+            8,
+            ...([2, 3, 4, 6, 8].includes(most) ? [] : [most]),
+          ]
+            .sort((x, y) => x - y)
+            .map(n => `<option value="${n}"${n === most ? ' selected' : ''}>up to ${n}</option>`)
+            .join('')}</select></label>${
+            now === most
+              ? '<button class="btn small" data-stops="1">Back to one customer per truck</button>'
+              : r.list.length
+                ? `<button class="btn primary" data-stops="${most}">Plan with these rounds</button>`
+                : ''
+          }</div>`,
+        ),
+        '',
+        r.list.length
+          ? `<table class="rounds"><thead><tr><th>Round</th><th class="num">Full</th><th class="num">Km</th><th class="num">Days</th><th class="num">Cost</th><th class="num">Alone</th></tr></thead><tbody>${r.list.map((x, i) => `<tr data-round="${i}" tabindex="0"><td>${escape([x.site, ...x.stops].map(short).join(' → '))}</td><td class="num">${percent(x.full)}</td><td class="num">${number(x.km)}</td><td class="num">${number(x.days[x.days.length - 1], 1)}</td><td class="num">$${number(x.cost)}</td><td class="num">$${number(x.alone)}</td></tr>`).join('')}</tbody></table><p class="hint">One trip each. Point at a round to see its stops in order.</p>`
+          : '',
+      );
+      const left = plot(body);
+      left.innerHTML = '<h3>Cost a year, by customers per truck</h3><div class="plot"></div>';
+      left.classList.add('stack');
+      const low = Math.min(...r.points.map(p => p.cost));
+      const base = r.points[0].cost;
+      CHARTS.bars(
+        left.querySelector('.plot'),
+        r.points.map(p => ({
+          n: p.n,
+          label: p.n === 1 ? 'One' : `Up to ${p.n}`,
+          value: base - p.cost,
+          text: p.n === 1 ? money(base) : base - p.cost > 500 ? money(p.cost - base, true) : 'the same',
+          tip: `<b>${p.n === 1 ? 'One customer' : `Up to ${p.n} customers`} per truck</b><br>${money(p.cost)} a year, ${count(p.sites, 'site')}${p.shared ? `<br>${count(p.shared, 'customer')} on shared trucks` : ''}`,
+          color: p.n === most ? undefined : '#5f6b7a',
+        })),
+        { most: Math.max(1, base - low), pick: p => p.n > 1 && pickRounds(p.n) },
+      );
+    },
+
     /* ---- robust ---- */
     robust(body) {
       const a = APP.dashboard.runFutures();
@@ -480,6 +564,13 @@ APP.questions = (() => {
       waysOf = b.dataset.wayOf;
       APP.dashboard.render();
     }
+    if (b.dataset.stops) {
+      const n = +b.dataset.stops;
+      roundsOf = n > 1 ? 0 : roundsAsked;
+      change(n > 1 ? `Up to ${n} customers per truck` : 'One customer per truck', s => (s.goals.stops = n), {
+        panels: true,
+      });
+    }
     if (b.dataset.ways) {
       const on = +b.dataset.ways;
       change(
@@ -509,7 +600,13 @@ APP.questions = (() => {
       askQuestion('best');
     }
   });
+  const point = e => {
+    const row = e.target.closest && e.target.closest('[data-round]');
+    if (trucks) showRounds(trucks, row ? +row.dataset.round : -1);
+  };
+  for (const kind of ['mouseover', 'focusin', 'mouseleave']) $('#dock').addEventListener(kind, point);
   $('#dock').addEventListener('change', e => {
+    if (e.target.dataset.rounds !== undefined) return pickRounds(+e.target.value);
     const k = e.target.dataset.long;
     if (!k || e.target.tagName !== 'SELECT') return;
     S.scenario.longTerm[k] = +e.target.value;
@@ -528,6 +625,7 @@ APP.questions = (() => {
     refresh();
   });
   APP.on('leave', () => showYear(0));
+  APP.on('leave', () => showRounds(null));
   APP.on('leave', () => mark(APP.dashboard.isSpecial() ? current : S.view === 'strategy' ? 'best' : null));
   APP.on('load', () => mark('best'));
   mark('best');

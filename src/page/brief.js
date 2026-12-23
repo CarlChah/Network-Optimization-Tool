@@ -33,6 +33,7 @@ APP.brief = (() => {
       G.dayValue && `a day of delivery worth $${G.dayValue} a unit`,
       G.automate && 'automation allowed',
       G.rent && 'contract warehouses allowed',
+      G.stops > 1 && `trucks visiting up to ${G.stops} customers`,
     ].filter(Boolean);
     out.push(`Asked for: ${asked.join('; ')}.`);
     const mode = m => Object.keys(S.scenario.sites).filter(id => S.scenario.sites[id] === m && APP.node(id));
@@ -49,9 +50,11 @@ APP.brief = (() => {
       );
     out.push(
       `Opening and closing costs are spread over ${G.years} years. Freight distances are straight lines times 1.2, not road routes.`,
-      p.status === 'optimal'
-        ? `With these inputs no other network is more than ${percent(Math.max(p.gap, 1e-4), 2)} cheaper: the plan was solved to a proven optimum.`
-        : `The search was stopped early: another network could be up to ${percent(p.gap, 1)} cheaper.`,
+      p.sharing
+        ? 'Which customers share a truck was worked out together with the network, by a search that does not prove that nothing cheaper exists.'
+        : p.status === 'optimal'
+          ? `With these inputs no other network is more than ${percent(Math.max(p.gap, 1e-4), 2)} cheaper: the plan was solved to a proven optimum.`
+          : `The search was stopped early: another network could be up to ${percent(p.gap, 1)} cheaper.`,
     );
     return out;
   }

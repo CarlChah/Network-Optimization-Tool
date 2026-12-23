@@ -12,6 +12,7 @@
 //   MODEL.curve(scenario)            the best plan for each number of sites
 //   MODEL.lp(scenario)               the same problem as text for a desktop solver
 const MODEL = (() => {
+  const TRUCKS = typeof ROUNDS !== 'undefined' ? ROUNDS : require('./rounds.js');
   const MILP = typeof NET_MILP !== 'undefined' ? NET_MILP : require('./solver.js');
   const key = (...parts) => parts.join('|');
   const sum = (list, f = x => x) => list.reduce((total, x) => total + f(x), 0);
@@ -19,6 +20,7 @@ const MODEL = (() => {
   const REVIEW_DAYS = 7; // sites reorder once a week
   const MISSED_TARGET_COST = 400; // steering cost per unit short of the delivery target (below any lost sale)
   const AUTO_ROOM = 1.25; // automated storage fits a quarter more into the same building
+  const STOP_DAYS = 0.05; // what every stop on a round adds before the next one is reached: a bit over an hour
   const RENT_FEE = 0.2; // a contract warehouse's yearly fee, as a share of what running your own would cost
   const SCALE = 0.7; // a building twice the size costs 2^0.7 = 1.6 times as much
 
@@ -48,6 +50,8 @@ const MODEL = (() => {
     // how it operates
     deliveries: 5, // deliveries per customer and week: sets how full the trucks are
     fill: 90, // how full a full truck really is, %
+    stops: 1, // most customers one truck may visit on a round
+    stopCharge: 60, // $ for every stop after the first
     service: 95, // share of weeks the safety stock covers, % (0 = leave stock at the sites out)
     variability: 30, // how much one customer's weekly demand swings, % of its average
     holding: 25, // yearly cost of holding stock, % of its value
@@ -232,7 +236,7 @@ const MODEL = (() => {
   }
 
   /* ---------------- scenario -> numbers ---------------- */
-  function prepare(scenario, { month = 0, fixed = null } = {}) {
+  function prepare(scenario, { month = 0, fixed = null, sharing = fixed && fixed.sharing } = {}) {
     const { net } = scenario;
     const goals = { ...GOALS, ...scenario.goals };
     const C = conditions(scenario, month);
@@ -371,6 +375,30 @@ const MODEL = (() => {
           };
         });
     };
+    const order = (j, part = 1) =>
+      Math.max(1, (part * (yearly[j] || 0)) / WEEKS / (+N[j].orders_per_week || goals.deliveries));
+    const apart = {};
+    const between = (a, b) => (apart[a < b ? key(a, b) : key(b, a)] ??= goals.road * straight(N[a], N[b]));
+    // the vehicles that can visit several customers from here; a lane with an agreed rate is not part of that
+    const known = {};
+    const trucks = (from, to) => (known[key(from, to)] ||= vehicles(from, to));
+    const vehicles = (from, to) => {
+      const own = agreed[key(from, to)] || [];
+      const rate = goals.freight * C.freight(from, to);
+      return net.modes
+        .filter(m => +m.outbound !== 0 && +m.vehicle_units && !+m.cost_per_unit && !+m.cost_per_unit_km)
+        .filter(m => !own.some(r => !r.mode || r.mode === m.id))
+        .map(m => ({
+          mode: m.id,
+          room: +m.vehicle_units * (goals.fill / 100),
+          cost: (length, stops) =>
+            rate * ((+m.cost_per_trip || 0) + length * (+m.cost_per_km || 0) + (stops - 1) * goals.stopCharge),
+          co2: length => length * (+m.ef_kg_per_km || 0),
+          // when a stop is reached, this far along the round and after so many others
+          days: (length, before) =>
+            length / (+m.speed_km_per_day || 600) + (m.handling_days ?? 0.5) + STOP_DAYS * before + C.delay(from, to),
+        }));
+    };
     const pick = (list, score) => list.reduce((a, b) => (score(b) < score(a) ? b : a));
     const lane = (from, to, product, w, more) => ({
       from,
@@ -379,6 +407,8 @@ const MODEL = (() => {
       mode: w.mode,
       km: w.km,
       days: w.days,
+      ...(w.stops && { stops: w.stops }),
+      ...(w.rush && { rush: true }),
       freight: w.freight(product),
       co2: w.co2(product),
       duty: duty(from, to, product),
@@ -402,12 +432,36 @@ const MODEL = (() => {
           inbound.push(lane(i, s.id, k, w, { kind: 'in', ...buying(i, k, w) }));
         }
       }
+    // the best way to bring a customer its orders and nobody else's, per unit place
+    const single = {};
+    const alone = (from, to) => (single[key(from, to)] ??= onItsOwn(from, to));
+    function onItsOwn(from, to) {
+      const mix = products.map(k => [k, demand[key(to, k)] || 0]).filter(([, q]) => q > 0);
+      const places = sum(mix, ([k, q]) => q * use(k));
+      if (!places || blocked.has(key(from, to))) return false;
+      const each = f => sum(mix, ([k, q]) => q * f(k)) / places;
+      const promise = +N[to].max_days || Infinity;
+      const list = ways(from, to, order(to))
+        .filter(w => w.days <= promise + 1e-9)
+        .map(w => ({ ...w, price: each(w.freight), kg: each(w.co2) }));
+      return list.length > 0 && pick(list, w => w.price + goals.dayValue * w.days * each(() => 1) + w.kg * carbon);
+    }
+    // the same on a truck shared with other customers, as worked out in rounds.js
+    const onRound = (w, t) => ({
+      ...w,
+      mode: t.mode,
+      days: w.days + t.late,
+      stops: t.stops,
+      freight: k => w.freight(k) * t.cost,
+      co2: k => w.co2(k) * t.co2,
+    });
     // the last leg to a customer: the cheapest way, and the cheapest one in time when there is a delivery target
     const late = {}; // customers with a delivery promise no lane can keep
     function lastLeg(from, j, kind, carries, extra, part = 1) {
       if (blocked.has(key(from, j))) return;
-      const space = Math.max(1, (part * (yearly[j] || 0)) / WEEKS / (+N[j].orders_per_week || goals.deliveries));
-      const all = ways(from, j, space);
+      const all = ways(from, j, order(j, part));
+      const t = kind === 'out' && sharing && sharing[key(from, j)];
+      const share = t && alone(from, j) && onRound(alone(from, j), t);
       const promise = +N[j].max_days || Infinity;
       const list = all.filter(w => w.days <= promise + 1e-9);
       late[j] = late[j] !== false && !list.length;
@@ -418,10 +472,11 @@ const MODEL = (() => {
         const add = w =>
           outbound.push(lane(from, j, k, w, { kind, fast: w.days <= goals.fastDays + 1e-9, ...extra(k, w) }));
         const best = pick(list, score);
-        add(best);
+        const shared = share && share.days <= promise + 1e-9 ? share : null;
+        add(shared && score(shared) < score(best) ? shared : best);
         if (goals.fastShare > 0 && best.days > goals.fastDays) {
           const quick = list.filter(w => w.days <= goals.fastDays);
-          if (quick.length) add(pick(quick, score)); // paying for speed is an alternative to a closer site
+          if (quick.length) add({ ...pick(quick, score), rush: true }); // paying for speed is an alternative to a closer site
         }
       }
     }
@@ -476,6 +531,13 @@ const MODEL = (() => {
       stock,
       month,
       late: customers.filter(j => late[j]),
+      weeks: WEEKS,
+      running: running.map(s => s.id),
+      order,
+      between,
+      trucks,
+      alone,
+      onRound,
       fixed: !!fixed,
       carbon,
     };
@@ -755,6 +817,7 @@ const MODEL = (() => {
         break;
       }
       const plan = report(D, model, R);
+      if (D.goals.stops > 1) plan.redo = repriced(D, model, R);
       // one site per customer: that takes a yes-or-no decision per customer and site, only stated if some came out split
       if (D.goals.single && !D.month) {
         const split = Object.keys(plan.customers).filter(j => sitesOf(plan, j).length > 1);
@@ -802,6 +865,37 @@ const MODEL = (() => {
     P.lb = lb;
     P.ub = ub;
     return R.x || null;
+  }
+
+  // The same flows when customers share trucks: every last leg at what it costs on the round it is on.
+  function repriced(D, model, R) {
+    // the next problem built from D numbers its variables anew, so the ones of this solution are kept
+    const at = {
+      ...D,
+      sites: D.sites.map(s => ({ ...s, sizes: s.sizes.map(o => ({ ...o })) })),
+      sources: D.sources.map(s => ({ ...s })),
+      inbound: D.inbound.map(a => ({ ...a })),
+      outbound: D.outbound.map(a => ({ ...a })),
+    };
+    const steering = a => a.freight + a.co2 * D.carbon + D.goals.dayValue * a.days;
+    return sharing => {
+      let obj = R.obj;
+      const outbound = at.outbound.map(a => {
+        if (a.kind !== 'out' || a.rush || !(R.x[a.x] > 0)) return a;
+        const t = sharing[key(a.from, a.to)];
+        const w = (t || a.stops) && D.alone(a.from, a.to);
+        if (!w) return a;
+        const b = t ? D.onRound(w, t) : w;
+        const now = { ...a, mode: b.mode, days: b.days, freight: b.freight(a.product), co2: b.co2(a.product) };
+        now.stops = t ? t.stops : undefined;
+        obj += R.x[a.x] * (steering(now) - steering(a));
+        return now;
+      });
+      const plan = report({ ...at, outbound }, model, { ...R, obj });
+      plan.notes = explain(D, plan);
+      delete plan.variance;
+      return plan;
+    };
   }
 
   /* ---------------- solution -> plan ---------------- */
@@ -1024,12 +1118,68 @@ const MODEL = (() => {
   function solve(scenario, opt = {}) {
     const need = missing(scenario);
     if (need.length) return { status: 'empty', need };
-    return optimize(prepare(scenario, opt), opt);
+    const D = prepare(scenario, opt);
+    const planned = opt.fixed && opt.fixed.sharing; // a saved plan knows its rounds
+    if (D.goals.stops > 1 && !planned) return withRounds(scenario, opt, D);
+    const plan = optimize(D, opt);
+    delete plan.redo;
+    return plan;
+  }
+  // Which customers can share a truck depends on who serves them, and who should serve them on what sharing saves. So
+  // the two take turns: plan, build the rounds of that plan, and plan again with what they really cost.
+  function withRounds(scenario, opt, D) {
+    const started = Date.now();
+    const limit = opt.timeLimit ?? 10000;
+    const spent = () => Date.now() - started;
+    // all turns share the time of one plan, and the first one gets most of it
+    const inTime = share => ({ ...opt, timeLimit: Math.max(200, limit * share - spent()) });
+    const pairs = plan => new Set(plan.lanes.filter(l => l.kind === 'out').map(l => key(l.from, l.to)));
+    const settle = (s, D, sharing) => {
+      let plan = optimize(sharing ? prepare(s, { ...opt, sharing }) : D, inTime(sharing ? 1 : 0.8));
+      let best = null;
+      for (let turn = 0; plan.lanes; turn++) {
+        const sharing = TRUCKS.table(D, plan);
+        const real = plan.redo(sharing); // the same plan at the cost of its own rounds
+        real.sharing = sharing;
+        real.nodes = plan.nodes;
+        if (best && real.steered > best.steered * (1 - 1e-6)) break;
+        best = real;
+        if (turn === 3 || spent() > limit * 0.8) break;
+        const next = optimize(prepare(s, { ...opt, sharing }), inTime(1));
+        if (!next.lanes) break;
+        const [a, b] = [pairs(plan), pairs(next)];
+        if (a.size === b.size && [...a].every(p => b.has(p))) break;
+        plan = next;
+      }
+      return best || plan;
+    };
+    let best = settle(scenario, D);
+    // sharing pulls customers together, so a plan with one site fewer or more can come out ahead
+    if (best.lanes && !D.fixed) {
+      const { goals, sites } = D;
+      const low = Math.max(1, goals.minSites, sites.filter(s => s.state === 'open').length);
+      const high = Math.min(goals.maxSites || Infinity, sites.filter(s => s.state !== 'closed').length);
+      for (const step of [-1, 1]) {
+        let better = false;
+        for (let n = best.open.length + step; n >= low && n <= high; n += step) {
+          if (spent() > limit / 2) break;
+          const s = { ...scenario, goals: { ...scenario.goals, minSites: n, maxSites: n } };
+          const p = settle(s, prepare(s, opt), best.sharing);
+          if (!p.lanes || p.steered > best.steered * (1 - 1e-6)) break;
+          [best, better] = [p, true];
+        }
+        if (better) break;
+      }
+    }
+    delete best.redo;
+    best.time = spent();
+    return best;
   }
   // what a later run has to keep from a plan: its sites, their sizes and the sources it signed up
   const keep = (plan, sourcesToo = true) => ({
     sites: Object.fromEntries(plan.open.map(id => [id, plan.sites[id].size])),
     sources: sourcesToo ? Object.keys(plan.sources).filter(i => plan.sources[i].used || plan.sources[i].fixed) : null,
+    ...(plan.sharing && { sharing: plan.sharing }),
   });
 
   // the yearly problem as an LP file, for checking the answer with any desktop solver

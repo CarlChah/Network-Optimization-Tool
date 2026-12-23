@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 
 // the engine also runs in a background worker, so it must not touch the page
-const ENGINE = ['simplex.js', 'solver.js', 'model.js', 'analysis.js', 'simulate.js'];
+const ENGINE = ['simplex.js', 'solver.js', 'rounds.js', 'model.js', 'analysis.js', 'simulate.js'];
 const PAGE = [
   ...[
     'cities.js',

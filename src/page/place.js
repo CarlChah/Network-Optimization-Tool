@@ -302,7 +302,7 @@ APP.place = (() => {
     const q = sum(rows, l => l.qty);
     const modes = [...new Set(rows.map(l => l.mode))].map(escape).join(' and ');
     const each = sum(rows, l => l.qty * l.freight) / q;
-    return `${number(q)} ${escape(unit())} ${span()} by ${modes}<br>${number(rows[0].km)} km, ${number(sum(rows, l => l.qty * l.days) / q, 1)} days, $${number(each, each < 10 ? 2 : 0)} freight each`;
+    return `${number(q)} ${escape(unit())} ${span()} by ${modes}<br>${number(rows[0].km)} km, ${number(sum(rows, l => l.qty * l.days) / q, 1)} days, $${number(each, each < 10 ? 2 : 0)} freight each${rows[0].stops ? `<br>On a round with ${rows[0].stops - 1} other${rows[0].stops > 2 ? 's' : ''}` : ''}`;
   }
 
   /* ---------------- selecting and editing ---------------- */

@@ -264,6 +264,7 @@ APP.data = (() => {
     const role = s =>
       s.offline ? 'down' : s.open ? (s.existing ? 'keep' : 'open') : s.existing ? 'close' : 'not used';
     const roadmap = APP.answerTo('roadmap');
+    const rounds = p.sharing ? ROUNDS.build(MODEL.prepare(S.scenario), p).list : [];
     workbook('network-plan.xlsx', [
       {
         name: 'Summary',
@@ -282,9 +283,11 @@ APP.data = (() => {
           ['Risk score (0 safe, 100 exposed)', S.knock ? S.knock.risk.score : '', ''],
           [
             'How sure',
-            p.status === 'optimal'
-              ? `proven best, to within ${r(Math.max(p.gap, 1e-4) * 100)}%`
-              : `within ${r(p.gap * 100)}% of the best possible`,
+            p.sharing
+              ? 'best found, together with the rounds of every site'
+              : p.status === 'optimal'
+                ? `proven best, to within ${r(Math.max(p.gap, 1e-4) * 100)}%`
+                : `within ${r(p.gap * 100)}% of the best possible`,
             '',
           ],
         ],
@@ -371,6 +374,25 @@ APP.data = (() => {
           r(l.duty),
         ]),
       },
+      ...(rounds.length
+        ? [
+            {
+              name: 'Rounds',
+              headers: ['From', 'Stops in order', 'Trips a week', 'Truck full', 'km', 'Days', 'Cost ($)', 'Alone ($)'],
+              widths: [24, 60],
+              rows: rounds.map(x => [
+                x.site,
+                x.stops.join(', '),
+                r(x.runs),
+                r(x.full),
+                r(x.km),
+                r(x.days[x.days.length - 1]),
+                r(x.cost),
+                r(x.alone),
+              ]),
+            },
+          ]
+        : []),
       {
         name: 'Months',
         headers: ['Month', 'Cost ($)', 'Demand', 'Delivered', 'Not delivered'],

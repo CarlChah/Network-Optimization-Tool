@@ -1741,6 +1741,10 @@ h2 + .event {
   .finding .plot {
     min-height: 210px;
   }
+  .finding .stack,
+  .finding .stack .plot {
+    min-height: 0;
+  }
   .inspector,
   .inspector.left {
     left: 8px;
@@ -3042,6 +3046,270 @@ const NET_MILP = (() => {
   return { Problem, solve };
 })();
 
+// Delivery rounds: which customers share a truck, and in which order, when their orders do not fill one.
+//
+//   ROUNDS.build(D, plan)   the rounds of one delivery day, for every site the plan runs
+//   ROUNDS.table(D, plan)   what sharing saves on every lane, so the network can be planned with it
+//
+// D is a prepared network (MODEL.prepare). Method: start with one vehicle per customer, keep joining the two rounds that
+// save most, put the stops in the shortest order, and let every stop that is cheaper on its own go on its own.
+const ROUNDS = (() => {
+  const sum = (list, f = x => x) => list.reduce((total, x) => total + f(x), 0);
+  const cost = rounds => sum(rounds, r => r.cost);
+
+  // the customers a site serves in this plan, and how many deliveries a week each one gets from it
+  function served(D, plan) {
+    const by = {};
+    for (const l of plan.lanes)
+      if (l.kind === 'out' && l.qty > 0 && !l.rush) {
+        const at = (by[l.from] ||= {});
+        at[l.to] = (at[l.to] || 0) + l.qty * D.use(l.product);
+      }
+    return Object.fromEntries(
+      Object.entries(by).map(([site, to]) => [
+        site,
+        Object.entries(to).map(([id, places]) => ({ id, runs: places / D.weeks / D.order(id) })),
+      ]),
+    );
+  }
+  // one delivery to a customer on its own: what it takes, and the cheapest way to bring it
+  function orderOf(D, site, { id, runs }) {
+    const way = D.alone(site, id);
+    if (!way) return null;
+    const space = D.order(id);
+    const { fastShare, fastDays } = D.goals;
+    // sharing a truck must not turn a delivery that counts as fast into a slow one
+    const wanted = fastShare > 0 && way.days <= fastDays ? fastDays : Infinity;
+    return {
+      id,
+      runs,
+      space,
+      promise: Math.min(+D.N[id].max_days || Infinity, wanted),
+      cost: way.price * space,
+      co2: way.kg * space,
+      mode: way.mode,
+      km: way.km,
+      days: way.days,
+      room: Math.max(0, ...D.trucks(site, id).map(t => t.room)),
+    };
+  }
+
+  // one truck that visits these customers in this order; null when it does not fit, or comes too late somewhere
+  function truck(D, site, stops) {
+    const load = sum(stops, o => o.space);
+    let best = null;
+    for (const t of D.trucks(site, stops[0].id)) {
+      if (load > t.room + 1e-9) continue;
+      let km = 0;
+      let late = false;
+      const days = stops.map((o, i) => {
+        km += D.between(i ? stops[i - 1].id : site, o.id);
+        const d = t.days(km, i);
+        late ||= d > o.promise + 1e-9;
+        return d;
+      });
+      if (late) continue;
+      const cost = t.cost(km, stops.length);
+      if (!best || cost < best.cost) best = { stops, load, km, cost, days, mode: t.mode, co2: t.co2(km), room: t.room };
+    }
+    return best;
+  }
+  const single = o => ({ stops: [o], load: o.space, km: o.km, cost: o.cost, days: [o.days], mode: o.mode, co2: o.co2 });
+
+  // the rounds of one site
+  function ofSite(D, site, customers) {
+    const orders = customers.map(c => orderOf(D, site, c)).filter(Boolean);
+    const groups = {}; // only customers who are visited equally often can share every trip
+    for (const o of orders) (groups[o.runs.toFixed(2)] ||= []).push(o);
+    return Object.values(groups).flatMap(group => {
+      const small = group.filter(o => o.space < o.room);
+      // joining judged against a truck each, and against the cheapest way each: the better of the two is kept
+      const tries = [o => truck(D, site, [o]) || single(o), single].map(start =>
+        prune(D, site, join(D, site, small.map(start))),
+      );
+      const best = tries.reduce((a, b) => (cost(b) < cost(a) - 1e-6 ? b : a));
+      return [...best, ...group.filter(o => o.space >= o.room).map(single)];
+    });
+  }
+  function join(D, site, rounds) {
+    const most = D.goals.stops;
+    const pair = (a, b) => {
+      if (a.stops.length + b.stops.length > most) return null;
+      const [x, y] = [a.stops, b.stops];
+      const [u, v] = [[...x].reverse(), [...y].reverse()];
+      let best = null;
+      for (const [p, q] of [
+        [x, y],
+        [u, y],
+        [x, v],
+        [u, v],
+        [y, x],
+        [v, x],
+        [y, u],
+        [v, u],
+      ]) {
+        const r = truck(D, site, [...p, ...q]);
+        if (r && (!best || r.cost < best.cost)) best = r;
+        if (x.length + y.length === 2 && p === y) break; // two customers have two orders only
+      }
+      return best && { round: best, gain: a.cost + b.cost - best.cost };
+    };
+    const known = new Map(); // what joining two rounds saves, for as long as both are there
+    for (;;) {
+      let best = null;
+      for (let i = 0; i < rounds.length; i++) {
+        const row = known.get(rounds[i]) || known.set(rounds[i], new Map()).get(rounds[i]);
+        for (let j = i + 1; j < rounds.length; j++) {
+          if (!row.has(rounds[j])) row.set(rounds[j], pair(rounds[i], rounds[j]));
+          const r = row.get(rounds[j]);
+          if (r && r.gain > 1e-6 && (!best || r.gain > best.gain)) best = { ...r, i, j };
+        }
+      }
+      if (!best) return rounds;
+      rounds = [...rounds.filter((_, n) => n !== best.i && n !== best.j), shortest(D, site, best.round)];
+    }
+  }
+  // move a stop to another place in the round, or turn a stretch of it around, for as long as that helps
+  function shortest(D, site, round) {
+    for (let better = true; better;) {
+      better = false;
+      const n = round.stops.length;
+      for (let i = 0; i < n && !better; i++)
+        for (let j = 0; j < n && !better; j++) {
+          if (i === j) continue;
+          const moved = round.stops.filter((_, x) => x !== i);
+          moved.splice(j, 0, round.stops[i]);
+          const s = round.stops;
+          const turned = i < j ? [...s.slice(0, i), ...s.slice(i, j + 1).reverse(), ...s.slice(j + 1)] : null;
+          for (const stops of [moved, turned]) {
+            const x = stops && truck(D, site, stops);
+            if (x && x.cost < round.cost - 1e-6) [round, better] = [x, true];
+          }
+        }
+    }
+    return round;
+  }
+  // a stop that is cheaper on its own leaves the round, and a round dearer than its stops alone is dropped
+  function prune(D, site, rounds) {
+    return rounds.flatMap(r => {
+      const out = [];
+      while (r.stops.length > 1) {
+        let best = null;
+        for (const o of r.stops) {
+          const rest = r.stops.filter(x => x !== o);
+          const left = rest.length > 1 ? truck(D, site, rest) : single(rest[0]);
+          const total = left ? left.cost + o.cost : Infinity;
+          if (total < (best ? best.total : r.cost) - 1e-6) best = { left, o, total };
+        }
+        if (!best) break;
+        out.push(single(best.o));
+        r = best.left;
+      }
+      return [...out, ...(r.stops.length > 1 && r.cost < sum(r.stops, o => o.cost) ? [r] : r.stops.map(single))];
+    });
+  }
+
+  // For every lane on which sharing a truck pays: { cost, co2 } as a share of a delivery on its own, the days it takes
+  // longer, and how many customers are on the truck. A customer the site serves pays its part of the round it is on, in
+  // proportion to what it would pay alone. Any other customer pays what fitting it into the nearest round would add.
+  function table(D, plan) {
+    const now = served(D, plan);
+    const main = {};
+    for (const [site, list] of Object.entries(now))
+      for (const c of list) if (!main[c.id] || c.runs > main[c.id].runs) main[c.id] = { site, runs: c.runs };
+    const lanes = {};
+    const most = D.goals.stops;
+    for (const site of D.running) {
+      // a site that is not used is priced with the customers who are closer to it than to the site they have now
+      const price = (from, id) => (D.alone(from, id) || { price: Infinity }).price;
+      const mine =
+        now[site] ||
+        Object.keys(main)
+          .filter(id => price(site, id) < price(main[id].site, id))
+          .map(id => ({ id, runs: main[id].runs }));
+      const rounds = ofSite(D, site, mine);
+      const note = (o, cost, r, at, co2) => {
+        if (cost < o.cost * 0.999)
+          lanes[`${site}|${o.id}`] = {
+            cost: cost / o.cost,
+            co2: o.co2 ? co2 / o.co2 : 1,
+            late: r.days[at] - o.days,
+            stops: r.stops.length,
+            mode: r.mode,
+          };
+      };
+      for (const r of rounds) {
+        if (r.stops.length < 2) continue;
+        const each = sum(r.stops, o => o.cost);
+        const carbon = sum(r.stops, o => o.co2) || 1;
+        r.stops.forEach((o, i) => note(o, (r.cost * o.cost) / each, r, i, (r.co2 * o.co2) / carbon));
+      }
+      const own = new Set(mine.map(c => c.id));
+      for (const [id, { runs }] of Object.entries(main)) {
+        if (own.has(id)) continue;
+        const o = orderOf(D, site, { id, runs });
+        if (!o || o.space >= o.room) continue;
+        let best = null;
+        for (const r of rounds) {
+          if (r.stops.length >= most || r.load + o.space > o.room || r.stops[0].space >= o.room) continue;
+          if (Math.abs(r.stops[0].runs - runs) > 0.005) continue;
+          if (Math.min(...r.stops.map(s => D.between(s.id, id))) > o.km) continue;
+          for (let at = 0; at <= r.stops.length; at++) {
+            const x = truck(D, site, [...r.stops.slice(0, at), o, ...r.stops.slice(at)]);
+            if (x && (!best || x.cost - r.cost < best.more)) best = { more: x.cost - r.cost, r, x, at };
+          }
+        }
+        if (best) note(o, Math.max(best.more, o.cost * 0.1), best.x, best.at, Math.max(0, best.x.co2 - best.r.co2));
+      }
+    }
+    return lanes;
+  }
+
+  function build(D, plan) {
+    const list = [];
+    const alone = [];
+    for (const [site, customers] of Object.entries(served(D, plan)))
+      for (const r of ofSite(D, site, customers)) {
+        const runs = r.stops[0].runs; // a week
+        if (r.stops.length < 2)
+          alone.push({ site, id: r.stops[0].id, runs, cost: r.cost, km: r.km, load: r.load, mode: r.mode });
+        else
+          list.push({
+            site,
+            stops: r.stops.map(o => o.id),
+            days: r.days,
+            runs,
+            load: r.load,
+            full: r.load / r.room, // of what a full truck really takes
+            km: r.km,
+            mode: r.mode,
+            cost: r.cost,
+            alone: sum(r.stops, o => o.cost),
+            kmAlone: sum(r.stops, o => o.km),
+            co2: r.co2,
+            co2Alone: sum(r.stops, o => o.co2),
+          });
+      }
+    list.sort((a, b) => (b.alone - b.cost) * b.runs - (a.alone - a.cost) * a.runs);
+    const yearly = f => D.weeks * sum(list, r => r.runs * f(r));
+    const before = yearly(r => r.alone) + D.weeks * sum(alone, o => o.cost * o.runs);
+    const saved = yearly(r => r.alone - r.cost);
+    return {
+      stops: D.goals.stops,
+      list,
+      alone,
+      before,
+      after: before - saved,
+      saved,
+      co2: yearly(r => r.co2Alone - r.co2),
+      km: yearly(r => r.kmAlone - r.km),
+      trips: [sum(list, r => r.stops.length * r.runs), sum(list, r => r.runs)], // a week, before and after
+    };
+  }
+
+  return { build, table };
+})();
+
 // The one model behind the tool. Whatever is on the map, plus the goals and the events that are switched on,
 // becomes a single mixed-integer program: which sites to run and at what size, which sources to buy from, and how
 // every product flows from sources to customers. Nothing is ever "infeasible": demand that cannot be met is left
@@ -3056,6 +3324,7 @@ const NET_MILP = (() => {
 //   MODEL.curve(scenario)            the best plan for each number of sites
 //   MODEL.lp(scenario)               the same problem as text for a desktop solver
 const MODEL = (() => {
+  const TRUCKS = typeof ROUNDS !== 'undefined' ? ROUNDS : require('./rounds.js');
   const MILP = typeof NET_MILP !== 'undefined' ? NET_MILP : require('./solver.js');
   const key = (...parts) => parts.join('|');
   const sum = (list, f = x => x) => list.reduce((total, x) => total + f(x), 0);
@@ -3063,6 +3332,7 @@ const MODEL = (() => {
   const REVIEW_DAYS = 7; // sites reorder once a week
   const MISSED_TARGET_COST = 400; // steering cost per unit short of the delivery target (below any lost sale)
   const AUTO_ROOM = 1.25; // automated storage fits a quarter more into the same building
+  const STOP_DAYS = 0.05; // what every stop on a round adds before the next one is reached: a bit over an hour
   const RENT_FEE = 0.2; // a contract warehouse's yearly fee, as a share of what running your own would cost
   const SCALE = 0.7; // a building twice the size costs 2^0.7 = 1.6 times as much
 
@@ -3092,6 +3362,8 @@ const MODEL = (() => {
     // how it operates
     deliveries: 5, // deliveries per customer and week: sets how full the trucks are
     fill: 90, // how full a full truck really is, %
+    stops: 1, // most customers one truck may visit on a round
+    stopCharge: 60, // $ for every stop after the first
     service: 95, // share of weeks the safety stock covers, % (0 = leave stock at the sites out)
     variability: 30, // how much one customer's weekly demand swings, % of its average
     holding: 25, // yearly cost of holding stock, % of its value
@@ -3276,7 +3548,7 @@ const MODEL = (() => {
   }
 
   /* ---------------- scenario -> numbers ---------------- */
-  function prepare(scenario, { month = 0, fixed = null } = {}) {
+  function prepare(scenario, { month = 0, fixed = null, sharing = fixed && fixed.sharing } = {}) {
     const { net } = scenario;
     const goals = { ...GOALS, ...scenario.goals };
     const C = conditions(scenario, month);
@@ -3415,6 +3687,30 @@ const MODEL = (() => {
           };
         });
     };
+    const order = (j, part = 1) =>
+      Math.max(1, (part * (yearly[j] || 0)) / WEEKS / (+N[j].orders_per_week || goals.deliveries));
+    const apart = {};
+    const between = (a, b) => (apart[a < b ? key(a, b) : key(b, a)] ??= goals.road * straight(N[a], N[b]));
+    // the vehicles that can visit several customers from here; a lane with an agreed rate is not part of that
+    const known = {};
+    const trucks = (from, to) => (known[key(from, to)] ||= vehicles(from, to));
+    const vehicles = (from, to) => {
+      const own = agreed[key(from, to)] || [];
+      const rate = goals.freight * C.freight(from, to);
+      return net.modes
+        .filter(m => +m.outbound !== 0 && +m.vehicle_units && !+m.cost_per_unit && !+m.cost_per_unit_km)
+        .filter(m => !own.some(r => !r.mode || r.mode === m.id))
+        .map(m => ({
+          mode: m.id,
+          room: +m.vehicle_units * (goals.fill / 100),
+          cost: (length, stops) =>
+            rate * ((+m.cost_per_trip || 0) + length * (+m.cost_per_km || 0) + (stops - 1) * goals.stopCharge),
+          co2: length => length * (+m.ef_kg_per_km || 0),
+          // when a stop is reached, this far along the round and after so many others
+          days: (length, before) =>
+            length / (+m.speed_km_per_day || 600) + (m.handling_days ?? 0.5) + STOP_DAYS * before + C.delay(from, to),
+        }));
+    };
     const pick = (list, score) => list.reduce((a, b) => (score(b) < score(a) ? b : a));
     const lane = (from, to, product, w, more) => ({
       from,
@@ -3423,6 +3719,8 @@ const MODEL = (() => {
       mode: w.mode,
       km: w.km,
       days: w.days,
+      ...(w.stops && { stops: w.stops }),
+      ...(w.rush && { rush: true }),
       freight: w.freight(product),
       co2: w.co2(product),
       duty: duty(from, to, product),
@@ -3446,12 +3744,36 @@ const MODEL = (() => {
           inbound.push(lane(i, s.id, k, w, { kind: 'in', ...buying(i, k, w) }));
         }
       }
+    // the best way to bring a customer its orders and nobody else's, per unit place
+    const single = {};
+    const alone = (from, to) => (single[key(from, to)] ??= onItsOwn(from, to));
+    function onItsOwn(from, to) {
+      const mix = products.map(k => [k, demand[key(to, k)] || 0]).filter(([, q]) => q > 0);
+      const places = sum(mix, ([k, q]) => q * use(k));
+      if (!places || blocked.has(key(from, to))) return false;
+      const each = f => sum(mix, ([k, q]) => q * f(k)) / places;
+      const promise = +N[to].max_days || Infinity;
+      const list = ways(from, to, order(to))
+        .filter(w => w.days <= promise + 1e-9)
+        .map(w => ({ ...w, price: each(w.freight), kg: each(w.co2) }));
+      return list.length > 0 && pick(list, w => w.price + goals.dayValue * w.days * each(() => 1) + w.kg * carbon);
+    }
+    // the same on a truck shared with other customers, as worked out in rounds.js
+    const onRound = (w, t) => ({
+      ...w,
+      mode: t.mode,
+      days: w.days + t.late,
+      stops: t.stops,
+      freight: k => w.freight(k) * t.cost,
+      co2: k => w.co2(k) * t.co2,
+    });
     // the last leg to a customer: the cheapest way, and the cheapest one in time when there is a delivery target
     const late = {}; // customers with a delivery promise no lane can keep
     function lastLeg(from, j, kind, carries, extra, part = 1) {
       if (blocked.has(key(from, j))) return;
-      const space = Math.max(1, (part * (yearly[j] || 0)) / WEEKS / (+N[j].orders_per_week || goals.deliveries));
-      const all = ways(from, j, space);
+      const all = ways(from, j, order(j, part));
+      const t = kind === 'out' && sharing && sharing[key(from, j)];
+      const share = t && alone(from, j) && onRound(alone(from, j), t);
       const promise = +N[j].max_days || Infinity;
       const list = all.filter(w => w.days <= promise + 1e-9);
       late[j] = late[j] !== false && !list.length;
@@ -3462,10 +3784,11 @@ const MODEL = (() => {
         const add = w =>
           outbound.push(lane(from, j, k, w, { kind, fast: w.days <= goals.fastDays + 1e-9, ...extra(k, w) }));
         const best = pick(list, score);
-        add(best);
+        const shared = share && share.days <= promise + 1e-9 ? share : null;
+        add(shared && score(shared) < score(best) ? shared : best);
         if (goals.fastShare > 0 && best.days > goals.fastDays) {
           const quick = list.filter(w => w.days <= goals.fastDays);
-          if (quick.length) add(pick(quick, score)); // paying for speed is an alternative to a closer site
+          if (quick.length) add({ ...pick(quick, score), rush: true }); // paying for speed is an alternative to a closer site
         }
       }
     }
@@ -3520,6 +3843,13 @@ const MODEL = (() => {
       stock,
       month,
       late: customers.filter(j => late[j]),
+      weeks: WEEKS,
+      running: running.map(s => s.id),
+      order,
+      between,
+      trucks,
+      alone,
+      onRound,
       fixed: !!fixed,
       carbon,
     };
@@ -3799,6 +4129,7 @@ const MODEL = (() => {
         break;
       }
       const plan = report(D, model, R);
+      if (D.goals.stops > 1) plan.redo = repriced(D, model, R);
       // one site per customer: that takes a yes-or-no decision per customer and site, only stated if some came out split
       if (D.goals.single && !D.month) {
         const split = Object.keys(plan.customers).filter(j => sitesOf(plan, j).length > 1);
@@ -3846,6 +4177,37 @@ const MODEL = (() => {
     P.lb = lb;
     P.ub = ub;
     return R.x || null;
+  }
+
+  // The same flows when customers share trucks: every last leg at what it costs on the round it is on.
+  function repriced(D, model, R) {
+    // the next problem built from D numbers its variables anew, so the ones of this solution are kept
+    const at = {
+      ...D,
+      sites: D.sites.map(s => ({ ...s, sizes: s.sizes.map(o => ({ ...o })) })),
+      sources: D.sources.map(s => ({ ...s })),
+      inbound: D.inbound.map(a => ({ ...a })),
+      outbound: D.outbound.map(a => ({ ...a })),
+    };
+    const steering = a => a.freight + a.co2 * D.carbon + D.goals.dayValue * a.days;
+    return sharing => {
+      let obj = R.obj;
+      const outbound = at.outbound.map(a => {
+        if (a.kind !== 'out' || a.rush || !(R.x[a.x] > 0)) return a;
+        const t = sharing[key(a.from, a.to)];
+        const w = (t || a.stops) && D.alone(a.from, a.to);
+        if (!w) return a;
+        const b = t ? D.onRound(w, t) : w;
+        const now = { ...a, mode: b.mode, days: b.days, freight: b.freight(a.product), co2: b.co2(a.product) };
+        now.stops = t ? t.stops : undefined;
+        obj += R.x[a.x] * (steering(now) - steering(a));
+        return now;
+      });
+      const plan = report({ ...at, outbound }, model, { ...R, obj });
+      plan.notes = explain(D, plan);
+      delete plan.variance;
+      return plan;
+    };
   }
 
   /* ---------------- solution -> plan ---------------- */
@@ -4068,12 +4430,68 @@ const MODEL = (() => {
   function solve(scenario, opt = {}) {
     const need = missing(scenario);
     if (need.length) return { status: 'empty', need };
-    return optimize(prepare(scenario, opt), opt);
+    const D = prepare(scenario, opt);
+    const planned = opt.fixed && opt.fixed.sharing; // a saved plan knows its rounds
+    if (D.goals.stops > 1 && !planned) return withRounds(scenario, opt, D);
+    const plan = optimize(D, opt);
+    delete plan.redo;
+    return plan;
+  }
+  // Which customers can share a truck depends on who serves them, and who should serve them on what sharing saves. So
+  // the two take turns: plan, build the rounds of that plan, and plan again with what they really cost.
+  function withRounds(scenario, opt, D) {
+    const started = Date.now();
+    const limit = opt.timeLimit ?? 10000;
+    const spent = () => Date.now() - started;
+    // all turns share the time of one plan, and the first one gets most of it
+    const inTime = share => ({ ...opt, timeLimit: Math.max(200, limit * share - spent()) });
+    const pairs = plan => new Set(plan.lanes.filter(l => l.kind === 'out').map(l => key(l.from, l.to)));
+    const settle = (s, D, sharing) => {
+      let plan = optimize(sharing ? prepare(s, { ...opt, sharing }) : D, inTime(sharing ? 1 : 0.8));
+      let best = null;
+      for (let turn = 0; plan.lanes; turn++) {
+        const sharing = TRUCKS.table(D, plan);
+        const real = plan.redo(sharing); // the same plan at the cost of its own rounds
+        real.sharing = sharing;
+        real.nodes = plan.nodes;
+        if (best && real.steered > best.steered * (1 - 1e-6)) break;
+        best = real;
+        if (turn === 3 || spent() > limit * 0.8) break;
+        const next = optimize(prepare(s, { ...opt, sharing }), inTime(1));
+        if (!next.lanes) break;
+        const [a, b] = [pairs(plan), pairs(next)];
+        if (a.size === b.size && [...a].every(p => b.has(p))) break;
+        plan = next;
+      }
+      return best || plan;
+    };
+    let best = settle(scenario, D);
+    // sharing pulls customers together, so a plan with one site fewer or more can come out ahead
+    if (best.lanes && !D.fixed) {
+      const { goals, sites } = D;
+      const low = Math.max(1, goals.minSites, sites.filter(s => s.state === 'open').length);
+      const high = Math.min(goals.maxSites || Infinity, sites.filter(s => s.state !== 'closed').length);
+      for (const step of [-1, 1]) {
+        let better = false;
+        for (let n = best.open.length + step; n >= low && n <= high; n += step) {
+          if (spent() > limit / 2) break;
+          const s = { ...scenario, goals: { ...scenario.goals, minSites: n, maxSites: n } };
+          const p = settle(s, prepare(s, opt), best.sharing);
+          if (!p.lanes || p.steered > best.steered * (1 - 1e-6)) break;
+          [best, better] = [p, true];
+        }
+        if (better) break;
+      }
+    }
+    delete best.redo;
+    best.time = spent();
+    return best;
   }
   // what a later run has to keep from a plan: its sites, their sizes and the sources it signed up
   const keep = (plan, sourcesToo = true) => ({
     sites: Object.fromEntries(plan.open.map(id => [id, plan.sites[id].size])),
     sources: sourcesToo ? Object.keys(plan.sources).filter(i => plan.sources[i].used || plan.sources[i].fixed) : null,
+    ...(plan.sharing && { sharing: plan.sharing }),
   });
 
   // the yearly problem as an LP file, for checking the answer with any desktop solver
@@ -4169,6 +4587,7 @@ const MODEL = (() => {
 // "each" is called with partial results, so the page can show progress.
 const ANALYSIS = (() => {
   const M = typeof MODEL !== 'undefined' ? MODEL : require('./model.js');
+  const TRUCKS = typeof ROUNDS !== 'undefined' ? ROUNDS : require('./rounds.js');
   const sum = (list, f = x => x) => list.reduce((total, x) => total + f(x), 0);
   const middle = list => [...list].sort((a, b) => a - b)[list.length >> 1];
   const copy = x => JSON.parse(JSON.stringify(x));
@@ -4631,10 +5050,12 @@ const ANALYSIS = (() => {
     };
     // what a set of sites costs to run in one year; opening and closing are charged when they happen, not spread
     const none = { years: 1e9, single: 0 };
+    let sharing; // which customers share a truck: the rounds of the first plan stand for all years
     const price = (sites, year, spare) =>
-      M.solve(withGoals(at(year), { ...none, ...spare }), { fixed: { sites }, rounds: 1 });
+      M.solve(withGoals(at(year), { ...none, ...spare }), { fixed: { sites, sharing }, rounds: 1 });
     const start = Object.fromEntries(net.facilities.filter(f => +f.existing).map(f => [f.id, null]));
     const first = M.solve(at(1), quick);
+    sharing = first.sharing;
     const last = M.solve(at(o.years), quick);
     if (!first.lanes || !last.lanes) return null;
 
@@ -4876,6 +5297,44 @@ const ANALYSIS = (() => {
     return result;
   }
 
+  /* ---------------- which orders share a truck? ---------------- */
+  // The best network for every number of customers a truck may visit, and the actual rounds for one of them.
+  function rounds(scenario, plan, most, each) {
+    const now = goal(scenario, 'stops');
+    const points = [];
+    let chosen = null;
+    let last = null;
+    const tries = [...new Set([1, 2, 3, 4, 6, 8, most, now])].sort((a, b) => a - b);
+    for (const n of tries) {
+      const s = withGoals(scenario, { stops: n });
+      // when no round is as long as it may be, allowing longer ones changes nothing
+      const settled = last && last.n > 1 && last.longest < last.n && n !== now;
+      const p = n === now ? plan : settled ? last.p : M.solve(s, quick);
+      if (!p.lanes) continue;
+      const trucks = TRUCKS.build(M.prepare(s), p);
+      points.push({
+        n,
+        cost: p.cost,
+        unmet: p.unmet,
+        shared: sum(trucks.list, r => r.stops.length),
+        sites: p.open.length,
+      });
+      last = { n, p, longest: Math.max(1, ...trucks.list.map(r => r.stops.length)) };
+      if (n === most) chosen = { ...trucks, plan: p };
+      if (each) each({ points }, points.length, tries.length);
+    }
+    if (!chosen) return null;
+    const single = points[0];
+    return {
+      now,
+      points,
+      ...chosen,
+      gain: single.cost - chosen.plan.cost,
+      opens: chosen.plan.open.filter(id => !plan.open.includes(id)),
+      closes: plan.open.filter(id => !chosen.plan.open.includes(id)),
+    };
+  }
+
   /* ---------------- run a site yourself, automate it, or rent the space? ---------------- */
   // What each way costs at every site the plan runs, and what the plan becomes when it may use all three.
   function ways(scenario, plan) {
@@ -4973,6 +5432,7 @@ const ANALYSIS = (() => {
     frontier,
     roadmap,
     ROADMAP,
+    rounds,
     ways,
     why,
     costToServe,
@@ -7369,6 +7829,7 @@ const NetworkMap = (() => {
       plan: null,
       lanes: new Map(),
       blocked: [],
+      rounds: [], // trucks that visit several customers: { site, stops, on }
       ghosts: [], // suggested sites that are not part of the network yet
       paint: null, // { of: node id -> 0..4, names: [...] } colors customers by a value
       live: null, // { trucks, time, sites } while the live run is on
@@ -7448,22 +7909,25 @@ const NetworkMap = (() => {
       const focus =
         (M.hover && M.hover.id) || (M.selected && M.at[M.selected] && used.has(M.selected) ? M.selected : null);
       drawLanes(focus);
+      if (M.rounds.length) drawRounds();
       drawBlocked();
       if (M.live) drawTrucks(focus);
       const order = { C: 0, S: 1, W: 2 };
       for (const n of M.ghosts) drawGhost(n);
       for (const n of [...M.nodes].sort((a, b) => order[a.type] - order[b.type])) drawNode(n, focus);
       drawLabels();
+      if (M.rounds.length) drawStops();
       if (visible && !document.hidden && (easing || (M.motion && M.lanes.size && !M.live))) schedule();
     }
     function drawLanes(focus) {
       g.lineCap = 'round';
+      const toured = new Set(M.rounds.flatMap(r => r.stops.map(id => r.site + '|' + id)));
       const inFirst = (a, b) => (a.kind === 'in' ? 1 : 0) - (b.kind === 'in' ? 1 : 0);
       for (const l of [...M.lanes.values()].sort(inFirst)) {
-        const p = path(l);
+        const p = !toured.has(l.key) && path(l);
         if (!p) continue;
         const picked = M.selected === l.key || (M.hover && M.hover.key === l.key);
-        const dim = focus && l.from !== focus && l.to !== focus;
+        const dim = (focus && l.from !== focus && l.to !== focus) || M.rounds.length;
         const line = () => {
           g.beginPath();
           g.moveTo(p[0], p[1]);
@@ -7485,6 +7949,50 @@ const NetworkMap = (() => {
         g.setLineDash([]);
       }
       g.globalAlpha = 1;
+    }
+    // a round is drawn stop by stop; the picked one shows the order of its stops
+    function drawRounds() {
+      const any = M.rounds.some(r => r.on);
+      for (const r of [...M.rounds].sort((a, b) => !!a.on - !!b.on)) {
+        const stops = [r.site, ...r.stops].map(id => M.at[id]);
+        if (stops.some(n => !n)) continue;
+        const line = () => {
+          g.beginPath();
+          stops.forEach((n, i) => g[i ? 'lineTo' : 'moveTo'](X(n.lon), Y(n.lat)));
+          g.stroke();
+        };
+        g.lineJoin = 'round';
+        g.strokeStyle = r.on ? DASH.out : COLORS.out;
+        g.lineWidth = r.on ? 3.5 : 2.2;
+        g.globalAlpha = any && !r.on ? 0.3 : 0.9;
+        line();
+        if (M.motion && (!any || r.on)) {
+          g.strokeStyle = r.on ? COLORS.sea : DASH.out;
+          g.lineWidth = 2;
+          g.setLineDash([3, 26]);
+          g.lineDashOffset = -phase;
+          line();
+          g.setLineDash([]);
+        }
+        g.globalAlpha = 1;
+      }
+    }
+    function drawStops() {
+      g.font = `600 11px ${FONT}`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      for (const r of M.rounds.filter(r => r.on))
+        r.stops.forEach((id, i) => {
+          const n = M.at[id];
+          if (!n) return;
+          g.beginPath();
+          g.arc(X(n.lon), Y(n.lat), 9, 0, 7);
+          g.fillStyle = DASH.out;
+          g.fill();
+          g.fillStyle = COLORS.sea;
+          g.fillText(i + 1, X(n.lon), Y(n.lat) + 0.5);
+        });
+      g.textAlign = 'left';
     }
     function drawBlocked() {
       g.strokeStyle = COLORS.bad;
@@ -7893,6 +8401,10 @@ const NetworkMap = (() => {
       },
       ghosts(list) {
         M.ghosts = (list || []).map(n => ({ ...n, id: n.name, type: 'W' }));
+        draw();
+      },
+      rounds(list) {
+        M.rounds = list || [];
         draw();
       },
       paint(p) {
@@ -9226,6 +9738,7 @@ const APP = (() => {
       return ANALYSIS.sensitivity(scenario, plan, options, (r, n, of) => post({ ...r, n, of }));
     if (kind === 'frontier') return ANALYSIS.frontier(scenario, options.kind, post);
     if (kind === 'roadmap') return ANALYSIS.roadmap(scenario, options, (n, of) => post({ n, of }));
+    if (kind === 'rounds') return ANALYSIS.rounds(scenario, plan, options.stops, (r, n, of) => post({ ...r, n, of }));
     if (kind === 'ways') return ANALYSIS.ways(scenario, plan);
     if (kind === 'why') return ANALYSIS.why(scenario, plan, job.id, (r, n, of) => post({ ...r, n, of }));
     if (kind === 'simulate') return SIMULATE.many(scenario, plan, options.runs, (n, of) => post({ n, of }));
@@ -9890,7 +10403,7 @@ APP.place = (() => {
     const q = sum(rows, l => l.qty);
     const modes = [...new Set(rows.map(l => l.mode))].map(escape).join(' and ');
     const each = sum(rows, l => l.qty * l.freight) / q;
-    return `${number(q)} ${escape(unit())} ${span()} by ${modes}<br>${number(rows[0].km)} km, ${number(sum(rows, l => l.qty * l.days) / q, 1)} days, $${number(each, each < 10 ? 2 : 0)} freight each`;
+    return `${number(q)} ${escape(unit())} ${span()} by ${modes}<br>${number(rows[0].km)} km, ${number(sum(rows, l => l.qty * l.days) / q, 1)} days, $${number(each, each < 10 ? 2 : 0)} freight each${rows[0].stops ? `<br>On a round with ${rows[0].stops - 1} other${rows[0].stops > 2 ? 's' : ''}` : ''}`;
   }
 
   /* ---------------- selecting and editing ---------------- */
@@ -10176,6 +10689,16 @@ APP.panels = (() => {
   const OPERATIONS = [
     ['deliveries', 'Deliveries per customer', 1, 7, 1, v => v + ' a week', 'Fewer, larger deliveries fill the trucks.'],
     ['fill', 'How full a full truck is', 50, 100, 5, v => v + '%'],
+    [
+      'stops',
+      'Customers one truck may visit',
+      1,
+      8,
+      1,
+      v => (v > 1 ? 'up to ' + v : 'one'),
+      'Trucks that are not full go on a round.',
+    ],
+    ['stopCharge', 'Charge for every extra stop', 0, 300, 10, v => '$' + number(v)],
     ['service', 'Weeks the safety stock covers', 0, 99, 1, v => off(v, v + '%', 'leave stock out')],
     ['variability', 'Weekly swing in demand', 0, 100, 5, v => v + '%'],
     ['holding', 'Yearly cost of holding stock', 0, 50, 1, v => v + '% of value'],
@@ -11549,8 +12072,9 @@ APP.dashboard = (() => {
     const what = act
       ? act[0].toUpperCase() + act.slice(1)
       : `Keep ${p.open.length === 1 ? 'the site' : 'the sites'} you run today`;
-    const proof =
-      p.status === 'optimal'
+    const proof = p.sharing
+      ? `Found in ${number(Math.max(0.1, p.time / 1000), 1)} s, together with the rounds of every site.`
+      : p.status === 'optimal'
         ? `Solved to the best plan in ${number(Math.max(0.1, p.time / 1000), 1)} s.`
         : `Best found in ${number(p.time / 1000)} s, at most ${number(p.gap * 100, 1)}% above the best possible.`;
     el.innerHTML =
@@ -11699,6 +12223,7 @@ APP.questions = (() => {
     ['where', 'Where should new sites go?', 'Best spots anywhere on the map, not just the candidates'],
     ['when', 'When should we make each move?', 'A yearly plan with growth, inflation and investment'],
     ['ways', 'Own, automate or rent?', 'How to run each site, and from what volume it pays'],
+    ['rounds', 'Which orders share a truck?', 'Rounds with several stops, and what they save'],
     ['robust', 'Will it hold up?', '200 random futures, and losing any site or source'],
     ['matters', 'What could change the answer?', 'Every assumption 20% lower and higher'],
     ['trade', 'What do speed and carbon cost?', 'The price of faster or greener delivery'],
@@ -11719,6 +12244,7 @@ APP.questions = (() => {
     if (!ready() && id !== 'where') return;
     if (APP.live.on() && id !== 'daily') APP.live.stop();
     place.map.ghosts([]);
+    showRounds(null);
     showYear(0);
     mark(id);
     if (id === 'best') return APP.dashboard.show('strategy');
@@ -11775,7 +12301,10 @@ APP.questions = (() => {
     stopPlaying();
     showYear(+card.dataset.year === year ? 0 : +card.dataset.year);
   });
-  APP.on('look', () => showYear(0));
+  APP.on('look', () => {
+    showYear(0);
+    if (trucks) APP.dashboard.show('strategy');
+  });
 
   /* ---------------- pieces ---------------- */
   const say = (text, more = '') => `<p class="say">${text}</p>${more}`;
@@ -11788,6 +12317,21 @@ APP.questions = (() => {
   const plot = body => body.querySelector('[data-left]');
 
   let waysOf = null; // the site whose curves are drawn
+  let roundsOf = 0; // customers per truck looked at, 0 = what the plan uses
+  let roundsAsked = 0;
+  let trucks = null; // the rounds on the map
+  function showRounds(r, on = -1) {
+    if (!r && !trucks) return;
+    if (r && r !== trucks && r.now !== r.stops && r.list.length)
+      place.look(r.plan, `<span>With up to <b>${r.stops} customers per truck</b></span>`);
+    if (!r) place.look(null);
+    trucks = r;
+    place.map.rounds(r ? r.list.map((x, i) => ({ site: x.site, stops: x.stops, on: i === on })) : []);
+  }
+  function pickRounds(n) {
+    roundsOf = n;
+    APP.dashboard.render();
+  }
   const DRAW = {
     /* ---- how many ---- */
     count(body) {
@@ -12062,6 +12606,70 @@ APP.questions = (() => {
       );
     },
 
+    /* ---- sharing trucks ---- */
+    rounds(body) {
+      const now = { ...MODEL.GOALS, ...S.scenario.goals }.stops;
+      const most = roundsOf || (now > 1 ? now : 4);
+      const a = APP.ask('rounds', { kind: 'rounds', options: { stops: most } }, { again: roundsAsked !== most });
+      roundsAsked = most;
+      const r = a.result;
+      if (a.state !== 'done') return (body.innerHTML = progress(a, 'Building the rounds of every site…'));
+      if (!r) return APP.dashboard.show('strategy');
+      showRounds(r);
+      const shared = r.list.reduce((t, x) => t + x.stops.length, 0);
+      const sites = [
+        r.opens.length && `open ${escape(APP.list(r.opens))}`,
+        r.closes.length && `drop ${escape(APP.list(r.closes))}`,
+      ].filter(Boolean);
+      const text = r.list.length
+        ? `<b>${now === most ? 'Sharing trucks saves' : 'Sharing trucks would save'} ${money(r.gain)} a year.</b> ${count(r.list.length, 'round')} ${r.list.length > 1 ? 'reach' : 'reaches'} ${count(shared, 'customer')} whose orders do not fill a truck. ${r.alone.length ? `The other ${number(r.alone.length)} ${r.alone.length > 1 ? 'are' : 'is'} cheaper alone.` : ''}${sites.length ? ` The plan would then ${sites.join(' and ')}.` : now === most ? '' : ' The sites stay the same.'}`
+        : `<b>Sharing trucks would save nothing here.</b> Most orders fill a truck by themselves, or their customers are too far apart. With smaller, more frequent deliveries this can change.`;
+      layout(
+        body,
+        say(
+          text,
+          `<div class="knobs"><label>Customers per truck <select data-rounds>${[
+            2,
+            3,
+            4,
+            6,
+            8,
+            ...([2, 3, 4, 6, 8].includes(most) ? [] : [most]),
+          ]
+            .sort((x, y) => x - y)
+            .map(n => `<option value="${n}"${n === most ? ' selected' : ''}>up to ${n}</option>`)
+            .join('')}</select></label>${
+            now === most
+              ? '<button class="btn small" data-stops="1">Back to one customer per truck</button>'
+              : r.list.length
+                ? `<button class="btn primary" data-stops="${most}">Plan with these rounds</button>`
+                : ''
+          }</div>`,
+        ),
+        '',
+        r.list.length
+          ? `<table class="rounds"><thead><tr><th>Round</th><th class="num">Full</th><th class="num">Km</th><th class="num">Days</th><th class="num">Cost</th><th class="num">Alone</th></tr></thead><tbody>${r.list.map((x, i) => `<tr data-round="${i}" tabindex="0"><td>${escape([x.site, ...x.stops].map(short).join(' → '))}</td><td class="num">${percent(x.full)}</td><td class="num">${number(x.km)}</td><td class="num">${number(x.days[x.days.length - 1], 1)}</td><td class="num">$${number(x.cost)}</td><td class="num">$${number(x.alone)}</td></tr>`).join('')}</tbody></table><p class="hint">One trip each. Point at a round to see its stops in order.</p>`
+          : '',
+      );
+      const left = plot(body);
+      left.innerHTML = '<h3>Cost a year, by customers per truck</h3><div class="plot"></div>';
+      left.classList.add('stack');
+      const low = Math.min(...r.points.map(p => p.cost));
+      const base = r.points[0].cost;
+      CHARTS.bars(
+        left.querySelector('.plot'),
+        r.points.map(p => ({
+          n: p.n,
+          label: p.n === 1 ? 'One' : `Up to ${p.n}`,
+          value: base - p.cost,
+          text: p.n === 1 ? money(base) : base - p.cost > 500 ? money(p.cost - base, true) : 'the same',
+          tip: `<b>${p.n === 1 ? 'One customer' : `Up to ${p.n} customers`} per truck</b><br>${money(p.cost)} a year, ${count(p.sites, 'site')}${p.shared ? `<br>${count(p.shared, 'customer')} on shared trucks` : ''}`,
+          color: p.n === most ? undefined : '#5f6b7a',
+        })),
+        { most: Math.max(1, base - low), pick: p => p.n > 1 && pickRounds(p.n) },
+      );
+    },
+
     /* ---- robust ---- */
     robust(body) {
       const a = APP.dashboard.runFutures();
@@ -12166,6 +12774,13 @@ APP.questions = (() => {
       waysOf = b.dataset.wayOf;
       APP.dashboard.render();
     }
+    if (b.dataset.stops) {
+      const n = +b.dataset.stops;
+      roundsOf = n > 1 ? 0 : roundsAsked;
+      change(n > 1 ? `Up to ${n} customers per truck` : 'One customer per truck', s => (s.goals.stops = n), {
+        panels: true,
+      });
+    }
     if (b.dataset.ways) {
       const on = +b.dataset.ways;
       change(
@@ -12195,7 +12810,13 @@ APP.questions = (() => {
       askQuestion('best');
     }
   });
+  const point = e => {
+    const row = e.target.closest && e.target.closest('[data-round]');
+    if (trucks) showRounds(trucks, row ? +row.dataset.round : -1);
+  };
+  for (const kind of ['mouseover', 'focusin', 'mouseleave']) $('#dock').addEventListener(kind, point);
   $('#dock').addEventListener('change', e => {
+    if (e.target.dataset.rounds !== undefined) return pickRounds(+e.target.value);
     const k = e.target.dataset.long;
     if (!k || e.target.tagName !== 'SELECT') return;
     S.scenario.longTerm[k] = +e.target.value;
@@ -12214,6 +12835,7 @@ APP.questions = (() => {
     refresh();
   });
   APP.on('leave', () => showYear(0));
+  APP.on('leave', () => showRounds(null));
   APP.on('leave', () => mark(APP.dashboard.isSpecial() ? current : S.view === 'strategy' ? 'best' : null));
   APP.on('load', () => mark('best'));
   mark('best');
@@ -12794,6 +13416,7 @@ APP.data = (() => {
     const role = s =>
       s.offline ? 'down' : s.open ? (s.existing ? 'keep' : 'open') : s.existing ? 'close' : 'not used';
     const roadmap = APP.answerTo('roadmap');
+    const rounds = p.sharing ? ROUNDS.build(MODEL.prepare(S.scenario), p).list : [];
     workbook('network-plan.xlsx', [
       {
         name: 'Summary',
@@ -12812,9 +13435,11 @@ APP.data = (() => {
           ['Risk score (0 safe, 100 exposed)', S.knock ? S.knock.risk.score : '', ''],
           [
             'How sure',
-            p.status === 'optimal'
-              ? `proven best, to within ${r(Math.max(p.gap, 1e-4) * 100)}%`
-              : `within ${r(p.gap * 100)}% of the best possible`,
+            p.sharing
+              ? 'best found, together with the rounds of every site'
+              : p.status === 'optimal'
+                ? `proven best, to within ${r(Math.max(p.gap, 1e-4) * 100)}%`
+                : `within ${r(p.gap * 100)}% of the best possible`,
             '',
           ],
         ],
@@ -12901,6 +13526,25 @@ APP.data = (() => {
           r(l.duty),
         ]),
       },
+      ...(rounds.length
+        ? [
+            {
+              name: 'Rounds',
+              headers: ['From', 'Stops in order', 'Trips a week', 'Truck full', 'km', 'Days', 'Cost ($)', 'Alone ($)'],
+              widths: [24, 60],
+              rows: rounds.map(x => [
+                x.site,
+                x.stops.join(', '),
+                r(x.runs),
+                r(x.full),
+                r(x.km),
+                r(x.days[x.days.length - 1]),
+                r(x.cost),
+                r(x.alone),
+              ]),
+            },
+          ]
+        : []),
       {
         name: 'Months',
         headers: ['Month', 'Cost ($)', 'Demand', 'Delivered', 'Not delivered'],
@@ -12983,6 +13627,7 @@ APP.brief = (() => {
       G.dayValue && `a day of delivery worth $${G.dayValue} a unit`,
       G.automate && 'automation allowed',
       G.rent && 'contract warehouses allowed',
+      G.stops > 1 && `trucks visiting up to ${G.stops} customers`,
     ].filter(Boolean);
     out.push(`Asked for: ${asked.join('; ')}.`);
     const mode = m => Object.keys(S.scenario.sites).filter(id => S.scenario.sites[id] === m && APP.node(id));
@@ -12999,9 +13644,11 @@ APP.brief = (() => {
       );
     out.push(
       `Opening and closing costs are spread over ${G.years} years. Freight distances are straight lines times 1.2, not road routes.`,
-      p.status === 'optimal'
-        ? `With these inputs no other network is more than ${percent(Math.max(p.gap, 1e-4), 2)} cheaper: the plan was solved to a proven optimum.`
-        : `The search was stopped early: another network could be up to ${percent(p.gap, 1)} cheaper.`,
+      p.sharing
+        ? 'Which customers share a truck was worked out together with the network, by a search that does not prove that nothing cheaper exists.'
+        : p.status === 'optimal'
+          ? `With these inputs no other network is more than ${percent(Math.max(p.gap, 1e-4), 2)} cheaper: the plan was solved to a proven optimum.`
+          : `The search was stopped early: another network could be up to ${percent(p.gap, 1)} cheaper.`,
     );
     return out;
   }
@@ -13605,6 +14252,10 @@ APP.tour = (() => {
     }
     if (/^(automate|automation|robots?)\b/.test(s))
       out.push(goal('automate', 1, 'Let the plan automate sites where it pays'));
+    if ((m = /(\d+)\s*(?:stops|customers|drops)\b/.exec(s)) && +m[1] >= 1 && +m[1] <= 8)
+      out.push(goal('stops', +m[1], +m[1] > 1 ? `Up to ${m[1]} customers per truck` : 'One customer per truck'));
+    if (/^(rounds?|routes?|routing|milk runs?|share trucks?)\b/.test(s))
+      out.push({ text: 'Which orders share a truck?', run: () => APP.questions.ask('rounds') });
     if (/^(rent|contract|3pl|outsource)\b/.test(s))
       out.push(goal('rent', 1, 'Let the plan rent contract space where it pays'));
     if (/\b(tariff|duty|duties)\b/.test(s)) {

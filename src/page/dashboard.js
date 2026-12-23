@@ -582,8 +582,9 @@ APP.dashboard = (() => {
     const what = act
       ? act[0].toUpperCase() + act.slice(1)
       : `Keep ${p.open.length === 1 ? 'the site' : 'the sites'} you run today`;
-    const proof =
-      p.status === 'optimal'
+    const proof = p.sharing
+      ? `Found in ${number(Math.max(0.1, p.time / 1000), 1)} s, together with the rounds of every site.`
+      : p.status === 'optimal'
         ? `Solved to the best plan in ${number(Math.max(0.1, p.time / 1000), 1)} s.`
         : `Best found in ${number(p.time / 1000)} s, at most ${number(p.gap * 100, 1)}% above the best possible.`;
     el.innerHTML =
