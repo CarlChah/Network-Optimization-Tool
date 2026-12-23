@@ -45,7 +45,7 @@ You can also type a change: `close Chicago`, `why not Memphis`, `demand +20% in 
 
 ## Your own data
 
-Three short tables are enough: **customers** with their demand, **sites** with their capacity, and **sources**. A city name is enough for a position. Drop an Excel workbook or CSV files on the page, or paste cells straight from a spreadsheet.
+Three short tables are enough: **customers** with their demand, **sites** with their capacity, and **sources**. A city name is enough, for the position and as the name. Drop an Excel workbook or CSV files on the page, or paste cells straight from a spreadsheet.
 
 Everything you leave out gets a stated default, and the tool lists what it filled in before you use it. Optional tables cover products, transport, duties, agreed lane rates, building sizes and the months of the year. Mistakes are named with their table, column and row, and how to fix them. Files are read in your browser and never leave your computer.
 

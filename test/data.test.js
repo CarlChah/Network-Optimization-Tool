@@ -125,3 +125,25 @@ test('junk does not crash the reader', () => {
     assert.ok(!report.ok);
   }
 });
+
+test('places without a column of names go by their city', () => {
+  const table = text => {
+    const [headers, ...rows] = text.split('\n').map(l => l.split(','));
+    return { headers, rows: rows.map(r => Object.fromEntries(headers.map((h, i) => [h, r[i]]))) };
+  };
+  const { report, net } = TEMPLATE.read({
+    customers: table('city,country,demand,served by\nDallas,US,5000,Dallas\nBoston,US,4000,Dallas'),
+    sites: table('city,country,capacity,status\nDallas,US,20000,existing\nAtlanta,US,20000,proposed'),
+    sources: table('city,country,capacity\nSavannah,US,50000'),
+  });
+  assert.equal(report.ok, true, JSON.stringify(report.errors));
+  assert.deepEqual(
+    net.nodes.map(n => n.id),
+    ['Dallas', 'Boston', 'DC Dallas', 'DC Atlanta', 'Source Savannah'],
+  );
+  assert.deepEqual(
+    net.facilities.map(f => !!f.existing),
+    [true, false],
+  );
+  assert.match(report.notes.join(' '), /called after its city/);
+});

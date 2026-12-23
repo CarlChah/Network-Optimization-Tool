@@ -83,7 +83,7 @@ const TEMPLATE = (() => {
           'yes if it runs today, no for a candidate',
           'yes',
           'No, a candidate',
-          ['existing', 'open', 'open today', 'current'],
+          ['existing', 'open', 'open today', 'current', 'status'],
         ],
         [
           'running_cost',
@@ -209,7 +209,15 @@ const TEMPLATE = (() => {
           ['zone prices'],
         ],
         ['min_charge', 'number', 0, 'Least per shipment ($)', 95, '0', ['minimum charge']],
-        ['km_per_day', 'number', 0, 'Distance covered in a day', 650, '600', ['speed km per day', 'speed']],
+        [
+          'km_per_day',
+          'number',
+          0,
+          'Distance covered in a day',
+          650,
+          '600',
+          ['speed km per day', 'speed km day', 'speed'],
+        ],
         ['extra_days', 'number', 0, 'Loading, border and waiting time', 0.5, '0.5', ['handling days']],
         ['co2_per_km', 'number', 0, 'kg of CO₂ per vehicle and km', 1.05, '0', ['ef kg per km']],
         ['co2_per_unit_km', 'number', 0, 'kg of CO₂ per unit and km', 0.08, '0', ['ef kg per unit km']],
@@ -466,8 +474,15 @@ const TEMPLATE = (() => {
   }
 
   /* ---------------- tables -> network ---------------- */
+  const BY_CITY = { customers: '', sites: 'DC ', sources: 'Source ' };
   function rowsOf(R, name, sheet) {
-    const spec = TABLES[name].columns;
+    // without a column of names, a place goes by its city: customers as “Dallas”, sites as “DC Dallas”
+    const has = c => sheet.headers.some(h => [c[0], ...(c[6] || [])].some(x => CHECK.norm(h) === CHECK.norm(x)));
+    const places = TABLES[name].columns.find(c => c[0] === 'city');
+    const named = !(name in BY_CITY) || has(TABLES[name].columns[0]) || !has(places);
+    const must = (c, yes) => [...c.slice(0, 2), yes, ...c.slice(3)];
+    const spec = TABLES[name].columns.map((c, i) => (named || (i && c !== places) ? c : must(c, i ? 1 : 0)));
+    if (!named) R.note(`${name}: there is no column of names, so each one is called after its city.`);
     const { col } = CHECK.columns(
       R,
       name,
@@ -491,8 +506,9 @@ const TEMPLATE = (() => {
         if (type === 'text') o[key] = String(raw).trim();
         else if (type === 'yes') {
           const v = plain(raw);
-          if (/^(yes|y|true|1|x|open|existing|ja|oui|si)$/.test(v)) o[key] = 1;
-          else if (/^(no|n|false|0|closed|candidate|nein|non)$/.test(v)) o[key] = 0;
+          if (/^(yes|y|true|1|x|open|existing|active|current|today|ja|oui|si)$/.test(v)) o[key] = 1;
+          else if (/^(no|n|false|0|closed|candidate|possible|potential|proposed|planned|new|option|nein|non)$/.test(v))
+            o[key] = 0;
           else note('yes', key, i + 2);
         } else {
           let v = CHECK.num(raw);
@@ -505,8 +521,10 @@ const TEMPLATE = (() => {
           }
         }
       }
+      if (!named && o.city) o[spec[0][0]] = BY_CITY[name] + o.city;
       out.push(o);
     });
+    if (!named) out.byCity = true;
     const say = {
       empty: ['empty', 'Fill in the cells, or delete the rows.'],
       number: ['not a number', 'Enter a plain number such as 1200 or 12.5.'],
@@ -556,6 +574,13 @@ const TEMPLATE = (() => {
     const scale = 26 / perVehicle; // the default costs are for pallets, 26 to a truck
     const cents = v => Math.round(v * scale * 100) / 100;
     const dollars = v => '$' + (Number.isInteger(cents(v)) ? cents(v) : cents(v).toFixed(2));
+
+    // sites called after their city are meant by that city in the other tables too
+    if (t.sites.byCity) {
+      const dc = Object.fromEntries(t.sites.map(r => [r.city, r.site]));
+      for (const r of t.customers) r.current_site = dc[r.current_site] || r.current_site;
+      for (const r of t.sizes || []) r.site = dc[r.site] || r.site;
+    }
 
     /* places */
     const nodes = [];
