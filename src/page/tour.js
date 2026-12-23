@@ -59,8 +59,8 @@ APP.tour = (() => {
         const s = S.plan.sites[S.selected];
         const name = escape(short(S.selected));
         return s && s.open
-          ? `${name} handles ${number(s.units)} ${escape(unit())} a year and is ${percent(s.used)} full. Its costs and size are in the card, and you can change them there.`
-          : `${name} is not used, because the plan is cheaper without it. Its costs and size are in the card, and you can change them there.`;
+          ? `${name} handles ${number(s.units)} ${escape(unit())} a year and is ${percent(s.used)} full. Its costs and size are in the card, and you can change them there. “Why?” shows what the plan would cost without it.`
+          : `${name} is not used, because the plan is cheaper without it. Its costs and size are in the card, and you can change them there. “Why not?” shows what would have to change.`;
       },
     },
     {

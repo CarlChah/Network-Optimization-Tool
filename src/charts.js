@@ -475,6 +475,41 @@ const CHARTS = (() => {
     hover(root, i => rows[i].tip);
   }
 
+  /* ---------------- what goes up and what goes down ---------------- */
+  // rows: { label, value, tip }
+  function changes(root, rows, label) {
+    const W = Math.max(280, root.clientWidth);
+    const [L, R, row] = [Math.min(170, W * 0.38), 8, 24];
+    const H = rows.length * row + 4;
+    const room = W - L - R - 116; // both ends keep space for a number
+    const low = Math.max(0, ...rows.map(r => -r.value));
+    const span = low + Math.max(0, ...rows.map(r => r.value)) || 1;
+    const zero = L + 58 + (room * low) / span;
+    draw(
+      root,
+      svg(
+        W,
+        H,
+        label,
+        `<line x1="${zero}" x2="${zero}" y1="0" y2="${H}" stroke="#4a505a"/>` +
+          rows
+            .map((r, i) => {
+              const y = row * i + 5;
+              const w = (room * Math.abs(r.value)) / span;
+              const less = r.value < 0;
+              return (
+                `<text class="strong" x="${L - 10}" y="${y + 11}" text-anchor="end">${escape(r.label)}</text>` +
+                `<rect x="${less ? zero - w - 1 : zero + 1}" y="${y}" width="${Math.max(0.5, w)}" height="13" rx="3" fill="${less ? GREEN : ORANGE}"/>` +
+                `<text x="${less ? zero - w - 6 : zero + w + 6}" y="${y + 11}" text-anchor="${less ? 'end' : 'start'}">${money(r.value, true)}</text>` +
+                hot(i, `${r.label} ${money(r.value, true)}`, 0, y - 5, W, row)
+              );
+            })
+            .join(''),
+      ),
+    );
+    hover(root, i => rows[i].tip || `<b>${escape(rows[i].label)}</b><br>${money(rows[i].value, true)} a year`);
+  }
+
   /* ---------------- a line through the days of a live run ---------------- */
   // values: one per day so far; days: the whole year
   function timeline(root, values, { days, low = 0, high, format, label, bands = [] }) {
@@ -524,6 +559,7 @@ const CHARTS = (() => {
     breakEven,
     ranges,
     tornado,
+    changes,
     timeline,
     MONTHS,
     BLUE,

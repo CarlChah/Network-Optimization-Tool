@@ -58,6 +58,19 @@
       const id = find(m[1], ['W', 'S']);
       if (id) out.push({ text: `Take ${short(id)} down all year`, run: () => APP.panels.addEvent('outage', id) });
     }
+    if (
+      (m =
+        /^why\s+(?:is |are |not |don.?t we |do we )*(?:use |open |close |closing |opening |run )?(.+?)(?: not)?(?: used| open| closed)?\??$/.exec(
+          s,
+        ))
+    ) {
+      const id = find(m[1], ['W']);
+      if (id)
+        out.push({
+          text: `Why ${S.plan && S.plan.sites && S.plan.sites[id] && S.plan.sites[id].open ? '' : 'not '}${short(id)}?`,
+          run: () => APP.questions.why(id),
+        });
+    }
     if ((m = /storm\s*(?:at |in |near |around )?(.*)/.exec(s))) {
       const id = find(m[1], ['W', 'C', 'S']);
       out.push({

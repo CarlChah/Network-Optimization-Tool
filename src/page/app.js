@@ -121,6 +121,7 @@ const APP = (() => {
     if (kind === 'frontier') return ANALYSIS.frontier(scenario, options.kind, post);
     if (kind === 'roadmap') return ANALYSIS.roadmap(scenario, options, (n, of) => post({ n, of }));
     if (kind === 'ways') return ANALYSIS.ways(scenario, plan);
+    if (kind === 'why') return ANALYSIS.why(scenario, plan, job.id, (r, n, of) => post({ ...r, n, of }));
     if (kind === 'simulate') return SIMULATE.many(scenario, plan, options.runs, (n, of) => post({ n, of }));
     throw new Error('Unknown job ' + kind);
   }

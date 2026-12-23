@@ -69,6 +69,29 @@ test('each way to run a site is cheapest at the volume where the comparison says
   }
 });
 
+test('why a site is in the plan, or not: the other way round costs more, and says what would turn it', () => {
+  const scenario = sample();
+  const plan = MODEL.solve(scenario);
+  for (const id of Object.keys(plan.sites)) {
+    const r = ANALYSIS.why(scenario, plan, id);
+    if (!r) continue;
+    assert.equal(r.now, plan.open.includes(id));
+    assert.ok(r.extra > -plan.cost * 1e-3, `${id} ${r.extra}`);
+    close(
+      r.terms.reduce((t, x) => t + x.change, 0),
+      r.cost,
+      1e-3 * plan.cost,
+    );
+    // at a running cost a little past the turning point the answer is the other one
+    const net = structuredClone(scenario.net);
+    const past = r.even + (r.now ? 1 : -1) * plan.cost * 0.002;
+    if (r.fixed <= 0 || past < 0) continue;
+    const f = net.facilities.find(f => f.id === id);
+    f.fixed_cost *= past / r.fixed;
+    assert.equal(MODEL.solve({ ...scenario, net }).open.includes(id), !r.now, id);
+  }
+});
+
 test('faster and greener plans cost more, step by step', () => {
   for (const kind of ['speed', 'carbon']) {
     const points = ANALYSIS.frontier(sample(), kind);

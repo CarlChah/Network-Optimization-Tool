@@ -16,6 +16,7 @@ New to it? Press **Show me around**. Nine short stops let you try each part on a
 |---|---|
 | Which network is best? | Sites to open, extend, close and keep, who serves whom, and what it saves against today |
 | How many sites do we need? | The cost of running one more or one fewer |
+| Why this site, why not that one? | Click a site: what it saves and adds, and what would have to change for the answer to turn |
 | Where should new sites go? | The best spots anywhere on the map, tested against your own candidates |
 | When should we make each move? | A yearly plan with demand growth, inflation, investment and a limit on moves per year |
 | Own, automate or rent? | How to run each site, and from what volume each way pays |
@@ -30,7 +31,7 @@ New to it? Press **Show me around**. Nine short stops let you try each part on a
 
 One click tries the situations companies plan for now: new tariffs, bringing production closer, the main source stopping, a fuel shock, a storm in peak season, scarce labor, falling demand, buying a competitor, a price on carbon. Or build your own from demand, freight, labor, outage, storm and tariff events, for the whole year or a few months.
 
-You can also type a change: `close Chicago`, `demand +20% in Dallas`, `at most 4 sites`, `90% within 2 days`.
+You can also type a change: `close Chicago`, `why not Memphis`, `demand +20% in Dallas`, `at most 4 sites`, `90% within 2 days`.
 
 ## A brief for the meeting
 

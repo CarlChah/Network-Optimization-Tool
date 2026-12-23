@@ -39,6 +39,17 @@ APP.questions = (() => {
     if (id === 'daily') return APP.live.begin();
     APP.dashboard.open({ title: QUESTIONS.find(q => q[0] === id)[1], draw: DRAW[id] });
   }
+  // one more question, about one site: why is it in the plan, or why not?
+  let whyId = null;
+  let whyAsked = null;
+  function askWhy(id) {
+    const s = ready() && S.plan.sites[id];
+    if (!s) return;
+    if (APP.live.on()) APP.live.stop();
+    whyId = id;
+    mark('why');
+    APP.dashboard.open({ title: s.open ? `Why ${short(id)}?` : `Why not ${short(id)}?`, draw: DRAW.why });
+  }
   $('#side-questions').addEventListener('click', e => {
     const b = e.target.closest('[data-q]');
     if (b) askQuestion(b.dataset.q);
@@ -271,6 +282,100 @@ APP.questions = (() => {
       );
     },
 
+    /* ---- why this one ---- */
+    why(body) {
+      const id = whyId;
+      const site = S.plan.sites[id];
+      if (!site) return APP.dashboard.show('strategy');
+      const a = APP.ask('why', { kind: 'why', id }, { again: whyAsked !== id });
+      whyAsked = id;
+      const r = a.result;
+      if (!r && a.state !== 'done')
+        return (body.innerHTML = progress(a, 'Finding the best network the other way round…'));
+      const name = escape(short(id));
+      if (!r || r.now !== site.open)
+        return (body.innerHTML = say(
+          site.open
+            ? `<b>The network cannot do without ${name}</b> under the rules you set.`
+            : `<b>${name} cannot be used</b> under the rules you set, such as the number of sites or the scope of the study.`,
+        ));
+      const NAMES = {
+        'Paying more than the cheapest source': 'Purchase prices',
+        'Site changes': 'Opening and closing',
+      };
+      const terms = r.terms
+        .map(t => ({ label: NAMES[t.label] || t.label, value: t.change }))
+        .sort((x, y) => x.value - y.value);
+      const down = terms[0] && terms[0].value < -500 ? terms[0] : null;
+      const up = terms.length && terms[terms.length - 1].value > 500 ? terms[terms.length - 1] : null;
+      const lower = t => t.label.toLowerCase();
+      const others = [
+        r.opens.length && `open ${escape(APP.list(r.opens))}`,
+        r.closes.length && `drop ${escape(APP.list(r.closes))}`,
+      ].filter(Boolean);
+      const small =
+        Math.abs(r.cost) < 500 ? 'about the same' : `${money(Math.abs(r.cost))} a year ${r.cost > 0 ? 'more' : 'less'}`;
+      const people = `${count(r.customers, 'customer')}${r.from.length ? `${r.now ? ', who would move mostly to ' : ' now served mostly from '}${escape(APP.list(r.from.slice(0, 2)))}` : ''}`;
+      const gains = down && `save ${money(-down.value)} on ${lower(down)}`;
+      const costs = up && `add ${money(up.value)} to ${lower(up)}`;
+      const moves = [gains, costs].filter(Boolean).join(r.cost > 0 ? ', but ' : ' and ');
+      const text =
+        `<b>${r.now ? 'Without' : 'With'} ${name} the network would cost ${small}.</b>` +
+        (moves ? ` It would ${moves}.` : '') +
+        (r.now
+          ? ` It serves ${people}.`
+          : r.customers
+            ? ` It would take over ${people}.`
+            : ' Nobody would be served from it.');
+      const hand =
+        r.byHand === 'auto'
+          ? ''
+          : ` You decided this one yourself${r.extra < -500 ? `, and it costs ${money(-r.extra)} a year` : ''}.`;
+      const missed = r.unmet > 1 ? ` ${number(r.unmet)} ${escape(unit())} a year would not be delivered.` : '';
+      const waiting = a.state === 'busy';
+      const turn = (what, unlikely) =>
+        r.turns[what]
+          ? `${number(Math.abs(r.turns[what] - 1) * 100)}% ${r.now ? 'less' : 'more'}`
+          : waiting
+            ? '…'
+            : unlikely;
+      const even = r.even > 0 ? `${money(r.even)}, not ${money(r.fixed)}` : r.now ? '–' : 'not even for free';
+      const never = r.now ? 'not even with half' : 'not even with twice as much';
+      layout(
+        body,
+        say(
+          `${text}${others.length ? ` The plan would then ${others.join(' and ')}.` : ''}${missed}${hand}`,
+          `<div class="knobs"><button class="btn small" data-overrule="${r.against ? 'auto' : r.now ? 'closed' : 'open'}">${r.against ? 'Let the model decide' : r.now ? 'Close it anyway' : 'Use it anyway'}</button></div>`,
+        ),
+        '',
+        `<table><thead><tr><th>What would change the answer</th><th class="num">${r.now !== r.against ? 'Dropped at' : 'Picked at'}</th></tr></thead><tbody>
+          <tr><td>Its running cost a year</td><td class="num">${even}</td></tr>
+          ${
+            r.against
+              ? ''
+              : `<tr><td>Demand everywhere</td><td class="num">${turn('demand', never)}</td></tr>
+          <tr><td>Freight prices</td><td class="num">${turn('freight', never)}</td></tr>`
+          }</tbody></table>
+          ${r.against ? '' : `<p class="hint">Each line on its own, everything else as it is. Demand and freight were tried at ${r.now ? '10, 20, 35 and 50% less' : '10, 25, 50 and 100% more'}.</p>`}`,
+      );
+      const left = plot(body);
+      left.innerHTML = `<h3>${r.now ? 'Without it' : 'With it'}, a year</h3><div class="plot"></div>`;
+      left.classList.add('stack');
+      // the ones that matter by name, the small ones together
+      const large = [...terms].sort((x, y) => Math.abs(y.value) - Math.abs(x.value)).slice(0, 6);
+      const named = terms.filter(t => large.includes(t) && Math.abs(t.value) > 500);
+      const rest = r.cost - named.reduce((t, x) => t + x.value, 0);
+      CHARTS.changes(
+        left.querySelector('.plot'),
+        [
+          ...named,
+          ...(Math.abs(rest) > 500 ? [{ label: 'Everything else', value: rest }] : []),
+          { label: 'In total', value: r.cost },
+        ],
+        'What changes in the cost',
+      );
+    },
+
     /* ---- robust ---- */
     robust(body) {
       const a = APP.dashboard.runFutures();
@@ -359,6 +464,12 @@ APP.questions = (() => {
     const b = e.target.closest('button');
     if (!b) return;
     if (b.dataset.count) APP.panels.setCount(+b.dataset.count);
+    if (b.dataset.overrule) {
+      const id = whyId;
+      APP.dashboard.show('strategy');
+      place.setMode(id, b.dataset.overrule);
+      place.select(id);
+    }
     if (b.dataset.use) {
       const { use } = APP.answerTo('futures').result[+b.dataset.use];
       if (use.count) APP.panels.setCount(use.count);
@@ -420,5 +531,5 @@ APP.questions = (() => {
   APP.on('leave', () => mark(APP.dashboard.isSpecial() ? current : S.view === 'strategy' ? 'best' : null));
   APP.on('load', () => mark('best'));
   mark('best');
-  return { ask: askQuestion, QUESTIONS };
+  return { ask: askQuestion, why: askWhy, QUESTIONS };
 })();

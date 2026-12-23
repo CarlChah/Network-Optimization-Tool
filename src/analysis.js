@@ -651,6 +651,66 @@ const ANALYSIS = (() => {
     };
   }
 
+  /* ---------------- why this site, or why not? ---------------- */
+  // The best network that decides the other way about one site, next to the plan: what that changes, term by term, and
+  // how different the world would have to be before the answer turns.
+  function why(scenario, plan, id, each) {
+    const now = !!(plan.sites[id] && plan.sites[id].open);
+    const decide = (s, mode) => {
+      const sites = { ...s.sites };
+      if (mode) sites[id] = mode;
+      else delete sites[id];
+      return { ...s, sites };
+    };
+    const other = M.solve(decide(scenario, now ? 'closed' : 'open'), { timeLimit: 4000 });
+    if (!other.lanes || other.sites[id].open === now) return null;
+    const served = p => Object.keys(p.customers).filter(c => p.customers[c].from.includes(id));
+    const mine = served(now ? plan : other);
+    const from = {}; // who serves those customers when this site does not
+    for (const c of mine) {
+      const [first] = (now ? other : plan).customers[c].from;
+      if (first && first !== id) from[first] = (from[first] || 0) + 1;
+    }
+    const extra = other.steered - plan.steered; // never below zero by more than rounding: the plan is the best one
+    const site = (now ? plan : other).sites[id];
+    const result = {
+      id,
+      now,
+      byHand: (scenario.sites || {})[id] || 'auto',
+      cost: other.cost - plan.cost,
+      extra,
+      against: extra < -500, // decided by hand, and dearer than what the model would do
+      terms: plan.terms
+        .map((t, i) => ({ label: t.label, change: other.terms[i].cost - t.cost }))
+        .filter(t => Math.abs(t.change) > 1),
+      customers: mine.length,
+      from: Object.entries(from)
+        .sort((a, b) => b[1] - a[1])
+        .map(([s]) => s),
+      opens: other.open.filter(s => s !== id && !plan.open.includes(s)),
+      closes: plan.open.filter(s => s !== id && !other.open.includes(s)),
+      unmet: other.unmet - plan.unmet,
+      fast: other.fast - plan.fast,
+      fixed: site.fixed,
+      // the yearly cost at which both answers are equally good
+      even: site.fixed + (now ? extra : -extra),
+      turns: { demand: null, freight: null },
+    };
+    // free to choose again in a world with more (or, for a site in use, less) of something
+    const tries = result.against ? [] : now ? [0.9, 0.8, 0.65, 0.5] : [1.1, 1.25, 1.5, 2];
+    let n = 0;
+    for (const what of ['demand', 'freight'])
+      for (const f of tries) {
+        if (each) each({ rows: [], ...result, busy: true }, ++n, 2 * tries.length);
+        const p = M.solve(decide(withGoals(scenario, { [what]: goal(scenario, what) * f })), quick);
+        if (p.lanes && p.sites[id].open !== now) {
+          result.turns[what] = f;
+          break;
+        }
+      }
+    return result;
+  }
+
   /* ---------------- run a site yourself, automate it, or rent the space? ---------------- */
   // What each way costs at every site the plan runs, and what the plan becomes when it may use all three.
   function ways(scenario, plan) {
@@ -749,6 +809,7 @@ const ANALYSIS = (() => {
     roadmap,
     ROADMAP,
     ways,
+    why,
     costToServe,
     random,
   };

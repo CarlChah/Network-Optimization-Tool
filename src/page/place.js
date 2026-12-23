@@ -356,7 +356,9 @@ APP.place = (() => {
         choice(id, { auto: 'Model decides', open: 'Keep open', closed: 'Close' }) +
         `<div class="grid2">${field('capacity', f.capacity, 'Capacity a year', 5000)}${field('fixed_cost', f.fixed_cost, 'Running cost a year ($)', 50000)}${oneOff}${field('handling_cost', f.handling_cost, 'Handling per unit ($)', 0.1)}
         <label for="i-existing">Runs today</label><input type="checkbox" id="i-existing" data-field="existing" ${+f.existing ? 'checked' : ''}></div>` +
-        foot('<button class="btn small" data-do="outage">Take it down</button>');
+        foot(
+          '<button class="btn small" data-do="why"></button><button class="btn small" data-do="outage">Take it down</button>',
+        );
     } else if (n.type === 'C') {
       const q = demandOf(id);
       const top = Math.max(q * 3, 1000);
@@ -401,6 +403,11 @@ APP.place = (() => {
     if (!p || !S.selected) return;
     const n = node(S.selected);
     p.innerHTML = n ? about(n) : aboutLane(S.selected);
+    const why = $('#inspector [data-do=why]');
+    if (!why) return;
+    const site = ready() && S.plan.sites[S.selected];
+    why.hidden = !site;
+    why.textContent = site && site.open ? 'Why?' : 'Why not?';
   }
 
   $('#inspector').addEventListener('click', e => {
@@ -416,6 +423,7 @@ APP.place = (() => {
     if (act === 'remove') remove(id);
     if (act === 'lane') toggleLane(id);
     if (act === 'outage' || act === 'storm') APP.panels.addEvent(act, id);
+    if (act === 'why') APP.questions.why(id);
     if (act === 'disturb') APP.live.disturb(id);
     if (act === 'lane' || act === 'disturb') renderInspector();
   });
