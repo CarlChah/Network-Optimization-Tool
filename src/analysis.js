@@ -436,7 +436,7 @@ const ANALYSIS = (() => {
   /* ---------------- when to make each move ---------------- */
   // Demand grows, prices rise, and only so many sites can change in one year. The moves come from the best network now
   // and the best one in the last year; every mix of them is priced in every year, and the cheapest path through the
-  // years is found by dynamic programming.
+  // years is found by dynamic programming. A move that is made is not taken back later.
   const ROADMAP = { years: 5, growth: 5, inflation: 3, discount: 8, pace: 2 };
   function roadmap(scenario, options = {}, each) {
     const o = { ...ROADMAP, ...options };
@@ -451,15 +451,17 @@ const ANALYSIS = (() => {
         labor: goal(scenario, 'labor') * rise,
       });
     };
+    // what a set of sites costs to run in one year; opening and closing are charged when they happen, not spread
+    const none = { years: 1e9, single: 0 };
+    const price = (sites, year, spare) =>
+      M.solve(withGoals(at(year), { ...none, ...spare }), { fixed: { sites }, rounds: 1 });
     const start = Object.fromEntries(net.facilities.filter(f => +f.existing).map(f => [f.id, null]));
     const first = M.solve(at(1), quick);
     const last = M.solve(at(o.years), quick);
     if (!first.lanes || !last.lanes) return null;
 
-    /* the moves worth considering, biggest first */
+    /* the moves worth considering */
     const target = { ...M.keep(first).sites, ...M.keep(last).sites };
-    const volume = id =>
-      Math.max((last.sites[id] || {}).units || 0, (first.sites[id] || {}).units || 0, +F[id].capacity * 0.01);
     const plain = id => sizes(id)[0].name;
     const sizeOf = id => target[id] || plain(id);
     // a site may start in one form and grow into another, such as contract space first and a building of your own later
@@ -478,8 +480,30 @@ const ANALYSIS = (() => {
       ...Object.keys(start)
         .filter(id => !last.open.includes(id) || !first.open.includes(id))
         .map(id => ({ id, kind: 'close' })),
-    ].sort((a, b) => volume(b.id) - volume(a.id));
-    moves = moves.filter(m => (scenario.sites || {})[m.id] !== 'open' || m.kind !== 'close').slice(0, 7);
+    ].filter(m => (scenario.sites || {})[m.id] !== 'open' || m.kind !== 'close');
+    // too many to price every mix: keep the ones that would be missed most in the first or the last year
+    const most = net.nodes.length > 80 ? 7 : 8;
+    if (moves.length > most) {
+      const missed = [
+        [first, 1],
+        [last, o.years],
+      ].map(([plan, year]) => {
+        const all = M.keep(plan).sites;
+        const base = price(all, year).cost;
+        return m => {
+          const without = { ...all };
+          if (m.kind === 'open') delete without[m.id];
+          else if (m.kind === 'switch') without[m.id] = early[m.id];
+          else without[m.id] = plain(m.id);
+          const same = Object.keys({ ...without, ...all }).every(id => without[id] === all[id]);
+          return same || !Object.keys(without).length ? 0 : price(without, year).cost - base;
+        };
+      });
+      for (const m of moves) m.missed = Math.max(...missed.map(f => f(m)));
+      moves = moves.sort((a, b) => b.missed - a.missed).slice(0, most);
+      // a change of form needs the opening it follows
+      moves = moves.filter(m => m.kind !== 'switch' || moves.some(x => x.kind === 'open' && x.id === m.id));
+    }
     const sets = [];
     const has = (mask, kind, id) => moves.some((m, i) => (mask >> i) & 1 && m.kind === kind && m.id === id);
     for (let mask = 0; mask < 2 ** moves.length; mask++) {
@@ -495,9 +519,6 @@ const ANALYSIS = (() => {
     }
 
     /* what each mix costs to run in each year */
-    const none = { years: 1e9, single: 0 }; // opening and closing are charged in the year they happen, not spread
-    const price = (sites, year, spare) =>
-      M.solve(withGoals(at(year), { ...none, ...spare }), { fixed: { sites }, rounds: 1 });
     const room = sites =>
       sum(Object.entries(sites), ([id, size]) => (sizes(id).find(s => s.name === size) || sizes(id)[0]).capacity);
     const load =
@@ -549,9 +570,14 @@ const ANALYSIS = (() => {
     let paths = new Map([[-1, { cost: 0, steps: [] }]]);
     for (let year = 1; year <= o.years; year++) {
       const next = new Map();
+      // staying as you are is always possible, even where the first look found the mix too small to price
+      for (const from of paths.keys())
+        if (from !== -1 && !runs[year - 1].has(from)) runs[year - 1].set(from, price(mix.get(from), year));
       for (const [mask, p] of runs[year - 1]) {
         let best = null;
         for (const [from, path] of paths) {
+          // a move is made once and for good: nobody closes a warehouse to open it again two years later
+          if (from !== -1 && (from & mask) !== from) continue;
           const before = from === -1 ? now : mix.get(from);
           const s = step(before, mix.get(mask));
           const count = s.opened.length + s.extended.length + s.closed.length;
