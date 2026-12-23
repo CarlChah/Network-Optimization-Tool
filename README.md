@@ -51,7 +51,7 @@ It is one mixed-integer program that picks the sites, their size, the sources an
 
 ## How far to trust it
 
-- The solver is written from scratch in JavaScript: a bounded simplex with branch and bound. It proves its plan is within 0.01% of the best possible, or shows the gap that is left.
+- The solver is written from scratch in JavaScript: a sparse revised simplex, with branch and bound and local search on top. It proves its plan is within 0.01% of the best possible (0.05% when every customer must have a single site), or shows the gap that is left. A network with 100 customers and 20 possible sites takes a second or two.
 - One test compares the chosen sites with every possible combination. Random networks were also solved with [HiGHS](https://highs.dev), an established open-source solver: every plan this tool calls proven came out the same there.
 - The live run is a separate day-by-day simulation with random orders and delays, so it checks the plan instead of repeating it. On the sample networks about 95% of units arrive on time, with stock close to what the plan expects.
 - Distances are straight lines times 1.2, not road routes.
@@ -70,7 +70,8 @@ npm test         # Node 20 or newer, no packages to install
 | File | What it holds |
 |---|---|
 | `src/model.js` | The model: goals, events, costs, rules, the monthly run and the plain-language explanations |
-| `src/solver.js` | The mixed-integer solver |
+| `src/simplex.js` | Linear programs: a sparse revised simplex |
+| `src/solver.js` | Whole-number decisions on top of that: branch and bound with local search |
 | `src/analysis.js` | New locations, random futures, knock-outs, sensitivity, trade-offs, the yearly plan, cost to serve |
 | `src/simulate.js` | The day-by-day run |
 | `src/template.js`, `src/validate.js`, `src/xlsx.js` | Your own data: tables, checks, Excel and CSV |

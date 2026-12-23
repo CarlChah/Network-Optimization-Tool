@@ -608,6 +608,7 @@ const MODEL = (() => {
         1,
         `one_site[${list[0].to}]`,
       );
+    P.groups = Object.values(group(Object.values(choice), c => c.to)).map(list => list.map(c => c.v));
 
     // "a customer can only be served by a site that runs" is implied by capacity, but stating it lane by lane makes the
     // search far quicker. There are too many to state them all, so only the ones a relaxed solution breaks are added.
@@ -676,11 +677,11 @@ const MODEL = (() => {
         return { status: R.status === 'time' ? 'time' : 'error', time: Date.now() - started };
       }
       const plan = report(D, model, R);
-      // one site per customer: only the customers that came out split need the extra yes-or-no decisions
+      // one site per customer: that takes a yes-or-no decision per customer and site, only stated if some came out split
       if (D.goals.single && !D.month) {
-        const split = Object.keys(plan.customers).filter(j => sitesOf(plan, j).length > 1 && !single.has(j));
-        if (split.length && left() > 200) {
-          for (const j of split) single.add(j);
+        const split = Object.keys(plan.customers).filter(j => sitesOf(plan, j).length > 1);
+        if (split.length && !single.size) {
+          for (const j of Object.keys(plan.customers)) single.add(j);
           relaxed = plan;
           continue;
         }
@@ -719,7 +720,7 @@ const MODEL = (() => {
       if (from.length === 1) pin(c.v, from[0] === c.from ? 1 : 0);
       else if (!from.includes(c.from)) pin(c.v, 0);
     }
-    const R = run(model, { rootCuts: null, timeLimit: 1500, gap: 1e-3 });
+    const R = run(model, { rootCuts: null, timeLimit: 700, gap: 1e-3 });
     P.lb = lb;
     P.ub = ub;
     return R.x || null;
