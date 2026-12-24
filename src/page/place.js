@@ -210,6 +210,7 @@ APP.place = (() => {
 
   /* ---------------- coloring the customers ---------------- */
   const DAY_STEPS = ['up to 1 day', '1 to 2', '2 to 3', '3 to 4', 'over 4 days'];
+  const TURN_STEPS = ['over a day sooner', 'sooner', 'about the same', 'later', 'over a day later'];
   function paint() {
     const by = $('#paint').value;
     const p = seen();
@@ -224,6 +225,16 @@ APP.place = (() => {
       map.paint({ of });
       return DAY_STEPS;
     }
+    if (by === 'change') {
+      if (!S.today || !S.today.lanes) {
+        map.paint(null);
+        return null;
+      }
+      const step = d => (d <= -1 ? 0 : d <= -DECISION.NOTICED ? 1 : d < DECISION.NOTICED ? 2 : d < 1 ? 3 : 4);
+      const { rows } = DECISION.noticed(S.today, p);
+      map.paint({ of: Object.fromEntries(rows.map(c => [c.id, step(c.is - c.was)])), colors: COLORS.turn });
+      return TURN_STEPS;
+    }
     const rows = ANALYSIS.costToServe(p);
     const sorted = rows.map(r => r.each).sort((a, b) => a - b);
     const cut = [0.2, 0.4, 0.6, 0.8].map(q => sorted[Math.floor(q * sorted.length)]);
@@ -233,6 +244,7 @@ APP.place = (() => {
   $('#paint').addEventListener('change', () => renderLegend());
   function renderLegend() {
     const steps = paint();
+    const colors = $('#paint').value === 'change' ? COLORS.turn : COLORS.scale;
     const mark = body => `<svg viewBox="0 0 16 16" width="15" height="15">${body}</svg>`;
     const house = (fill, line) =>
       mark(`<path d="M8 2l6 4.6V14H2V6.6z" fill="${fill}" stroke="${line}" stroke-width="1.4"/>`);
@@ -260,7 +272,7 @@ APP.place = (() => {
       ...(direct
         ? [[mark(`<path d="M0 8h16" stroke="${COLORS.direct}" stroke-width="3"/>`), 'Straight from the source']]
         : []),
-      ...(steps || []).map((text, i) => [mark(`<circle cx="8" cy="8" r="5" fill="${COLORS.scale[i]}"/>`), text]),
+      ...(steps || []).map((text, i) => [mark(`<circle cx="8" cy="8" r="5" fill="${colors[i]}"/>`), text]),
     ];
     $('#legend').innerHTML =
       items.map(([i, t]) => `<span>${i}${escape(t)}</span>`).join('') +

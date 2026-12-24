@@ -16,6 +16,7 @@ const NetworkMap = (() => {
     muted: '#8e8d89',
     bad: '#f18a59',
     scale: ['#1c4a7a', '#2a6db3', '#4f97df', '#8dbff2', '#d4e8fd'], // low to high
+    turn: ['#2fae6e', '#a3dcbf', '#8e8d89', '#f7c3a1', '#e8713a'], // better, the same, worse
   };
   const DASH = { in: '#f0bd55', out: '#a9d0fa', direct: '#7fdcbc' };
   const short = id => id.replace(/^(DC|Plant|Port of) /, '');
@@ -216,7 +217,7 @@ const NetworkMap = (() => {
       blocked: [],
       rounds: [], // trucks that visit several customers: { site, stops, on }
       ghosts: [], // suggested sites that are not part of the network yet
-      paint: null, // { of: node id -> 0..4, names: [...] } colors customers by a value
+      paint: null, // { of: node id -> 0..4, colors } colors customers by a value; without colors, light is high
       live: null, // { trucks, time, sites } while the live run is on
       selected: null,
       hover: null,
@@ -532,7 +533,7 @@ const NetworkMap = (() => {
         const step = M.paint && M.paint.of[n.id];
         g.beginPath();
         g.arc(x, y, r, 0, 7);
-        g.fillStyle = step == null ? COLORS.ink : COLORS.scale[step];
+        g.fillStyle = step == null ? COLORS.ink : (M.paint.colors || COLORS.scale)[step];
         g.fill();
         g.strokeStyle = missing ? COLORS.bad : COLORS.sea;
         g.lineWidth = missing ? 3 : 2;

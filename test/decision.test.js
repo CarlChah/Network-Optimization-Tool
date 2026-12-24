@@ -161,3 +161,30 @@ test('pricing only what may be on the cheapest path finds the same path as prici
     close(quick.total, all.total, 1);
   }
 });
+
+test('what customers notice, and what sits in stock, follow from the two networks', () => {
+  const scenario = sample();
+  const [today, plan] = [MODEL.today(scenario), MODEL.solve(scenario)];
+  const n = DECISION.noticed(today, plan);
+  assert.equal(n.rows.length, Object.values(plan.customers).filter(c => c.served > 0).length);
+  const all = n.rows.reduce((s, c) => s + c.qty, 0);
+  const share = test => n.rows.filter(test).reduce((s, c) => s + c.qty, 0) / all;
+  close(
+    n.moved,
+    share(c => today.customers[c.id].from[0] !== plan.customers[c.id].from[0]),
+  );
+  close(
+    n.sooner,
+    share(c => today.customers[c.id].days - plan.customers[c.id].days >= 0.5),
+  );
+  assert.ok(n.moved > 0 && n.sooner + n.later <= 1);
+  // nothing changes: nobody notices
+  const same = DECISION.noticed(plan, plan);
+  assert.deepEqual([same.moved, same.sooner, same.later], [0, 0, 0]);
+
+  // stock is worth what holding it for a year costs, over the rate; the rate itself does not change the worth of a unit
+  const at = p => p.terms.find(t => t.label === 'Stock at the sites').cost;
+  const on = p => p.terms.find(t => t.label === 'Stock in transit').cost;
+  close(DECISION.goods(plan, {}), (at(plan) + on(plan)) / (MODEL.GOALS.holding / 100));
+  assert.equal(DECISION.goods(plan, { holding: 0 }), null);
+});

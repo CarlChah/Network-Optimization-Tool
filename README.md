@@ -22,7 +22,7 @@ The decision is large, hard to undo, and usually waits for a study. This tool gi
 
 **2. Bring last year's shipments.** An Excel or CSV export from the transport or order system is enough, as it comes. More on that [below](#your-own-data).
 
-**3. See if it is worth doing.** Changing nothing, the best single move, a step-by-step plan, everything at once, and renting instead of building stand next to each other, with the investment, the payback month by month and the value over the coming years. Then the questions that decide it: what today's network costs if nothing changes, what is left when demand or freight comes out 20% lower, the moves cost double or everything runs a year late, and the most each new site may cost before another place is better.
+**3. See if it is worth doing.** Changing nothing, the best single move, a step-by-step plan, everything at once, and renting instead of building stand next to each other, with the investment, the payback month by month and the value over the coming years. Then the questions that decide it: what today's network costs if nothing changes, what is left when demand or freight comes out 20% lower, the moves cost double or everything runs a year late, and the most each new site may cost before another place is better. For sales it names the customers who get their orders later and has you tell them first; for finance it says how much more or less money sits in stock.
 
 ![Is it worth doing? The options, their payback and the cost of waiting](docs/decision.jpg)
 
@@ -55,6 +55,7 @@ New to it? Press **Show me around**. Nine short stops let you try each part on a
 | Why this site, why not that one? | Click a site: what it saves and adds, and what would have to change for the answer to turn |
 | Where should new sites go? | The best spots anywhere on the map, tested against your own candidates |
 | Is it worth doing, and what does waiting cost? | The options next to each other with their investment, payback and value, and what is left if the assumptions are wrong |
+| Who notices the change? | Every customer who gets another warehouse, with the days before and after, also in colors on the map |
 | When should we make each move? | A yearly plan with demand growth, inflation, investment and a limit on moves per year |
 | What do speed and carbon cost? | The price of each step towards faster or greener delivery |
 | Own, automate or rent? | How to run each site, and from what volume each way pays |

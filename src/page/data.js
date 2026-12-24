@@ -326,6 +326,10 @@ APP.data = (() => {
     const { facts } = ship.made;
     const m = UPDATE.merge(net(), fresh, facts, !!(fresh.current && fresh.current.length));
     if (!settings.newer && m.share < 0.5) return null;
+    m.net.assumed = [
+      ...(net().assumed || []).filter(t => !/^(The file covers|Newer shipments)/.test(t)),
+      `Newer shipments${facts.last ? `, ${day(facts.first)} to ${day(facts.last)},` : ''} set the volumes${facts.scaled ? ', scaled to a full year' : ''}`,
+    ];
     const by = UPDATE.dearer(net().paid, m.net.paid);
     return by ? { ...m, net: BOOKS.dearer(m.net, { freight: by }), freight: by } : m;
   }

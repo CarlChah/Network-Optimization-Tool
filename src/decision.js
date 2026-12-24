@@ -657,6 +657,33 @@ const DECISION = (() => {
     return p && p.lanes ? { before: p.cost, after: today.cost } : null;
   }
 
-  return { LONG_TERM, roadmap, decide, trouble };
+  // What customers notice when the network changes: where their orders come from, and how many days they are on the road.
+  // Half a day or more counts. -> { rows: [{ id, qty, from, to, was, is, moved }], sooner, later, moved: shares of volume }
+  const NOTICED = 0.5;
+  function noticed(before, after) {
+    const rows = Object.entries(after.customers)
+      .map(([id, c]) => [id, before.customers[id], c])
+      .filter(([, a, b]) => a && a.from.length && b.from.length && b.served > 0)
+      .map(([id, a, b]) => ({ id, qty: b.demand, from: a.from[0], to: b.from[0], was: a.days, is: b.days, moved: a.from[0] !== b.from[0] })); // prettier-ignore
+    const all = Math.max(
+      1,
+      sum(rows, c => c.qty),
+    );
+    const share = test => sum(rows.filter(test), c => c.qty) / all;
+    return {
+      rows,
+      sooner: share(c => c.was - c.is >= NOTICED),
+      later: share(c => c.is - c.was >= NOTICED),
+      moved: share(c => c.moved),
+    };
+  }
+  // what the goods in stock and on the road are worth, or null if holding them costs nothing in this study
+  function goods(plan, goals) {
+    const rate = { ...M.GOALS, ...goals }.holding / 100;
+    if (!(rate > 0)) return null;
+    return sum(plan.terms.filter(t => /^Stock /.test(t.label)), t => t.cost) / rate; // prettier-ignore
+  }
+
+  return { LONG_TERM, NOTICED, roadmap, decide, trouble, noticed, goods };
 })();
 if (typeof module !== 'undefined') module.exports = DECISION;

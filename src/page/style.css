@@ -1257,6 +1257,10 @@ tr.now td {
   color: var(--ink);
   font-weight: 600;
 }
+.facts .num + td:not(.num),
+.facts .num + th:not(.num) {
+  padding-left: 10px;
+}
 td input[type='number'] {
   width: 92px;
   text-align: right;

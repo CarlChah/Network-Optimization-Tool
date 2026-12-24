@@ -70,6 +70,7 @@ APP.brief = (() => {
     if (r)
       out.push(
         `Looking ahead: demand ${o.growth < 0 ? '' : '+'}${o.growth}% and prices ${o.inflation < 0 ? '' : '+'}${o.inflation}% a year, future money discounted at ${o.discount}%. A new site runs after ${count(o.lead, 'month')}${o.overlap ? `, and for ${count(o.overlap, 'month')} old and new are paid side by side` : ''}. A full site rents space next door at ${o.overflow}% more a unit.`,
+        ...[APP.decision.goods(r)].filter(Boolean),
         `Freight distances are straight lines times 1.2, not road routes. Each network was priced at its lowest cost; the order of the moves is the best mix of the up to eight moves that matter most${o.pace < 90 ? `, at most ${o.pace} a year` : ''}.`,
       );
     else

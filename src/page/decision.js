@@ -123,6 +123,21 @@ APP.decision = (() => {
         : '')
     );
   }
+  // for the people who sell: who gets their orders later, and how many get them sooner
+  const late = r =>
+    DECISION.noticed(r.rows[0].plan, best(r).plan)
+      .rows.filter(c => c.is - c.was >= DECISION.NOTICED)
+      .sort((a, b) => b.qty - a.qty);
+  // for the people who pay: the money that goes into more stock, or comes out of it
+  function goods(r) {
+    const p = best(r);
+    const [was, is] = [r.rows[0].plan, p.plan].map(x => DECISION.goods(x, S.scenario.goals));
+    const by = is - was;
+    if (p.id === 'stay' || was == null || Math.abs(by) < Math.max(5e4, 0.02 * was)) return '';
+    return by > 0
+      ? `More sites hold more stock: goods worth about ${money(by)} more than today. That money is not in the one-off costs; what it costs to have it tied up is in every year, at ${+S.scenario.goals.holding}% of its value.`
+      : `Fewer goods are tied up in stock: worth about ${money(-by)} less than today. That money comes free once and is not counted as a saving.`;
+  }
   const WRONG = {
     demand: ['Demand 20% lower', 'Every year brings a fifth fewer orders than planned'],
     freight: ['Freight 20% cheaper', 'Trucks, rail and parcels cost a fifth less than planned'],
@@ -161,6 +176,13 @@ APP.decision = (() => {
       if (lease)
         add(Math.max(0, lease * 12 - 6), `Do not renew the lease of ${short(id)}`, `it ends in ${month(lease * 12)}`);
     }
+    const slow = late(r);
+    if (slow.length)
+      add(
+        (first.year - 1) * 12 + Math.max(0, o.lead - 1),
+        `Tell ${names(slow.map(c => c.id))}`,
+        `${slow.length > 1 ? 'their' : 'its'} orders will take ${slow.length > 1 ? `up to ${number(Math.max(...slow.map(c => c.is - c.was)), 1)}` : `about ${number(slow[0].is - slow[0].was, 1)}`} days longer`,
+      );
     for (const s of p.steps.filter(x => x.moves.length)) {
       const at = (s.year - 1) * 12;
       const fresh = s.moves.filter(m => m[0] === 'open' || m[0] === 'rent').map(m => m[1]);
@@ -271,7 +293,13 @@ APP.decision = (() => {
   APP.on('answer', () => wanted && ask().state !== 'busy' && excel());
 
   /* ---------------- on the dashboard ---------------- */
-  const TABS = { options: 'Options', stay: 'If nothing changes', wrong: 'If we are wrong', next: 'Next steps' };
+  const TABS = {
+    options: 'Options',
+    stay: 'If nothing changes',
+    wrong: 'If we are wrong',
+    who: 'Customers',
+    next: 'Next steps',
+  };
   function draw(body) {
     const a = ask();
     const r = a.result;
@@ -390,6 +418,7 @@ APP.decision = (() => {
         ${SHIPMENTS.guessed(APP.net()) ? `<p class="hint">The goods are taken to arrive at today’s sites, which holds back new ones. ${APP.data.asks() ? '<button class="btn small" data-inbound>Say where they come from</button>' : 'Put your ports, plants or suppliers on the map to change that.'}</p>` : ''}
         ${cheap ? `<p class="hint">${escape(cheap)} ${quotes} <button class="btn small" data-allow-rent>Let the plan rent</button></p>` : ''}
         ${leftOut(r) ? `<p class="hint">${escape(leftOut(r))}</p>` : ''}
+        ${goods(r) ? `<p class="hint">${escape(goods(r))}</p>` : ''}
         <p class="hint">Worth is the saving against changing nothing, less the one-off costs, in today’s money at ${r.options.discount}% a year. Costs rise ${r.options.inflation}% a year. On time: within ${+S.scenario.goals.fastDays} days.</p>`;
     },
     stay(el, r) {
@@ -440,6 +469,30 @@ APP.decision = (() => {
         })),
       );
     },
+    who(el, r) {
+      const p = best(r);
+      if (p.id === 'stay')
+        return (el.innerHTML = '<p class="wait">Nobody notices anything: no change is recommended.</p>');
+      const n = DECISION.noticed(r.rows[0].plan, p.plan);
+      const by = c => c.is - c.was;
+      const slow = late(r);
+      const most = 7;
+      // whoever has to wait longer first, then those with the most to gain
+      const rest = n.rows
+        .filter(c => (c.moved || Math.abs(by(c)) >= 0.1) && !slow.includes(c))
+        .sort((a, b) => a.qty * by(a) - b.qty * by(b));
+      const shown = [...slow.slice(0, most - 2), ...rest].slice(0, most);
+      const moved = n.rows.filter(c => c.moved).length;
+      el.innerHTML = `<p class="hint">${count(moved, 'customer')} (${percent(n.moved)} of the volume) will mainly be served from another site. ${percent(n.sooner)} of the volume arrives at least half a day sooner, ${n.later > 0.0005 ? `${percent(n.later, n.later < 0.01 ? 1 : 0)} at least half a day later: tell ${slow.length > 1 ? 'them' : escape(short(slow[0].id))} before you switch` : 'and nobody has to wait half a day longer'}. <button class="btn small" data-paint aria-pressed="${$('#paint').value === 'change'}">${$('#paint').value === 'change' ? 'Clear the map' : 'Show on the map'}</button></p>
+        <table><thead><tr><th>Customer</th><th class="num">Days</th><th></th><th>From today</th><th>In the plan</th><th class="num">${escape(unit()[0].toUpperCase() + unit().slice(1))} a year</th></tr></thead><tbody>${shown
+          .map(
+            c =>
+              `<tr><td>${escape(short(c.id))}</td><td class="num">${number(c.was, 1)} → ${number(c.is, 1)}</td><td>${by(c) >= DECISION.NOTICED ? '<span class="worse">later</span>' : by(c) <= -DECISION.NOTICED ? '<span class="better">sooner</span>' : ''}</td><td>${escape(short(c.from))}</td><td>${c.moved ? escape(short(c.to)) : '<span class="hint">same</span>'}</td><td class="num">${number(c.qty)}</td></tr>`,
+          )
+          .join(
+            '',
+          )}</tbody></table>${slow.length + rest.length > shown.length ? `<p class="hint">And ${slow.length + rest.length - shown.length} more.</p>` : ''}`;
+    },
     next(el, r, a) {
       if (a.state === 'busy' && r.pick !== 'stay')
         return (el.innerHTML = '<p class="wait">Working out what each site may cost…</p>');
@@ -460,6 +513,12 @@ APP.decision = (() => {
     }
     if (b.dataset.memo !== undefined) APP.brief.open();
     if (b.dataset.finance !== undefined) excel();
+    if (b.dataset.paint !== undefined) {
+      const by = $('#paint');
+      by.value = by.value === 'change' ? '' : 'change';
+      by.dispatchEvent(new Event('change'));
+      APP.dashboard.render();
+    }
     if (b.dataset.watch !== undefined) return APP.questions.ask('hold');
     if (b.dataset.inbound !== undefined) return APP.data.again('inbound');
     if (b.dataset.ask !== undefined) APP.data.askForQuotes({ plan: best(ask().result).plan });
@@ -481,5 +540,5 @@ APP.decision = (() => {
   }
   APP.on('leave', leave);
 
-  return { draw, ask, trouble, forBrief, name, best, apart, leave, excel };
+  return { draw, ask, trouble, goods, forBrief, name, best, apart, leave, excel };
 })();
