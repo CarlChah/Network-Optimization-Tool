@@ -193,7 +193,7 @@ APP.tour = (() => {
     const holes = frames.filter(Boolean).map(f => `M${f.x0} ${f.y0}H${f.x1}V${f.y1}H${f.x0}Z`);
     shade.style.clipPath = `path(evenodd,"M0 0H${W}V${H}H0Z${holes.join('')}")`;
     const f = frames[0];
-    const phone = W <= 860;
+    const phone = W <= 940;
     const inStage = f && $('.stage').contains(f.el);
     box.style.width = (phone ? W - 24 : inStage ? Math.max(260, $('.side').clientWidth - 18) : 340) + 'px';
     if (!f && !phone) return;
@@ -236,7 +236,7 @@ APP.tour = (() => {
     if (s.go) s.go();
     draw();
     const el = $(value(s.at));
-    if (innerWidth <= 860 && el) el.scrollIntoView({ block: 'start' });
+    if (innerWidth <= 940 && el) el.scrollIntoView({ block: 'start' });
   }
   function begin() {
     if (at >= 0) return;

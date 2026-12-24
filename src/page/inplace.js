@@ -96,7 +96,7 @@ APP.inplace = (() => {
     const usable = r.rows.some(x => x.on && x.id !== 'assign');
     body.innerHTML = `<p class="say">${verdict(r)}</p>
       <div class="knobs">${usable ? '<button class="btn small primary" data-inplace="use" title="Sets them in Setup, so that every plan from here on includes them">Count on these from now on</button>' : ''}<button class="btn small" data-inplace="decide">Is it worth moving sites?</button></div>
-      <div class="finding wins"><div class="facts"><table class="ways"><thead><tr><th colspan="2">With the sites of today</th><th></th><th class="num">Saves a year</th></tr></thead><tbody>${rows.join('')}
+      <div class="finding wins"><div class="facts"><table class="ways"><thead><tr><th colspan="2">With the sites of today</th><th class="run"></th><th class="num">Saves a year</th></tr></thead><tbody>${rows.join('')}
         <tr class="total"><td colspan="2"><b>Without moving a warehouse</b></td>${bar(0, won, 'sum')}<td class="num"><b>${money(won)}</b></td></tr>${sites}</tbody></table></div>
       <div class="facts"><table><thead><tr><th></th><th class="num">Today</th><th class="num">Run better</th>${moves ? '<th class="num">New sites too</th>' : ''}</tr></thead><tbody>
         ${fact('Cost a year', p => money(p.cost))}${fact(`Within ${count(days, 'day')}`, p => percent(p.fast))}${fact('Days on the road', p => number(p.days, 1))}${fact('CO₂ a year, tonnes', p => number(p.co2))}</tbody></table>

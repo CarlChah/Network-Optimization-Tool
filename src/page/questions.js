@@ -67,7 +67,15 @@ APP.questions = (() => {
   }
   $('#side-questions').addEventListener('click', e => {
     const b = e.target.closest('[data-q]');
-    if (b) askQuestion(b.dataset.q);
+    if (!b) return;
+    askQuestion(b.dataset.q);
+    // in a narrow window the questions are below the answers, and the first line stays at the top
+    const top = id => $(id).getBoundingClientRect().top;
+    if (top('#dock') < 0 || top('#dock') > innerHeight - 150)
+      scrollBy({
+        top: top(b.dataset.q === 'daily' ? '#mapBox' : '#dock') - $('#answer').offsetHeight,
+        behavior: 'smooth',
+      });
   });
 
   /* ---------------- the years of the long-term plan, on the map ---------------- */
@@ -649,6 +657,7 @@ APP.questions = (() => {
         '',
         `<table><thead><tr><th>${r.by}% off</th><th>Best sites if lower</th><th>Best sites if higher</th><th class="num">Cost of sticking</th></tr></thead><tbody>${r.rows.map(x => `<tr><td>${escape(x.label)}</td><td>${escape(names(x.low)) || 'same'}</td><td>${escape(names(x.high)) || 'same'}</td><td class="num">${money(Math.max(x.low.stick, x.high.stick))}</td></tr>`).join('')}</tbody></table>`,
       );
+      body.querySelector('.finding').classList.add('even');
       CHARTS.tornado(
         plot(body),
         r.rows.map(x => ({

@@ -1557,7 +1557,7 @@ td.acts {
   color: var(--ink-2);
 }
 .control {
-  display: block;
+  display: flow-root;
   font-size: 12.5px;
   color: var(--ink-2);
   margin: 9px 0 0;
@@ -1711,6 +1711,14 @@ h2 + .event {
   align-items: center;
   gap: 14px;
   margin-top: 18px;
+}
+/* the way on stays in sight however long the dialog is */
+#start footer {
+  position: sticky;
+  bottom: 0;
+  margin: 12px -26px -18px;
+  padding: 12px 26px 16px;
+  background: linear-gradient(transparent, var(--panel) 12px);
 }
 .sheet footer .hint {
   margin-right: auto;
@@ -2120,12 +2128,109 @@ h2 + .event {
     display: none;
   }
 }
-@media (max-width: 920px) {
-  .map-view select {
+/* a window next to another one: the questions without their description, and one row of controls on the map */
+@media (min-width: 941px) and (max-width: 1200px) {
+  .app {
+    grid-template-columns: 216px minmax(0, 1fr);
+  }
+  .touring .app {
+    grid-template-columns: 286px minmax(0, 1fr);
+  }
+  .side .cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #redo,
+  .command kbd {
+    display: none;
+  }
+  .side .tabs button {
+    padding-inline: 2px;
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+  #side-questions .card span {
+    display: none;
+  }
+  #side-questions .card {
+    padding: 7px 9px;
+  }
+  #side-questions .card b {
+    font-size: 12.5px;
+    letter-spacing: -0.01em;
+  }
+  .map-view {
+    flex-direction: column-reverse;
+    align-items: flex-end;
+  }
+  .map-tools button,
+  .map-live .seg button {
+    padding-inline: 8px;
+  }
+  .map-live {
+    top: 12px;
+    left: calc(50% + 34px);
+  }
+  .looking {
+    top: 56px;
+  }
+  .dock {
+    height: 48vh;
+  }
+  .charts {
+    grid-auto-columns: auto;
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.1fr) minmax(0, 1.1fr);
+  }
+  .charts .moves li {
+    font-size: 11.5px;
+    gap: 6px;
+  }
+  .charts .moves em {
+    min-width: 36px;
+  }
+  #views button {
+    padding-inline: 8px;
+  }
+  .against {
+    white-space: nowrap;
+  }
+  .years {
+    grid-auto-columns: minmax(136px, 1fr);
+  }
+  .charts .bar-row {
+    font-size: 11.5px;
+    grid-template-columns: minmax(70px, 42%) minmax(16px, 1fr) 42px 46px;
+    gap: 5px;
+  }
+  .finding {
+    gap: 14px;
+  }
+  .finding:not(.right, .wins, .even):has(> .facts:last-child) {
+    grid-template-columns: minmax(0, 0.75fr) minmax(0, 1.25fr);
+  }
+  .finding.right {
+    grid-template-columns: minmax(0, 0.6fr) minmax(0, 1.4fr);
+  }
+  .finding.wins {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  }
+  .finding td,
+  .finding th {
+    padding-right: 7px;
+  }
+  .chart header .hint {
     display: none;
   }
 }
-@media (max-width: 860px) {
+@media (max-width: 1360px) {
+  .ways .run {
+    display: none;
+  }
+}
+/* narrower still: one column, and the page scrolls */
+@media (max-width: 940px) {
+  .map-view select {
+    display: none;
+  }
   body {
     height: auto;
     overflow: auto;
@@ -2147,22 +2252,37 @@ h2 + .event {
     flex-direction: column;
   }
   .stage {
+    display: contents;
+  }
+  .side {
     order: 1;
+  }
+  /* the answer stays in sight while something further down changes it */
+  .answer {
+    position: sticky;
+    top: 0;
+    z-index: 8;
+    background: var(--panel);
+  }
+  .touring .answer {
+    position: relative;
   }
   .touring .app {
     padding-bottom: 300px;
   }
   .side {
-    order: 2;
     border: 0;
     border-top: 1px solid var(--line-2);
   }
   .side-body {
     overflow: visible;
   }
+  #side-questions .cards {
+    grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  }
   .map-box {
     flex: none;
-    height: 62vw;
+    height: min(62vw, 56vh);
     min-height: 320px;
   }
   .dock,
@@ -2182,14 +2302,14 @@ h2 + .event {
   .charts {
     grid-auto-flow: row;
     grid-auto-columns: auto;
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr));
   }
   .chart {
     height: 250px;
   }
   .tiles {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
     gap: 12px;
   }
   .tile.say-tile {
@@ -2224,9 +2344,6 @@ h2 + .event {
   }
   .ways b {
     white-space: normal;
-  }
-  .ways .run {
-    display: none;
   }
   .finding .plot {
     min-height: 210px;
@@ -2273,6 +2390,8 @@ h2 + .event {
     flex: 1 0 100%;
     order: 9;
   }
+}
+@media (max-width: 760px) {
   .sheet-in {
     padding: 16px;
   }
@@ -2292,6 +2411,18 @@ h2 + .event {
   .sheet footer {
     flex-direction: column-reverse;
     align-items: stretch;
+  }
+  #start footer {
+    flex-direction: row;
+    margin: 12px -16px -16px;
+    padding: 12px 16px 14px;
+  }
+  #start footer .btn {
+    flex: 1;
+    padding-inline: 8px;
+  }
+  #start footer .hint {
+    display: none;
   }
   .picker .options,
   .picker > div + div .options {
@@ -18805,7 +18936,7 @@ APP.inplace = (() => {
     const usable = r.rows.some(x => x.on && x.id !== 'assign');
     body.innerHTML = `<p class="say">${verdict(r)}</p>
       <div class="knobs">${usable ? '<button class="btn small primary" data-inplace="use" title="Sets them in Setup, so that every plan from here on includes them">Count on these from now on</button>' : ''}<button class="btn small" data-inplace="decide">Is it worth moving sites?</button></div>
-      <div class="finding wins"><div class="facts"><table class="ways"><thead><tr><th colspan="2">With the sites of today</th><th></th><th class="num">Saves a year</th></tr></thead><tbody>${rows.join('')}
+      <div class="finding wins"><div class="facts"><table class="ways"><thead><tr><th colspan="2">With the sites of today</th><th class="run"></th><th class="num">Saves a year</th></tr></thead><tbody>${rows.join('')}
         <tr class="total"><td colspan="2"><b>Without moving a warehouse</b></td>${bar(0, won, 'sum')}<td class="num"><b>${money(won)}</b></td></tr>${sites}</tbody></table></div>
       <div class="facts"><table><thead><tr><th></th><th class="num">Today</th><th class="num">Run better</th>${moves ? '<th class="num">New sites too</th>' : ''}</tr></thead><tbody>
         ${fact('Cost a year', p => money(p.cost))}${fact(`Within ${count(days, 'day')}`, p => percent(p.fast))}${fact('Days on the road', p => number(p.days, 1))}${fact('CO₂ a year, tonnes', p => number(p.co2))}</tbody></table>
@@ -18908,7 +19039,15 @@ APP.questions = (() => {
   }
   $('#side-questions').addEventListener('click', e => {
     const b = e.target.closest('[data-q]');
-    if (b) askQuestion(b.dataset.q);
+    if (!b) return;
+    askQuestion(b.dataset.q);
+    // in a narrow window the questions are below the answers, and the first line stays at the top
+    const top = id => $(id).getBoundingClientRect().top;
+    if (top('#dock') < 0 || top('#dock') > innerHeight - 150)
+      scrollBy({
+        top: top(b.dataset.q === 'daily' ? '#mapBox' : '#dock') - $('#answer').offsetHeight,
+        behavior: 'smooth',
+      });
   });
 
   /* ---------------- the years of the long-term plan, on the map ---------------- */
@@ -19490,6 +19629,7 @@ APP.questions = (() => {
         '',
         `<table><thead><tr><th>${r.by}% off</th><th>Best sites if lower</th><th>Best sites if higher</th><th class="num">Cost of sticking</th></tr></thead><tbody>${r.rows.map(x => `<tr><td>${escape(x.label)}</td><td>${escape(names(x.low)) || 'same'}</td><td>${escape(names(x.high)) || 'same'}</td><td class="num">${money(Math.max(x.low.stick, x.high.stick))}</td></tr>`).join('')}</tbody></table>`,
       );
+      body.querySelector('.finding').classList.add('even');
       CHARTS.tornado(
         plot(body),
         r.rows.map(x => ({
@@ -21742,7 +21882,7 @@ APP.tour = (() => {
     const holes = frames.filter(Boolean).map(f => `M${f.x0} ${f.y0}H${f.x1}V${f.y1}H${f.x0}Z`);
     shade.style.clipPath = `path(evenodd,"M0 0H${W}V${H}H0Z${holes.join('')}")`;
     const f = frames[0];
-    const phone = W <= 860;
+    const phone = W <= 940;
     const inStage = f && $('.stage').contains(f.el);
     box.style.width = (phone ? W - 24 : inStage ? Math.max(260, $('.side').clientWidth - 18) : 340) + 'px';
     if (!f && !phone) return;
@@ -21785,7 +21925,7 @@ APP.tour = (() => {
     if (s.go) s.go();
     draw();
     const el = $(value(s.at));
-    if (innerWidth <= 860 && el) el.scrollIntoView({ block: 'start' });
+    if (innerWidth <= 940 && el) el.scrollIntoView({ block: 'start' });
   }
   function begin() {
     if (at >= 0) return;
