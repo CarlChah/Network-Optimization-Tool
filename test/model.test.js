@@ -150,6 +150,14 @@ test('stock follows the articles, how often they are reordered, and the number o
   close(kept.cost, usual.cost, 1e-6);
 });
 
+test('every sample can plan its delivery rounds', () => {
+  for (const { id, make, goals } of SAMPLES.list.filter(s => s.id !== 'retailer')) {
+    const plan = MODEL.solve({ net: make(), goals: { ...goals, stops: 4 } });
+    assert.ok(plan.lanes && plan.sharing, id);
+    assert.ok(plan.steered <= MODEL.solve({ net: make(), goals }).steered * (1 + 1e-6), id);
+  }
+});
+
 test('contracts, promises and agreed rates are kept', () => {
   const scenario = sample();
   const base = MODEL.solve(scenario);

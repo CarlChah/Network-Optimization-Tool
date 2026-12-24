@@ -4304,7 +4304,9 @@ const MODEL = (() => {
       for (const s of free) P.lb[s.y] = P.ub[s.y] = open.has(s.id) ? 1 : 0;
       const R = run(m, { near, above, timeLimit: 250, gap: 1e-4 });
       Object.assign(P, { lb, ub });
-      return R.x ? Object.defineProperty(report(D, m, R), 'root', { value: R.root }) : null;
+      return R.x
+        ? Object.defineProperties(report(D, m, R), { root: { value: R.root }, from: { value: [m, R] } })
+        : null;
     };
     // the same sites, solved again: once as if all of them served an equal share, then from their own last answer until
     // that changes nothing
@@ -4333,6 +4335,7 @@ const MODEL = (() => {
     const take = plan => {
       home = plan.root || home;
       best = { ...plan, status: best.status, gap: best.gap };
+      if (D.goals.stops > 1 && plan.from) best.redo = repriced(D, ...plan.from);
     };
     tried.add(name(best.open));
     take(settle(best));
