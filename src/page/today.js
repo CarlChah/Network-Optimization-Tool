@@ -53,7 +53,7 @@ APP.today = (() => {
     since = performance.now();
     document.body.classList.add('is-opening');
     place.hold({ plan }, true);
-    const why = APP.decision.trouble({ trouble });
+    const why = APP.decision.trouble({ trouble, today: plan });
     stay = why ? 1.9 * STAY : STAY; // more to read
     place.note(words('Today', plan) + (why ? `<span class="why">${CHARTS.escape(why)}</span>` : ''));
   }
