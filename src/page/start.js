@@ -83,7 +83,7 @@ APP.start = (() => {
       <div class="nets">${SAMPLES.list.map(s => tile(s.id, s.name, s.text, `<canvas data-preview="${s.id}"></canvas>`)).join('')}
       </div>
       <div class="nets own">
-        ${tile('own', 'Your own data', 'Excel or CSV. See what is needed first.', glyph('M24 32V10m0 0l-8 8m8-8l8 8M10 30v8h28v-8'))}
+        ${tile('own', 'Your own data', 'Last year’s shipments are enough. Excel or CSV.', glyph('M24 32V10m0 0l-8 8m8-8l8 8M10 30v8h28v-8'))}
         ${tile('blank', 'Empty map', 'Click your sites and customers onto it.', glyph('M24 12v24M12 24h24'))}</div>
       <details class="tune"${tuned ? ' open' : ''}><summary><b>Fine-tune</b> <span data-tuning></span></summary>
         <h3>What may change?</h3><div class="cards three">${panels.SCOPES.map(([id, name, text]) => card('scope', id, name, text)).join('')}</div>

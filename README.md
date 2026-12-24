@@ -2,15 +2,35 @@
 
 **[Open the live tool](https://carlchah.github.io/Network-Optimization-Tool/)**
 
-Which warehouses should run, where should the next one go, and when? This tool answers that on a live map. Pick a network or bring your own, say what may change and what matters most, and it finds the best plan, usually in under a second. Then ask it the questions a board would ask, and run the plan day by day to see if it holds.
+**Built for a manufacturer, retailer or distributor whose freight keeps getting dearer, or whose tariffs just changed, and who has to decide which warehouses to open, close or move.** Bring last year's shipments, and it tells you what to do first, what that takes, when it pays back, and what every month of waiting costs.
 
-It is one page that runs entirely in the browser. No account, no server, nothing to install.
+![Freight goes up 20%: today's network, the best one, and whether the change is worth it](docs/opening.gif)
 
-Six made-up networks to start from: pallets across North America, Europe with its customs borders, a regional distributor, a growing brand, a national retailer with chilled food, and an online shop that ships parcels.
+It is one page that runs entirely in the browser. No account, no server, nothing to install, and your files never leave your computer.
+
+## Why a business needs this now
+
+- In a [2026 survey of 306 US manufacturing logistics leaders](https://factoryinvestigator.com/manufacturer-warehouse-network-survey-2026/), 88% expect their warehouse footprint to change within 18 months, and 75% say their network grew over time rather than being designed.
+- In [KPMG's 2026 survey of 462 large companies](https://kpmg.com/kpmg-us/content/dam/kpmg/corporate-communications/pdf/2026/US%20procurement_supply%20chain%20survey_2026.pdf), 33% plan to rearrange their networks because of tariffs, and transport and logistics are the place where value leaks away most.
+- By [Bain's estimate](https://bain.com/insights/are-your-distribution-and-transportation-costs-out-of-control) (2018), a company with an inefficient network can take 10 to 25% out of its distribution costs.
+
+The decision is large, hard to undo, and usually waits for a study. This tool gives a first answer the same day, with every assumption in view.
+
+## From a problem to a decision
+
+**1. Say what you are facing.** Freight keeps getting dearer, tariffs just changed, space is running out, customers want it faster, you bought a competitor, costs have to come down, or one stop would hurt too much. Each one sets the study up for you. Try it on one of six made-up networks, or on your own.
+
+**2. Bring last year's shipments.** An Excel or CSV export from the transport or order system is enough, as it comes. More on that [below](#your-own-data).
+
+**3. See if it is worth doing.** Changing nothing, the best single move, a step-by-step plan, everything at once, and renting instead of building stand next to each other, with the investment, the payback month by month and the value over the coming years. Then the questions that decide it: what today's network costs if nothing changes, what is left when demand or freight comes out 20% lower, the moves cost double or everything runs a year late, and the most each new site may cost before another place is better.
+
+![Is it worth doing? The options, their payback and the cost of waiting](docs/decision.jpg)
+
+**4. Take it to the meeting.** **Export plan** writes a three-page brief as a PDF. The first page is the decision: what to do, what it takes, when the money is back and what the alternatives are. The other two hold the dated next steps, where the saving comes from, what could go wrong, and what the numbers rest on. The same plan is also available as a workbook, down to every lane.
+
+![The first two pages of the decision brief](docs/brief.jpg)
 
 New to it? Press **Show me around**. Nine short stops let you try each part on a sample network, and put everything back afterwards.
-
-![Today's network turns into the best one while the cost counts down](docs/opening.gif)
 
 ## Questions it answers
 
@@ -20,7 +40,7 @@ New to it? Press **Show me around**. Nine short stops let you try each part on a
 | How many sites do we need? | The cost of running one more or one fewer |
 | Why this site, why not that one? | Click a site: what it saves and adds, and what would have to change for the answer to turn |
 | Where should new sites go? | The best spots anywhere on the map, tested against your own candidates |
-| Is it worth doing, and what does waiting cost? | Changing nothing, one move, a step-by-step plan, all at once and renting, next to each other: investment, payback by month, value over the coming years, what is left of it if the assumptions are wrong, and the most each new site may cost |
+| Is it worth doing, and what does waiting cost? | The options next to each other with their investment, payback and value, and what is left if the assumptions are wrong |
 | When should we make each move? | A yearly plan with demand growth, inflation, investment and a limit on moves per year |
 | What do speed and carbon cost? | The price of each step towards faster or greener delivery |
 | Own, automate or rent? | How to run each site, and from what volume each way pays |
@@ -40,19 +60,25 @@ One click tries the situations companies plan for now: new tariffs, bringing pro
 
 You can also type a change: `close Chicago`, `why not Memphis`, `demand +20% in Dallas`, `at most 4 sites`, `90% within 2 days`.
 
-## A brief for the meeting
-
-**Export plan** writes a two-page brief as a PDF: what to do, what it saves and where that comes from, the moves year by year, how the plan does in 200 random futures, what happens if a site or source goes down, which assumptions could change the answer, and what the numbers rest on. The same plan is also available as a workbook, down to every lane.
-
-![The two pages of the decision brief](docs/brief.jpg)
-
 ## Your own data
 
-Three short tables are enough: **customers** with their demand, **sites** with their capacity, and **sources**. A city name is enough, for the position and as the name. Drop an Excel workbook or CSV files on the page, or paste cells straight from a spreadsheet.
+**Last year's shipments are enough.** One row per shipment, in any order and with any column names:
 
-Everything you leave out gets a stated default, and the tool lists what it filled in before you use it. Optional tables cover products, transport, duties, agreed lane rates, building sizes and the months of the year. Mistakes are named with their table, column and row, and how to fix them. Files are read in your browser and never leave your computer.
+| Needed | Helps if you have it |
+|---|---|
+| The warehouse it left from | The day, for the seasons of the year |
+| Where it went: a city, a ZIP or postal code, or an address in one line | What the carrier charged, to set freight prices to yours |
+| How much: pallets, cartons, units, or the weight | The city of the warehouse, when its name does not say it |
 
-The tool shows every column it reads, with an example. It can also hand you an empty workbook, or one filled with the map on screen.
+Customers, today's sites and how the year runs come out of the file. The tool adds places worth looking at for a new site, lists everything it assumed, and asks what a shipment file cannot say, such as where the goods come from. 120,000 rows are read in about a second.
+
+**Then it checks itself against last year's bills.** It works out what today's network should cost and puts that next to what you paid for freight and for warehouses. Where the two differ, prices are set so that today's network costs what it really did, and every saving is measured from there.
+
+![A shipment file, what was read from it, and the check against last year's bills](docs/upload.jpg)
+
+No file at hand? Press **See it with an example**.
+
+**For more detail** there are three short tables: customers with their demand, sites with their capacity, and sources. Optional ones cover products, transport, duties, agreed lane rates, building sizes and the months of the year. The tool shows every column it reads with an example, and hands you a workbook to fill in. What you leave out gets a stated default, and mistakes are named with their table, column and row.
 
 ## What the model covers
 
@@ -76,6 +102,7 @@ It is one mixed-integer program that picks the sites, their size, how each one i
 - Random networks were also solved with [HiGHS](https://highs.dev), an established open-source solver: every plan this tool calls proven came out the same there, within that tolerance.
 - The live run is a separate day-by-day simulation with random orders and delays, so it checks the plan instead of repeating it. On the sample networks 90 to 96% of units arrive on time, with stock within 4% of what the plan expects.
 - Over several years, a site that is full rents space next door at 50% more per unit, and a new site takes six months to work. Both are planning assumptions, not measured values, and can be changed in Setup.
+- What you leave out of your own data gets a planning value, listed before you use it. Unless you say otherwise, a site costs $350,000 a year plus $7 per pallet of capacity to run and $400,000 plus $9 to open, and handling a pallet costs $7. Smaller units cost less in proportion. These are assumptions, not quotes, so put your own in before you sign anything.
 - Distances are straight lines times 1.2, not road routes.
 - The sample networks are made up. Truck costs start from the American Transportation Research Institute's cost per mile, and emissions from the US EPA's SmartWay factors. All of it can be edited.
 - It suits networks of up to roughly 100 customers and 20 candidate sites.
@@ -98,10 +125,13 @@ npm test         # Node 20 or newer, no packages to install
 | `src/analysis.js` | New locations, random futures, knock-outs, sensitivity, trade-offs, cost to serve |
 | `src/decision.js` | The coming years: when to make each move, what the options are worth and what waiting costs |
 | `src/simulate.js` | The day-by-day run |
-| `src/template.js`, `src/validate.js`, `src/xlsx.js` | Your own data: tables, checks, Excel and CSV |
+| `src/shipments.js`, `src/books.js` | A shipment file turned into a network, and the check against last year's bills |
+| `src/template.js`, `src/validate.js`, `src/xlsx.js` | Your own data in tables: columns, checks, Excel and CSV |
 | `src/study.js` | Opening a saved study: rebuilt field by field, so a file from someone else can only bring text and numbers |
 | `src/map.js`, `src/charts.js` | The map and the charts |
 | `src/brief.js`, `src/paper.js` | The decision brief, and the small PDF writer behind it |
 | `src/page/` | The page: start screen, guided tour, questions, controls, dashboards, tables, command line |
-| `src/samples.js`, `src/cities.js`, `src/states.js` | The sample networks, and the cities and US states the tool knows |
+| `src/samples.js` | The sample networks |
+| `src/cities.js`, `src/states.js`, `src/places.js` | The cities, states and ZIP codes the tool knows, and how an address is read |
 | `data/basemap.json` | Outlines from Natural Earth and the US Census Bureau (public domain), built by `scripts/make-basemap.js` |
+| `data/places.json` | US ZIP code areas from the US Census Bureau (public domain) and 5,000 cities from [GeoNames](https://www.geonames.org) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), built by `scripts/make-places.js` |
