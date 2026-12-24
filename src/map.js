@@ -94,6 +94,37 @@ const NetworkMap = (() => {
     const scale = Math.max(1.5, Math.min(120, fits));
     return { lon: (x0 + x1) / 2, y: (y0 + y1) / 2 + (top - bottom) / 2 / scale, scale };
   }
+  // The nodes worth a picture: a few customers far away, with next to no volume, would make everything else tiny.
+  // units: how much a customer takes -> all nodes, or those left when up to 3% of the volume is out of the picture
+  function core(nodes, W, H, room, units) {
+    const total = nodes.reduce((t, n) => t + units(n), 0);
+    const scale = list => viewOf(list, W, H, room).scale;
+    let left = total * 0.03;
+    let list = nodes;
+    while (left > 0) {
+      // the customers at each edge of the picture, together with their neighbors there
+      const sides = [n => n.lon, n => -n.lon, n => mercator(n.lat), n => -mercator(n.lat)].map(at => {
+        const edge = Math.min(...list.map(at));
+        return new Set(list.filter(n => at(n) < edge + 4));
+      });
+      const choices = sides
+        .map(out => ({ out, units: [...out].reduce((t, n) => t + units(n), 0) }))
+        .filter(s => s.units <= left && s.out.size < list.length && [...s.out].every(n => n.type === 'C'))
+        .map(s => ({ ...s, rest: list.filter(n => !s.out.has(n)) }));
+      if (!choices.length) break;
+      const best = choices.reduce((a, b) => (scale(b.rest) > scale(a.rest) ? b : a));
+      if (scale(best.rest) < scale(list) * 1.1) break;
+      list = best.rest;
+      left -= best.units;
+    }
+    return scale(list) > scale(nodes) * 1.4 ? list : nodes;
+  }
+  // what every customer of a network takes in a year
+  const unitsOf = net => {
+    const by = {};
+    for (const d of net.demand) by[d.customer] = (by[d.customer] || 0) + (+d.qty || 0);
+    return n => (n.type === 'C' && by[n.id]) || 0;
+  };
   // lanes bow a little, so the two directions and near-parallel lanes stay apart
   function bow(ax, ay, bx, by) {
     const dx = bx - ax;
@@ -130,7 +161,8 @@ const NetworkMap = (() => {
     canvas.height = H * ratio;
     const g = canvas.getContext('2d');
     g.setTransform(ratio, 0, 0, ratio, 0, 0);
-    const view = viewOf(net.nodes, W, H, [18, 13, 13]);
+    const room = [18, 13, 13];
+    const view = viewOf(core(net.nodes, W, H, room, unitsOf(net)), W, H, room);
     drawLand(g, basemap, W, H, view);
     const at = n => [W / 2 + (n.lon - view.lon) * view.scale, H / 2 - (mercator(n.lat) - view.y) * view.scale];
     const running = net.nodes.filter(n => net.facilities.some(f => f.id === n.id && +f.existing));
@@ -191,6 +223,7 @@ const NetworkMap = (() => {
       tool: 'move',
       motion: !calm.matches,
       view: { lon: -96, y: mercator(39), scale: 12 },
+      beyond: 0, // customers left out of the picture
     };
     let W = 0;
     let H = 0;
@@ -212,14 +245,24 @@ const NetworkMap = (() => {
       return [ax, ay, ...bow(ax, ay, bx, by), bx, by];
     };
 
-    function fit() {
-      M.view = viewOf([...M.nodes, ...M.ghosts], W, H);
-      M.fitted = true; // until the user moves the map, it keeps showing everything
+    // everything: also the few customers far from all others
+    function fit(everything = false) {
+      const nodes = [...M.nodes, ...M.ghosts];
+      const most = everything ? nodes : core(nodes, W, H, undefined, n => n.size || 0);
+      M.view = viewOf(most, W, H);
+      M.fitted = everything ? 'all' : 'most'; // until the user moves the map, it keeps showing this
+      beyond(nodes.length - most.length);
       draw();
+    }
+    function beyond(count) {
+      if (count === M.beyond) return;
+      M.beyond = count;
+      if (on.beyond) on.beyond(count);
     }
     function zoom(factor, px = W / 2, py = H / 2) {
       const before = place(px, py);
-      M.fitted = false;
+      M.fitted = '';
+      beyond(0);
       M.view.scale = Math.max(1.5, Math.min(300, M.view.scale * factor));
       const after = place(px, py);
       M.view.lon += before.lon - after.lon;
@@ -687,7 +730,8 @@ const NetworkMap = (() => {
           const p = place(x, y);
           on.drag(drag.node.id, p.lat, p.lon);
         } else {
-          M.fitted = false;
+          M.fitted = '';
+          beyond(0);
           M.view.lon = drag.view.lon - (x - drag.x) / M.view.scale;
           M.view.y = drag.view.y + (y - drag.y) / M.view.scale;
           draw();
@@ -750,7 +794,7 @@ const NetworkMap = (() => {
       [W, H] = [w, h];
       canvas.width = Math.round(w * ratio);
       canvas.height = Math.round(h * ratio);
-      if (first || M.fitted) fit();
+      if (first || M.fitted) fit(M.fitted === 'all');
       if (first) return;
       paint(performance.now()); // at once, so a resize never shows an empty map
     };
@@ -804,6 +848,6 @@ const NetworkMap = (() => {
       },
     };
   }
-  return { create, preview, countryAt, COLORS, short, mercator, outlines, viewOf, bow };
+  return { create, preview, countryAt, COLORS, short, mercator, outlines, viewOf, core, unitsOf, bow };
 })();
 if (typeof module !== 'undefined') module.exports = NetworkMap;

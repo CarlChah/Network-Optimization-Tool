@@ -252,6 +252,13 @@ APP.data = (() => {
       const ext = (/\.([a-z0-9]+)$/i.exec(file.name) || [])[1];
       if (!CHECK.file(R, file.name, file.size, ['xlsx', 'csv', 'tsv', 'txt', 'json'])) continue;
       const base = file.name.replace(/\.[a-z0-9]+$/i, '');
+      if (file.size > 3e6) {
+        // reading takes a moment: say so, and let that be painted first
+        const panel = box.querySelector('#outcome');
+        if (panel) panel.innerHTML = `<div class="outcome"><p class="wait">Reading ${escape(file.name)}…</p></div>`;
+        if (panel) panel.scrollIntoView({ block: 'nearest' });
+        await new Promise(done => setTimeout(done, 40));
+      }
       try {
         if (/json/i.test(ext)) return openStudy(await file.text());
         if (/xlsx/i.test(ext)) {

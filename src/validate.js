@@ -63,11 +63,12 @@ const UPLOAD_CHECK = (() => {
       R.error('file-empty', `"${name}" is empty (0 bytes).`, 'Save the file again and re-upload it.');
       return false;
     }
-    if (size > 25 * 1024 * 1024) {
+    const most = ext === 'xlsx' ? 25 : 60; // a workbook unpacks to many times its size
+    if (size > most * 1024 * 1024) {
       R.error(
         'file-size',
-        `"${name}" is ${(size / 1048576).toFixed(0)} MB; the limit is 25 MB.`,
-        'Remove the sheets and columns the tool does not use.',
+        `"${name}" is ${(size / 1048576).toFixed(0)} MB; the limit is ${most} MB.`,
+        'Shipments of three months are enough, they are scaled up to a year. Or leave out the columns the tool does not use.',
       );
       return false;
     }

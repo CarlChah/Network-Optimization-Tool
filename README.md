@@ -76,7 +76,7 @@ You can also type a change: `close Chicago`, `why not Memphis`, `demand +20% in 
 | Where it went: a city, a ZIP or postal code, or an address in one line | What the carrier charged, to set freight prices to yours |
 | How much: pallets, cartons, units, or the weight | The city of the warehouse, when its name does not say it |
 
-Customers, today's sites and how the year runs come out of the file. The tool adds the warehouse markets worth looking at for a new site, at the rents and wages of each place, lists everything it assumed, and asks what a shipment file cannot say, such as where the goods come from. 120,000 rows are read in about a second.
+Customers, today's sites and how the year runs come out of the file. The tool adds the warehouse markets worth looking at for a new site, at the rents and wages of each place, lists everything it assumed, and asks what a shipment file cannot say, such as where the goods come from. 200,000 rows are read in about two seconds.
 
 **Then it checks itself against last year's bills.** It works out what today's network should cost and puts that next to what you paid for freight and for warehouses. Where the two differ, prices are set so that today's network costs what it really did, and every saving is measured from there.
 

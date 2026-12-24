@@ -538,7 +538,9 @@ const BRIEF = (() => {
     const { nodes } = d.net;
     const { plan } = d;
     const used = nodes.filter(n => plan.customers[n.id] || plan.sites[n.id] || plan.sources[n.id]);
-    const view = NetworkMap.viewOf(used.length ? used : nodes, w, h, [26, 16, 16]);
+    const room = [26, 16, 16];
+    const most = NetworkMap.core(used.length ? used : nodes, w, h, room, NetworkMap.unitsOf(d.net));
+    const view = NetworkMap.viewOf(most, w, h, room);
     const X = lon => x0 + w / 2 + (lon - view.lon) * view.scale;
     const Y = m => y0 + h / 2 - (m - view.y) * view.scale;
     const at = Object.fromEntries(nodes.map(n => [n.id, [X(n.lon), Y(NetworkMap.mercator(n.lat))]]));

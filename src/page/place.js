@@ -152,7 +152,12 @@ APP.place = (() => {
   };
 
   /* ---------------- the map itself ---------------- */
+  let beyond = 0; // customers far from all others, left out of the picture until Fit is pressed again
   const map = NetworkMap.create($('#map'), APP.BASEMAP, {
+    beyond(count) {
+      beyond = count;
+      renderLegend();
+    },
     drag(id, lat, lon) {
       const move = () => Object.assign(node(id), { lat, lon });
       change(`Moved ${short(id)}`, move, { key: 'drag ' + id, quick: true });
@@ -254,7 +259,9 @@ APP.place = (() => {
         : []),
       ...(steps || []).map((text, i) => [mark(`<circle cx="8" cy="8" r="5" fill="${COLORS.scale[i]}"/>`), text]),
     ];
-    $('#legend').innerHTML = items.map(([i, t]) => `<span>${i}${escape(t)}</span>`).join('');
+    $('#legend').innerHTML =
+      items.map(([i, t]) => `<span>${i}${escape(t)}</span>`).join('') +
+      (beyond ? `<span>${beyond} customer${beyond > 1 ? 's' : ''} farther out: press Fit</span>` : '');
   }
   const ready = APP.ready;
 
@@ -498,7 +505,7 @@ APP.place = (() => {
   });
   $('#zoomIn').addEventListener('click', () => map.zoom(1.4));
   $('#zoomOut').addEventListener('click', () => map.zoom(1 / 1.4));
-  $('#zoomFit').addEventListener('click', () => map.fit());
+  $('#zoomFit').addEventListener('click', () => map.fit(beyond > 0));
   const motion = v => $('#flows').setAttribute('aria-pressed', map.motion(v));
   $('#flows').addEventListener('click', () => motion(!map.motion()));
   motion();

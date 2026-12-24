@@ -146,11 +146,21 @@ const SLIDES = (() => {
 
   // a path without what lies outside a box: areas are cut along its edges, lines lose the points beyond them
   function cut(d, { x, y, w, h }, area) {
-    if (d.some(c => c[0] === 'C')) return d;
+    const within = ([a, b]) => a >= x && a <= x + w && b >= y && b <= y + h;
+    const points = d.flatMap(([, ...v]) => v.flatMap((_, i) => (i % 2 ? [] : [[v[i], v[i + 1]]])));
+    if (points.every(within)) return d;
     const rings = [];
     for (const [c, ...v] of d) {
+      const ring = rings[rings.length - 1];
       if (c === 'M') rings.push([v]);
-      else if (c === 'L') rings[rings.length - 1].push(v);
+      else if (c === 'L') ring.push(v);
+      else if (c === 'C') {
+        const from = ring[ring.length - 1];
+        for (let i = 1; i <= 16; i++) {
+          const [t, u] = [i / 16, 1 - i / 16];
+          ring.push([0, 1].map(k => u ** 3 * from[k] + 3 * u * u * t * v[k] + 3 * u * t * t * v[2 + k] + t ** 3 * v[4 + k])); // prettier-ignore
+        }
+      }
     }
     const sides = [
       [p => p[0] >= x, (a, b) => [x, a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0])]],
