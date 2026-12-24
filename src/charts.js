@@ -605,7 +605,8 @@ const CHARTS = (() => {
   function timeline(root, values, { days, low = 0, high, format, label, bands = [] }) {
     const [W, H] = size(root);
     const [L, R, T, B] = [44, 6, 8, 18];
-    const top = high ?? Math.max(1e-9, ...values) * 1.1;
+    const most = high ?? Math.max(...values) * 1.1;
+    const top = most > low ? most : low + 3; // nothing but zeros so far
     const x = d => L + ((W - L - R) * d) / days;
     const y = v => T + (H - T - B) * (1 - (Math.max(low, Math.min(top, v)) - low) / (top - low));
     const path = line(values.map((v, i) => [x(i + 1), y(v)]));
