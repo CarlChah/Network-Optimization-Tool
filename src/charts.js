@@ -39,9 +39,11 @@ const CHARTS = (() => {
     const raw = (high - low || 1) / count;
     const size = 10 ** Math.floor(Math.log10(raw));
     const step = [1, 2, 2.5, 5, 10].map(m => m * size).find(s => s >= raw);
-    const out = [];
-    for (let v = Math.ceil(low / step - 1e-9) * step; v <= high + step * 1e-6; v += step) out.push(v);
-    return out;
+    const first = Math.ceil(low / step - 1e-9);
+    return Array.from(
+      { length: Math.max(0, Math.floor(high / step + 1e-6) - first + 1) },
+      (_, i) => (first + i) * step,
+    );
   }
   // axis labels in one unit, with just enough decimals to tell the ticks apart
   function axis(low, high) {
@@ -128,7 +130,7 @@ const CHARTS = (() => {
     const [L, R, T, B] = [50, 14, 14, 24];
     const costs = points.map(p => p.cost);
     const [low, high] = [Math.min(...costs), Math.max(...costs)];
-    const pad = (high - low) * 0.12 || high * 0.02 || 1;
+    const pad = high - low > high * 1e-6 ? (high - low) * 0.12 : high * 0.02 || 1;
     const [y0, y1] = [low - pad * 2.4, high + pad];
     const [n0, n1] = [points[0].n, points[points.length - 1].n];
     const x = n => L + 12 + (W - L - R - 24) * (n1 === n0 ? 0.5 : (n - n0) / (n1 - n0));
@@ -198,7 +200,7 @@ const CHARTS = (() => {
           Array.from({ length: months / 12 }, (_, i) =>
             months / 12 > 6 && i % 2
               ? ''
-              : `<text x="${x(i * 12 + 6)}" y="${H - 5}" text-anchor="middle">year ${i + 1}</text>`,
+              : `<text x="${x(i * 12 + 6)}" y="${H - 5}" text-anchor="middle">${x(12) - x(0) < 40 ? '' : 'year '}${i + 1}</text>`,
           ).join('') +
           order
             .map(
@@ -378,7 +380,8 @@ const CHARTS = (() => {
     const ys = points.map(p => p.y);
     const span = (list, share) => {
       const [a, b] = [Math.min(...list), Math.max(...list)];
-      const pad = (b - a) * share || Math.abs(b) * 0.05 || 1;
+      // points that differ by a rounding error are the same
+      const pad = b - a > Math.abs(b) * 1e-6 ? (b - a) * share : Math.abs(b) * 0.05 || 1;
       return [a - pad, b + pad];
     };
     const [x0, x1] = span(xs, 0.06);
@@ -631,7 +634,7 @@ const CHARTS = (() => {
   // rows: { label, low, high, note, tip }: change in cost when the assumption is lower and higher
   function tornado(root, rows, by) {
     const W = Math.max(280, root.clientWidth);
-    const [L, R, T, row] = [Math.min(160, W * 0.34), 10, 22, 26];
+    const [L, R, T, row] = [Math.max(...rows.map(r => r.label.length)) * 6.6 + 14, 6, 22, 26];
     const H = T + rows.length * row + 4;
     const most = Math.max(1, ...rows.flatMap(r => [Math.abs(r.low), Math.abs(r.high)]));
     const mid = L + (W - L - R) / 2;
@@ -750,6 +753,7 @@ const CHARTS = (() => {
     number,
     money,
     percent,
+    ticks,
     curve,
     cash,
     bars,
