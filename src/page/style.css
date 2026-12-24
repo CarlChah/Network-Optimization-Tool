@@ -1248,6 +1248,7 @@ table.pick small {
 }
 .facts .hint + [data-bars],
 [data-bars] + .hint,
+.facts .hint + .hint,
 table + .hint {
   margin-top: 6px;
 }
