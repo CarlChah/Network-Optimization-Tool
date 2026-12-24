@@ -2,7 +2,7 @@
 
 [![Tests](https://github.com/CarlChah/Network-Optimization-Tool/actions/workflows/test.yml/badge.svg)](https://github.com/CarlChah/Network-Optimization-Tool/actions/workflows/test.yml)
 
-**[Open the live tool](https://carlchah.github.io/Network-Optimization-Tool/)**
+**[Open the live tool](https://carlchah.github.io/Network-Optimization-Tool/)**, or download [`index.html`](index.html) and open it in a browser.
 
 **Built for a manufacturer, retailer or distributor whose freight costs keep rising, or whose tariffs just changed, and who has to decide which warehouses to open, close or move.** Bring last year's shipments, and it tells you what to do first, what that takes, when it pays back, and what every month of waiting costs.
 
