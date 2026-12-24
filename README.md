@@ -1,5 +1,7 @@
 # Network Optimization Tool
 
+[![Tests](https://github.com/CarlChah/Network-Optimization-Tool/actions/workflows/test.yml/badge.svg)](https://github.com/CarlChah/Network-Optimization-Tool/actions/workflows/test.yml)
+
 **[Open the live tool](https://carlchah.github.io/Network-Optimization-Tool/)**
 
 **Built for a manufacturer, retailer or distributor whose freight costs keep rising, or whose tariffs just changed, and who has to decide which warehouses to open, close or move.** Bring last year's shipments, and it tells you what to do first, what that takes, when it pays back, and what every month of waiting costs.
@@ -156,9 +158,9 @@ It is one mixed-integer program that picks the sites, their size, how each one i
 Open `index.html`, or serve the folder. To change the tool, edit `src/` and rebuild:
 
 ```bash
-node build.js    # writes index.html
-npm test         # Node 20 or newer, no packages to install
-npm run test:browser   # clicks through the page, once Playwright is installed (npm install --no-save playwright)
+node build.js           # writes index.html
+npm test                # Node 20 or newer, no packages to install
+npm run test:browser    # clicks through the page; needs Playwright: npm install --no-save playwright
 ```
 
 | File | What it holds |
