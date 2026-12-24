@@ -158,6 +158,7 @@ Open `index.html`, or serve the folder. To change the tool, edit `src/` and rebu
 ```bash
 node build.js    # writes index.html
 npm test         # Node 20 or newer, no packages to install
+npm run test:browser   # clicks through the page, once Playwright is installed (npm install --no-save playwright)
 ```
 
 | File | What it holds |

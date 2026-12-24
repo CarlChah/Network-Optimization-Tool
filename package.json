@@ -5,6 +5,7 @@
   "description": "Decide which warehouses to run, where the next one goes and when. A live map, optimizer and day-by-day simulation in one page.",
   "scripts": {
     "build": "node build.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "test:browser": "node --test --test-timeout=120000 test/browser/*.test.js"
   }
 }

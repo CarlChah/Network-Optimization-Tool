@@ -1,0 +1,164 @@
+// The built page in a real browser, used the way a person would. Needs Playwright: see the README.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { chromium } = require('playwright');
+
+const PAGE = 'file://' + path.join(__dirname, '../../index.html');
+const NONSENSE = /.{0,40}(NaN|undefined|Infinity|\[object).{0,20}/s;
+const DESK = { width: 1440, height: 860 };
+const PHONE = { width: 390, height: 844 };
+
+let browser;
+test.before(async () => (browser = await chromium.launch()));
+test.after(() => browser.close());
+
+// a page of its own, and at its end the errors it met
+async function visit(size, use) {
+  const context = await browser.newContext({ viewport: size, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.route(/^https?:/, r => r.abort()); // it has to work without a connection
+  await page.goto(PAGE);
+  await use(page);
+  await context.close();
+  assert.deepEqual(errors, []);
+}
+const solved = page => page.waitForFunction(() => APP.ready() && !APP.S.behind);
+const settled = page => page.waitForFunction(() => !document.querySelector('#dockBody .wait, #dockBody .progress'));
+
+async function start(page, problem, network) {
+  await page.click(`#start [data-problem=${problem}]`);
+  await page.click(`#start [data-net=${network}]`);
+  await page.click('#start [data-go]');
+  await solved(page);
+  await page.keyboard.press('Escape'); // skips the opening
+}
+// what a reader would notice: words that are no words, and a page wider than its window
+async function sound(page, where) {
+  const text = await page.evaluate(() => document.querySelector('.app, main, body').innerText);
+  assert.doesNotMatch(text, NONSENSE, where);
+  const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  assert.ok(over <= 1, `${where} is ${over} px wider than the window`);
+}
+const questions = page => page.$$eval('[data-q]', list => list.map(b => b.dataset.q));
+
+for (const [device, size, network] of [
+  ['a desktop', DESK, 'northAmerica'],
+  ['a phone', PHONE, 'growing'],
+])
+  test(`every question has an answer on ${device}`, () =>
+    visit(size, async page => {
+      await start(page, 'freight', network);
+      const all = await questions(page);
+      assert.ok(all.length > 12, all.join());
+      for (const q of all) {
+        await page.evaluate(id => document.querySelector(`[data-q=${id}]`).click(), q);
+        await page.waitForTimeout(150);
+        await settled(page);
+        await sound(page, q);
+        if (q === 'daily') await page.click('#liveStop');
+      }
+    }));
+
+test('every situation can be tried and undone', () =>
+  visit(DESK, async page => {
+    await start(page, 'look', 'europe');
+    await page.click('[data-side=events]');
+    const before = await page.evaluate(() => JSON.stringify(APP.S.scenario));
+    const count = await page.locator('#side-events [data-situation]').count();
+    assert.ok(count > 5);
+    for (let i = 0; i < count; i++) {
+      await page.locator('#side-events [data-situation]').nth(i).click();
+      await solved(page);
+      await sound(page, `situation ${i + 1}`);
+      await page.evaluate(() => APP.undo());
+      await solved(page);
+    }
+    assert.equal(await page.evaluate(() => JSON.stringify(APP.S.scenario)), before);
+  }));
+
+test('a site can be dragged to another place, and back with undo', () =>
+  visit(DESK, async page => {
+    await start(page, 'look', 'northAmerica');
+    const place = () => page.evaluate(() => [APP.node('DC Dallas').lat, APP.node('DC Dallas').lon]);
+    const from = await place();
+    const [x, y] = await page.evaluate(() => {
+      const box = document.querySelector('#map').getBoundingClientRect();
+      const [left, top] = APP.place.map.screen('DC Dallas');
+      return [box.left + left, box.top + top];
+    });
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (let i = 1; i <= 10; i++) await page.mouse.move(x + i * 6, y - i * 4);
+    await page.mouse.up();
+    const to = await place();
+    assert.ok(to[0] > from[0] && to[1] > from[1], `${from} to ${to}`);
+    await solved(page);
+    await page.keyboard.press('Control+z');
+    assert.deepEqual(await place(), from);
+  }));
+
+test('a list of shipments leads to a decision', () =>
+  visit(DESK, async page => {
+    await page.click('#start [data-problem=tariffs]');
+    await page.click('#start .nets.own .net');
+    await page.click('#start [data-go]');
+    await page.click('#data [data-try]');
+    await page.fill('[data-ship=inbound]', 'Long Beach, CA from China; Savannah, GA');
+    await page.click('#data [data-use]');
+    await solved(page);
+    await page.waitForFunction(() => APP.answerTo('decide')?.state === 'done');
+    assert.match(await page.innerText('#answer'), /tariff.*China/is);
+    await sound(page, 'own data');
+  }));
+
+test('the plan can be presented and taken along', () =>
+  visit(DESK, async page => {
+    await start(page, 'freight', 'growing');
+    const pick = async what => {
+      await page.click('#saveResults');
+      await page.click(`[data-export=${what}]`);
+    };
+    await pick('present');
+    await page.waitForSelector('.tale-bar');
+    const scenes = await page.locator('.tale-bar i').count();
+    assert.ok(scenes >= 5);
+    for (let i = 0; i < scenes; i++) {
+      assert.doesNotMatch(await page.innerText('#tale'), NONSENSE);
+      await page.keyboard.press('ArrowRight');
+    }
+    await page.keyboard.press('Escape');
+
+    const file = async (go, ending) => {
+      const [download] = await Promise.all([page.waitForEvent('download'), go()]);
+      assert.match(download.suggestedFilename(), ending);
+      const { size } = require('node:fs').statSync(await download.path());
+      assert.ok(size > 5000, `${download.suggestedFilename()} holds ${size} bytes`);
+    };
+    for (const what of ['case', 'quotes', 'workbook']) await file(() => pick(what), /\.xlsx$/);
+    await pick('brief');
+    await file(() => page.click('#brief button:has-text("PDF")'), /\.pdf$/);
+    await file(() => page.click('#brief button:has-text("lides")'), /\.pptx$/);
+  }));
+
+test('the walkthrough leaves everything as it was', () =>
+  visit(DESK, async page => {
+    await page.click('#start [data-tour]');
+    await page.waitForSelector('.tour:not([hidden])');
+    await solved(page);
+    const before = await page.evaluate(() => JSON.stringify(APP.S.scenario));
+    const stops = +(await page.innerText('.tour footer span')).match(/\d+$/)[0];
+    for (let i = 0; i < stops; i++) {
+      const show = page.locator('.tour [data-tour=show]');
+      if (await show.count()) {
+        await show.click();
+        await page.waitForSelector('.tour :text("✓")');
+      }
+      await page.click('.tour .primary');
+      await page.waitForTimeout(500);
+    }
+    assert.ok(await page.locator('.tour').isHidden());
+    assert.equal(await page.evaluate(() => JSON.stringify(APP.S.scenario)), before);
+  }));
