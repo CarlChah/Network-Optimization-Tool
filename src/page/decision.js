@@ -73,9 +73,19 @@ APP.decision = (() => {
       ? ''
       : `${cause()} ${by > 0 ? 'adds' : 'takes'} ${money(Math.abs(by))} a year ${by > 0 ? 'to' : 'off'} the cost of today’s network.`;
   }
+  // more demand than the sources can deliver, which no change of sites cures
+  function dry(r) {
+    const from = r.stay.find(y => y.unmet > 0.002);
+    const left = best(r).end.unmet;
+    return from && left > 0.002
+      ? `From year ${from.year} the sources cannot keep up, whatever the sites: ${percent(left)} of demand goes undelivered in year ${r.options.years}.`
+      : '';
+  }
   function verdict(r) {
     const p = best(r);
     const years = r.options.years;
+    if (p.id === 'stay' && dry(r))
+      return ['Find more supply first.', `${dry(r)} With what they deliver, no change of sites pays for itself.`];
     if (p.id === 'stay')
       return [
         'Not now: today’s network is the right one.',
@@ -89,7 +99,7 @@ APP.decision = (() => {
       ];
     return [
       `${moves(p)}.`,
-      `It takes ${money(p.invest)}, ${p.payback == null ? `does not pay back within ${years} years` : `pays back in ${pays(p.payback)}`} and is worth ${money(p.value)} over ${years} years in today’s money.`,
+      `It takes ${money(p.invest)}, ${p.payback == null ? `does not pay back within ${years} years` : `pays back in ${pays(p.payback)}`} and is worth ${money(p.value)} over ${years} years in today’s money.${dry(r) ? ` ${dry(r)}` : ''}`,
     ];
   }
   // what the goals asked for, and what the plan makes of it, measured in the last year
@@ -329,7 +339,7 @@ APP.decision = (() => {
         .sort((x, y) => x - y)
         .map(v => `<option value="${v}"${v === o[k] ? ' selected' : ''}>${read(v)}</option>`)
         .join('')}</select></label>`;
-    body.innerHTML = `${pointless && p.id === 'stay' ? '<p class="warn">There is no business case to write: no option beats changing nothing. The brief shows what was compared.</p>' : ''}<p class="say">${escape(trouble(r))} <b>${escape(bold)}</b> ${escape(rest)} ${
+    body.innerHTML = `${pointless && p.id === 'stay' ? '<p class="warn">There is no business case to write: no option beats changing nothing. The brief shows what was compared.</p>' : ''}<p class="say"><b>${escape(bold)}</b> ${escape(rest)} ${
       wait > 1000
         ? `<b>Every month of waiting costs ${money(wait)}.</b>`
         : a.state === 'busy' && p.id !== 'stay'
@@ -351,20 +361,20 @@ APP.decision = (() => {
     // the map shows the recommended network as soon as it is known
     if (seen !== r.rows[0].plan) {
       seen = r.rows[0].plan;
-      if (p.id !== 'stay') put(p);
-      APP.dashboard.headline();
+      put(p);
     }
   }
   function put(row) {
     if (row)
       place.look(
         row.plan,
-        `<span><b>${escape(name(row))}</b>, ${count(row.plan.open.length, 'site')} once done</span>`,
+        `<span><b>${escape(name(row))}</b>, ${count(row.plan.open.length, 'site')}${row.id === 'stay' ? '' : ' once done'}</span>`,
       );
     else place.look(null);
     shown = row ? row.id : '';
     for (const x of document.querySelectorAll('[data-option]'))
       x.setAttribute('aria-pressed', x.dataset.option === shown);
+    APP.dashboard.headline();
   }
   // the map shows the cheapest network for a year; what of it does not pay off in time gets a word
   function leftOut(r) {
@@ -387,15 +397,24 @@ APP.decision = (() => {
       ? `The best network for a single year also has you ${what.join(' and ')}. With the months a move takes and at most ${count(r.options.pace, 'move')} a year, that does not earn its money back within ${years} years.${held}`
       : held.trim();
   }
-  // why the sentence above the map asks for more than the steps recommended below it
-  function apart() {
+  // the sentence above the map while an option is shown on it: that option, and how it differs from the best single year
+  function headline() {
     const { result: r } = APP.answerTo('decide') || {};
-    if (!seen || APP.questions.asked() !== 'decide' || !r || !r.rows) return '';
-    return best(r).id === 'stay'
-      ? 'Best for a single year. Over the years the change does not earn its money back, see below.'
-      : leftOut(r)
-        ? 'Best for a single year, with every move at once. The steps worth taking are below.'
-        : '';
+    const x = shown && r && r.rows && APP.questions.asked() === 'decide' && r.rows.find(row => row.id === shown);
+    if (!x) return null;
+    const years = `over ${r.options.years} years`;
+    const { today, plan } = S;
+    const saves = today && today.lanes ? today.cost - plan.cost : 0;
+    const alike = x.plan.open.length === plan.open.length && x.plan.open.every(id => plan.open.includes(id));
+    return {
+      main:
+        x.id === 'stay'
+          ? `<b>Keep the sites you run today.</b> ${x === best(r) ? (dry(r) ? 'The sources run short before they do.' : `No change pays for itself ${years}.`) : `They cost ${money(x.end.cost)} in year ${r.options.years}.`}`
+          : `<b>${escape(moves(x))}.</b> ${x.value >= 0 ? `That is worth <em>${money(x.value)}</em> ${years}.` : `That costs ${money(-x.value)} more than changing nothing ${years}, for the goals you set.`}`,
+      hint: alike
+        ? 'It is the best network for a single year as well.'
+        : `For a single year ${count(plan.open.length, 'site')} would be best${saves > 0 ? `, saving ${money(saves)}` : ''}. This also counts the cost and delay of each move, and growth.`,
+    };
   }
   // contract space in the same places, where that is as good for much less money up front
   function renting(r) {
@@ -542,6 +561,7 @@ APP.decision = (() => {
   });
   APP.on('look', () => {
     shown = '';
+    APP.dashboard.headline();
     for (const x of document.querySelectorAll('[data-option]')) x.setAttribute('aria-pressed', false);
   });
   function leave() {
@@ -550,5 +570,5 @@ APP.decision = (() => {
   }
   APP.on('leave', leave);
 
-  return { draw, ask, trouble, goods, forBrief, name, best, apart, leave, excel };
+  return { draw, ask, trouble, goods, forBrief, name, best, headline, leave, excel };
 })();

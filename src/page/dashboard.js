@@ -602,10 +602,11 @@ APP.dashboard = (() => {
         : p.status === 'optimal'
           ? `Solved to the best plan in ${number(Math.max(0.1, p.time / 1000), 1)} s.`
           : `Best found in ${number(p.time / 1000)} s, at most ${number(p.gap * 100, 1)}% above the best possible.`;
+    const option = special && APP.decision.headline();
     el.innerHTML =
-      `<p class="main"><b>${escape(what)}: ${count(p.open.length, 'site')} in all.</b>${worth}</p>` +
-      `<p class="last">${S.trouble && t ? escape(APP.decision.trouble(S)) + ' ' : ''}${S.told ? escape(S.told) + ' ' : ''}<span class="hint">${escape((special && APP.decision.apart()) || proof)}</span></p>` +
-      (bound.length
+      `<p class="main">${option ? option.main : `<b>${escape(what)}: ${count(p.open.length, 'site')} in all.</b>${worth}`}</p>` +
+      `<p class="last">${S.trouble && t ? escape(APP.decision.trouble(S)) + ' ' : ''}${S.told ? escape(S.told) + ' ' : ''}<span class="hint">${escape(option ? option.hint : proof)}</span></p>` +
+      (bound.length && !option
         ? `<p class="note info">The lease of ${escape(APP.list(bound))} still runs${bound.length === 1 ? ` for ${count(+facility(bound[0]).lease, 'year')}` : ''}. “Is it worth doing?” plans the closing around it.</p>`
         : '') +
       shown()
