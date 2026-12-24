@@ -31,6 +31,7 @@ const APP = (() => {
     mine: null, // the numbers and charts the user picked for their own dashboard
     plan: null,
     today: null,
+    trouble: null, // what the events in effect add to the cost of today's network
     months: null,
     knock: null,
     points: null,
@@ -103,13 +104,15 @@ const APP = (() => {
     if (kind === 'plan') {
       if (job.quick) return { plan: MODEL.solve(scenario, { timeLimit: 6000 }) };
       const today = MODEL.today(scenario);
-      if (job.first) post({ first: today }); // known at once, and something to look at
-      const best = MODEL.solve(scenario, { onDraft: draft => post({ draft, today }) });
+      const trouble = DECISION.trouble(scenario, today);
+      if (job.first) post({ first: today, trouble }); // known at once, and something to look at
+      const best = MODEL.solve(scenario, { onDraft: draft => post({ draft, today, trouble }) });
       if (!best.lanes) return { plan: best };
-      post({ plan: best, today });
+      post({ plan: best, today, trouble });
       return {
         plan: best,
         today,
+        trouble,
         months: MODEL.year(scenario, best),
         knock: ANALYSIS.knockouts(scenario, best),
       };
@@ -244,7 +247,7 @@ const APP = (() => {
     clearTimeout(curveTimer);
     busyTimer = setTimeout(() => arrived < mine && emit('busy', true), 350);
     const take = r => {
-      if (r.first) return mine === version && emit('first', r.first);
+      if (r.first) return mine === version && emit('first', r);
       const plan = r.draft || r.plan;
       if (mine < arrived || mine <= loaded || !plan) return;
       // a draft is the best plan of a search that still goes on; what changed is told against the plan before it
@@ -259,7 +262,10 @@ const APP = (() => {
         S.today = S.months = S.points = S.knock = null;
         S.month = 0;
       }
-      if (r.today) S.today = r.today;
+      if (r.today) {
+        S.today = r.today;
+        S.trouble = r.trouble;
+      }
       S.behind = !r.today; // the comparison with today still belongs to the plan before this one
       if (r.months) {
         S.months = r.months;

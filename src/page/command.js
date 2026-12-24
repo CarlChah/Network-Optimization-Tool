@@ -191,7 +191,7 @@
         run: () => APP.panels.setStyle(name),
       })),
       ...APP.panels.SCOPES.map(([id, name, text]) => ({ text: name, extra: text, run: () => APP.panels.setScope(id) })),
-      ...APP.panels.SITUATIONS.filter(x => x.fits()).map(x => ({
+      ...APP.panels.SITUATIONS.filter(x => x.fits(net())).map(x => ({
         text: x.name,
         extra: x.text,
         run: () => APP.panels.situation(x.name),

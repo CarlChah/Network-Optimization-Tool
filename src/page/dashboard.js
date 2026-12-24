@@ -32,14 +32,14 @@ APP.dashboard = (() => {
     }
     return cost;
   }
-  // how long the yearly saving against today takes to earn the investment back, or null if it does not
+  // how long the yearly saving against today takes to earn the investment back, or null if it does not. It starts when
+  // the sites are ready.
   function payback(p) {
     const cost = investment(p);
     const saved = S.today && S.today.lanes ? running(S.today) - running(p) : 0;
     if (!cost || saved <= 0) return null;
-    return saved > cost
-      ? count(Math.max(1, Math.ceil((12 * cost) / saved)), 'month')
-      : `${number(cost / saved, 1)} years`;
+    const months = Math.ceil((12 * cost) / saved + S.scenario.longTerm.lead);
+    return months <= 24 ? count(months, 'month') : `${number(months / 12, 1)} years`;
   }
   const running = p => p.cost - term(p, 'Site changes');
   // id: [name, function of (plan, reference) -> [value, note]]
@@ -591,7 +591,7 @@ APP.dashboard = (() => {
           : `Best found in ${number(p.time / 1000)} s, at most ${number(p.gap * 100, 1)}% above the best possible.`;
     el.innerHTML =
       `<p class="main"><b>${escape(what)}: ${count(p.open.length, 'site')} in all.</b>${worth}</p>` +
-      `<p class="last">${S.told ? escape(S.told) + ' ' : ''}<span class="hint">${proof}</span></p>` +
+      `<p class="last">${S.trouble && t ? escape(APP.decision.trouble(S)) + ' ' : ''}${S.told ? escape(S.told) + ' ' : ''}<span class="hint">${proof}</span></p>` +
       shown()
         .notes.map(n => `<p class="note ${n.level}">${escape(n.text)}</p>`)
         .join('');

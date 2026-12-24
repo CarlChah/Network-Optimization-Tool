@@ -602,7 +602,13 @@ input[type='range']:hover::-webkit-slider-thumb {
 .looking .count {
   font-variant-numeric: tabular-nums;
 }
+.looking .why {
+  font-size: 14px;
+  color: var(--bad);
+}
 .is-opening .looking {
+  flex-direction: column;
+  gap: 3px;
   font-size: 17px;
   padding: 10px 18px;
   box-shadow: 0 16px 44px rgba(0, 0, 0, 0.5);
@@ -1440,6 +1446,20 @@ h2 + .event {
 }
 .sheet footer .hint {
   margin-right: auto;
+}
+.tune {
+  margin-top: 12px;
+}
+.tune summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--muted);
+}
+.tune summary b {
+  color: var(--ink);
+}
+.tune .knobs {
+  margin-top: 12px;
 }
 .nets {
   display: grid;
@@ -5783,6 +5803,17 @@ const DECISION = (() => {
       return out;
     };
     const over = p => p.over || 0;
+    const weight = p => M.weight(p, goals);
+    // rules for the new network that a plan does not keep, such as the most one site may carry
+    const breaks = p => {
+      const at = Object.fromEntries(net.nodes.map(n => [n.id, n.country || '']));
+      const home = M.homeOf(net);
+      const bought = {};
+      for (const l of p.lanes) if (l.kind !== 'out') bought[at[l.from]] = (bought[at[l.from]] || 0) + l.qty;
+      const abroad = Object.keys(bought).filter(c => c && c !== home);
+      const most = Math.max(0, ...abroad.map(c => bought[c]));
+      return 100 * p.topShare > goals.maxShare + 0.5 || 100 * most > (goals.maxCountry + 0.5) * p.served;
+    };
     const priced = (sites, year, change) => (same(sites, now) ? today(year, change) : price(sites, year, change));
 
     /* one-off costs of going from one set of sites to the next */
@@ -5821,7 +5852,15 @@ const DECISION = (() => {
       const overlap = calm ? 0 : Math.min(12 - lead, Math.max(0, o.overlap));
       const double = (overlap / 12) * sum(s.closed, id => (before.sites[id] || { fixed: 0 }).fixed);
       const blend = f => (lead / 12) * (lead ? f(before) : 0) + (1 - lead / 12) * f(after);
-      return { lead, overlap, double, run: blend(p => p.cost) + double, unmet: blend(p => p.unmet), over: blend(over) };
+      return {
+        lead,
+        overlap,
+        double,
+        run: blend(p => p.cost) + double,
+        weight: blend(weight) + double,
+        unmet: blend(p => p.unmet),
+        over: blend(over),
+      };
     };
     const useRounds = plan => (sharing = plan.sharing);
     return {
@@ -5838,6 +5877,8 @@ const DECISION = (() => {
       priced,
       today,
       over,
+      weight,
+      breaks,
       step,
       during,
       useRounds,
@@ -5883,13 +5924,13 @@ const DECISION = (() => {
         [last, o.years],
       ].map(([plan, year]) => {
         const all = M.keep(plan).sites;
-        const base = price(all, year).cost;
+        const base = H.weight(price(all, year));
         return m => {
           const without = { ...all };
           if (m.kind === 'open') delete without[m.id];
           else if (m.kind === 'switch') without[m.id] = early[m.id];
           else without[m.id] = plain(m.id);
-          return same(without, all) || !Object.keys(without).length ? 0 : price(without, year).cost - base;
+          return same(without, all) || !Object.keys(without).length ? 0 : H.weight(price(without, year)) - base;
         };
       });
       for (const m of moves) m.missed = Math.max(...missed.map(f => f(m)));
@@ -5948,7 +5989,7 @@ const DECISION = (() => {
           if (s.moves.length > o.pace && !(building && year === 1)) continue;
           const was = !s.moves.length ? p : from === -1 ? (building ? null : today(year)) : runs[year - 1].get(from);
           const y = during(year, s, was, p);
-          const cost = path.cost + worth(year) * (y.run + s.cost * rise(year));
+          const cost = path.cost + worth(year) * (y.weight + s.cost * rise(year));
           if (!best || cost < best.cost)
             best = {
               cost,
@@ -5991,7 +6032,7 @@ const DECISION = (() => {
     });
     return {
       options: o,
-      total: best.cost,
+      total: total(best.steps),
       steps: best.steps.map(s => ({
         ...s,
         demand: s.plan.demand,
@@ -6023,7 +6064,7 @@ const DECISION = (() => {
   // all at once, and the same sites in rented space. Each one is played month by month against changing nothing.
   function decide(scenario, plan, options = {}, each = () => {}) {
     const H = horizon(scenario, options);
-    const { o, F, now, worth, rise, today, priced, over, step, during } = H;
+    const { o, F, now, worth, rise, today, priced, over, weight, breaks, step, during } = H;
     if (!Object.keys(now).length || !today(1).lanes) return null;
     const path = roadmap(scenario, options, (n, of) => each({ n: 0.7 * n, of }), H);
     if (!path) return null;
@@ -6035,17 +6076,19 @@ const DECISION = (() => {
     /* one option over the years, as a company would see it: money out first, savings later */
     // "times" makes the one-off costs come out higher than planned
     function play(sets, { on = H, change = {}, times = 1 } = {}) {
-      const out = { value: 0, invest: 0, spent: 0, cash: [0], steps: [], moves: 0 };
+      const out = { value: 0, aims: 0, invest: 0, spent: 0, cash: [0], steps: [], moves: 0 };
       let before = now;
       for (const year of years) {
         const sites = sets[year - 1];
         const s = on.step(before, sites);
-        const stay = today(year, change).cost;
+        const old = today(year, change);
+        const stay = old.cost;
         const after = on.priced(sites, year, change);
         const was = s.moves.length ? on.priced(before, year, change) : after;
         const y = during(year, s, was, after);
         const cost = s.cost * rise(year) * times;
         out.value += worth(year) * (stay - y.run - cost);
+        out.aims += worth(year) * (weight(old) - stay - (y.weight - y.run));
         out.invest += cost;
         out.spent += worth(year) * cost;
         out.moves = Math.max(out.moves, s.moves.length);
@@ -6079,8 +6122,15 @@ const DECISION = (() => {
         sets,
         on,
         plan: on.priced(r.sites, 1),
-        end: { cost: end.cost, unmet: end.unmet / end.demand, over: over(end) / end.demand, fast: end.fast },
-        allowed: r.moves <= o.pace && id !== 'rent',
+        end: {
+          cost: end.cost,
+          unmet: end.unmet / end.demand,
+          over: over(end) / end.demand,
+          fast: end.fast,
+          co2: end.co2,
+        },
+        allowed: r.moves <= o.pace && id !== 'rent' && !breaks(end),
+        largest: end.topShare,
       });
     };
     const steps = path.steps.map(s => s.sites);
@@ -6104,7 +6154,7 @@ const DECISION = (() => {
       const closes = Object.keys(now).filter(id => M.stateOf(scenario, F[id]) !== 'open');
       // the first and the last year tell them apart; the winner is played in full
       const gain = sites =>
-        (sum([1, o.years], y => (today(y).cost - priced(sites, y).cost) * worth(y)) * o.years) / 2 -
+        (sum([1, o.years], y => (weight(today(y)) - weight(priced(sites, y))) * worth(y)) * o.years) / 2 -
         step(now, sites).cost;
       const rate = list =>
         list
@@ -6121,10 +6171,13 @@ const DECISION = (() => {
     }
 
     /* what to do: the most valuable option that keeps to the pace, or a cheaper one that comes close */
-    const own = rows.filter(r => r.allowed);
-    const top = Math.max(...own.map(r => r.value));
+    // what the goals for speed and carbon are worth counts here, but not in the money shown
+    const kept = rows.filter(r => r.allowed);
+    const own = kept.length ? kept : rows.filter(r => r.id === 'steps' || r.id === 'stay');
+    const good = r => r.value + r.aims;
+    const top = own.reduce((a, b) => (good(b) > good(a) ? b : a));
     const pick = own
-      .filter(r => r.value >= top - 0.03 * Math.abs(top))
+      .filter(r => good(r) >= good(top) - 0.03 * Math.abs(top.value))
       .reduce((a, b) => (b.invest < a.invest * 0.99 ? b : a));
     const result = {
       options: o,
@@ -6134,7 +6187,7 @@ const DECISION = (() => {
         const p = today(year);
         return { year, cost: p.cost, over: over(p) / p.demand, unmet: p.unmet / p.demand, fast: p.fast };
       }),
-      trouble: trouble(),
+      trouble: trouble(scenario),
     };
     each({ ...result, n: 0.88, of: 1 });
     if (pick.id === 'stay') return result;
@@ -6171,7 +6224,7 @@ const DECISION = (() => {
           const rest = without(final, id);
           const near = [...spare].sort((a, b) => apart(a, id) - apart(b, id)).slice(0, 5);
           const others = [rest, ...near.map(k => ({ ...rest, [k]: now[k] || listed(k, on) }))];
-          const each = (sites, year) => on.priced(sites, year).cost / rise(year) + on.step(rest, sites).cost / span;
+          const each = (sites, year) => on.price(sites, year).cost / rise(year) + on.step(rest, sites).cost / span;
           const gains = [...new Set([Math.min(since + 1, o.years), o.years])].map(
             year =>
               Math.min(...others.filter(sites => Object.keys(sites).length).map(sites => each(sites, year))) -
@@ -6182,18 +6235,20 @@ const DECISION = (() => {
           return { id, way, open: cost, cost: fixed, most: fixed + Math.max(0, sum(gains) / gains.length) };
         });
     }
-    // what the events and the market settings add to the cost of today's network
-    function trouble() {
-      const events = (scenario.events || []).filter(e => e.on !== false && M.allYear(e));
-      const market = ['demand', 'freight', 'fixed', 'labor'].filter(k => H.goals[k] !== 1);
-      if (!events.length && !market.length) return null;
-      const goals = { ...H.goals, ...Object.fromEntries(market.map(k => [k, 1])) };
-      const p = M.today({ ...scenario, events: [], goals });
-      return p && p.lanes ? { before: p.cost, after: today(1).cost } : null;
-    }
   }
 
-  return { LONG_TERM, roadmap, decide };
+  // what the events in effect and the market settings add to the yearly cost of today's network
+  function trouble(scenario, today = M.today(scenario)) {
+    const goals = { ...M.GOALS, ...scenario.goals };
+    const events = (scenario.events || []).filter(e => e.on !== false && M.allYear(e));
+    const market = ['demand', 'freight', 'fixed', 'labor'].filter(k => goals[k] !== 1);
+    if ((!events.length && !market.length) || !today || !today.lanes) return null;
+    const calm = { ...scenario, events: [], goals: { ...goals, ...Object.fromEntries(market.map(k => [k, 1])) } };
+    const p = M.today(calm);
+    return p && p.lanes ? { before: p.cost, after: today.cost } : null;
+  }
+
+  return { LONG_TERM, roadmap, decide, trouble };
 })();
 
 // The live run: one year, day by day, of the plan the optimizer chose. Customers order random amounts, trucks take a
@@ -10942,6 +10997,7 @@ const APP = (() => {
     mine: null, // the numbers and charts the user picked for their own dashboard
     plan: null,
     today: null,
+    trouble: null, // what the events in effect add to the cost of today's network
     months: null,
     knock: null,
     points: null,
@@ -11014,13 +11070,15 @@ const APP = (() => {
     if (kind === 'plan') {
       if (job.quick) return { plan: MODEL.solve(scenario, { timeLimit: 6000 }) };
       const today = MODEL.today(scenario);
-      if (job.first) post({ first: today }); // known at once, and something to look at
-      const best = MODEL.solve(scenario, { onDraft: draft => post({ draft, today }) });
+      const trouble = DECISION.trouble(scenario, today);
+      if (job.first) post({ first: today, trouble }); // known at once, and something to look at
+      const best = MODEL.solve(scenario, { onDraft: draft => post({ draft, today, trouble }) });
       if (!best.lanes) return { plan: best };
-      post({ plan: best, today });
+      post({ plan: best, today, trouble });
       return {
         plan: best,
         today,
+        trouble,
         months: MODEL.year(scenario, best),
         knock: ANALYSIS.knockouts(scenario, best),
       };
@@ -11155,7 +11213,7 @@ const APP = (() => {
     clearTimeout(curveTimer);
     busyTimer = setTimeout(() => arrived < mine && emit('busy', true), 350);
     const take = r => {
-      if (r.first) return mine === version && emit('first', r.first);
+      if (r.first) return mine === version && emit('first', r);
       const plan = r.draft || r.plan;
       if (mine < arrived || mine <= loaded || !plan) return;
       // a draft is the best plan of a search that still goes on; what changed is told against the plan before it
@@ -11170,7 +11228,10 @@ const APP = (() => {
         S.today = S.months = S.points = S.knock = null;
         S.month = 0;
       }
-      if (r.today) S.today = r.today;
+      if (r.today) {
+        S.today = r.today;
+        S.trouble = r.trouble;
+      }
       S.behind = !r.today; // the comparison with today still belongs to the plan before this one
       if (r.months) {
         S.months = r.months;
@@ -12386,58 +12447,78 @@ APP.panels = (() => {
     target: '',
     ...more,
   });
-  const total = () => net().demand.reduce((t, d) => t + d.qty, 0);
-  const abroad = () => {
-    const homes = new Set(ofType('C').map(n => n.country));
-    return [...new Set(ofType('S').map(n => n.country))].filter(c => c && !homes.has(c));
+  // they look at the network they are given, so that they can also be part of a study that is still being set up
+  const type = (n, t) => n.nodes.filter(x => x.type === t);
+  const total = n => sum(n.demand, d => +d.qty || 0);
+  const abroad = n => {
+    const homes = new Set(type(n, 'C').map(x => x.country));
+    return [...new Set(type(n, 'S').map(x => x.country))].filter(c => c && !homes.has(c));
   };
-  const bySize = () => [...ofType('C')].sort((a, b) => demandOf(b.id) - demandOf(a.id));
-  const biggestSource = () => {
-    const sold = id => (ready() ? S.plan.lanes.filter(l => l.from === id).reduce((t, l) => t + l.qty, 0) : 0);
-    return [...ofType('S')].sort((a, b) => sold(b.id) - sold(a.id))[0];
+  const bySize = n => {
+    const units = {};
+    for (const d of n.demand) units[d.customer] = (units[d.customer] || 0) + (+d.qty || 0);
+    return type(n, 'C').sort((x, y) => (units[y.id] || 0) - (units[x.id] || 0));
+  };
+  const biggestSource = n => {
+    const sold = id =>
+      ready()
+        ? sum(
+            S.plan.lanes.filter(l => l.from === id),
+            l => l.qty,
+          )
+        : sum(
+            n.supply.filter(x => x.supplier === id),
+            x => +x.qty || 0,
+          );
+    return type(n, 'S').sort((x, y) => sold(y.id) - sold(x.id))[0];
+  };
+  const newName = (n, name) => {
+    let id = name;
+    for (let i = 2; n.nodes.some(x => x.id === id); i++) id = `${name} ${i}`;
+    return id;
   };
   const SITUATIONS = [
     {
       name: 'New tariffs',
       text: 'Everything made in another country costs 25 points more to import',
-      fits: () => new Set(net().nodes.map(n => n.country)).size > 1,
+      fits: n => new Set(n.nodes.map(x => x.country)).size > 1,
       run: s => {
-        const from = abroad().length ? abroad() : [...new Set(ofType('S').map(n => n.country))];
+        const from = abroad(s.net).length ? abroad(s.net) : [...new Set(type(s.net, 'S').map(n => n.country))];
         for (const c of from) s.events.push(all({ kind: 'tariff', target: c, size: 25 }));
       },
     },
     {
       name: 'Bring production closer',
       text: 'A new plant near your largest market, 10% dearer to make in. Does it pay?',
-      fits: () => ofType('C').length && ofType('S').length,
-      run: s => {
-        const home = bySize()[0];
-        const id = APP.place.uniqueName('Plant ' + home.id);
-        s.net.nodes.push({ id, type: 'S', country: home.country, lat: home.lat + 0.6, lon: home.lon + 0.6 });
-        for (const p of net().products) {
-          const rows = net().supply.filter(x => x.product === p.id);
-          const units = net()
-            .demand.filter(d => d.product === p.id)
-            .reduce((t, d) => t + d.qty, 0);
-          const price = rows.length
-            ? rows.reduce((t, x) => t + (x.purchase_price ?? p.value), 0) / rows.length
-            : +p.value;
+      fits: n => type(n, 'C').length && type(n, 'S').length,
+      run: ({ net: n }) => {
+        const home = bySize(n)[0];
+        const id = newName(n, 'Plant ' + home.id);
+        n.nodes.push({ id, type: 'S', country: home.country, lat: home.lat + 0.6, lon: home.lon + 0.6 });
+        const [wanted, offers] = [n.demand, [...n.supply]];
+        for (const p of n.products) {
+          const rows = offers.filter(x => x.product === p.id);
+          const units = sum(
+            wanted.filter(d => d.product === p.id),
+            d => d.qty,
+          );
+          const price = rows.length ? sum(rows, x => x.purchase_price ?? p.value) / rows.length : +p.value;
           if (units)
-            s.net.supply.push({
+            n.supply.push({
               supplier: id,
               product: p.id,
               qty: Math.round(units * 0.4),
               purchase_price: Math.round(price * 1.1),
             });
         }
-        (s.net.sources ||= []).push({ id, fixed_cost: Math.round(total() * 3), min_share: 0 });
+        (n.sources ||= []).push({ id, fixed_cost: Math.round(total(n) * 3), min_share: 0 });
       },
     },
     {
       name: 'Main source stops',
       text: 'The busiest plant or port is down from May to July',
-      fits: () => ofType('S').length > 1,
-      run: s => s.events.push(all({ kind: 'outage', target: biggestSource().id, size: 100, from: 5, to: 7 })),
+      fits: n => type(n, 'S').length > 1,
+      run: s => s.events.push(all({ kind: 'outage', target: biggestSource(s.net).id, size: 100, from: 5, to: 7 })),
     },
     {
       name: 'Fuel shock',
@@ -12448,7 +12529,7 @@ APP.panels = (() => {
     {
       name: 'Labor gets scarce',
       text: 'Handling costs 40% more. Is it time to automate or rent?',
-      fits: () => ofType('W').length,
+      fits: n => type(n, 'W').length,
       run: s => {
         s.events.push(all({ kind: 'labor', size: 40 }));
         Object.assign(s.goals, { automate: 1, rent: 1 });
@@ -12457,8 +12538,8 @@ APP.panels = (() => {
     {
       name: 'Peak-season storm',
       text: 'Freight doubles around the largest market in November and December',
-      fits: () => ofType('C').length,
-      run: s => s.events.push(all({ kind: 'storm', target: bySize()[0].id, size: 100, from: 11, to: 12 })),
+      fits: n => type(n, 'C').length,
+      run: s => s.events.push(all({ kind: 'storm', target: bySize(s.net)[0].id, size: 100, from: 11, to: 12 })),
     },
     {
       name: 'Demand falls',
@@ -12469,19 +12550,19 @@ APP.panels = (() => {
     {
       name: 'Buy a competitor',
       text: '35% more demand and three more warehouses. Which of them stay?',
-      fits: () => ofType('C').length > 5 && ofType('W').length,
+      fits: n => type(n, 'C').length > 5 && type(n, 'W').length,
       run: s => {
-        const sites = [...ofType('W')];
-        const typical = net().facilities.reduce((a, b) => (+b.capacity > +a.capacity ? b : a));
+        const n = s.net;
+        const typical = n.facilities.reduce((a, b) => (+b.capacity > +a.capacity ? b : a));
         const picked = [];
         // the largest markets, each away from the ones picked before it
         const gap = (a, b) => MODEL.straight(a, b);
-        for (const c of bySize()) if (picked.length < 3 && picked.every(p => gap(p, c) > 400)) picked.push(c);
+        for (const c of bySize(n)) if (picked.length < 3 && picked.every(p => gap(p, c) > 400)) picked.push(c);
+        const capacity = Math.round(((total(n) * 0.35) / 3) * 1.5);
         for (const c of picked) {
-          const id = APP.place.uniqueName(`DC ${c.id} (bought)`);
-          const capacity = Math.round(((total() * 0.35) / 3) * 1.5);
-          s.net.nodes.push({ id, type: 'W', country: c.country, lat: c.lat - 0.35, lon: c.lon - 0.35 });
-          s.net.facilities.push({
+          const id = newName(n, `DC ${c.id} (bought)`);
+          n.nodes.push({ id, type: 'W', country: c.country, lat: c.lat - 0.35, lon: c.lon - 0.35 });
+          n.facilities.push({
             ...SAMPLES.newSite(
               id,
               1,
@@ -12491,9 +12572,9 @@ APP.panels = (() => {
             ),
           });
         }
-        for (const d of s.net.demand) d.qty = Math.round(d.qty * 1.35);
-        for (const x of s.net.supply) x.qty = Math.round(x.qty * 1.35);
-        if (sites.length && s.scope === 'add') s.scope = 'all';
+        for (const d of n.demand) d.qty = Math.round(d.qty * 1.35);
+        for (const x of n.supply) x.qty = Math.round(x.qty * 1.35);
+        if (s.scope === 'add') s.scope = 'all';
       },
     },
     {
@@ -12505,7 +12586,7 @@ APP.panels = (() => {
   ];
   function situation(name) {
     const it = SITUATIONS.find(x => x.name === name);
-    if (it && it.fits()) change(it.name, it.run, { panels: true });
+    if (it && it.fits(net())) change(it.name, it.run, { panels: true });
   }
   function renderEvents() {
     const root = $('#side-events');
@@ -12526,7 +12607,7 @@ APP.panels = (() => {
     };
     const list = S.scenario.events;
     root.innerHTML = `${list.length ? `<h2>In effect</h2>${list.map(card).join('')}` : ''}
-      <h2>What if…</h2><div class="cards" id="situations">${SITUATIONS.map(x => `<button class="card" data-situation="${x.name}" ${x.fits() ? '' : 'disabled'}><b>${x.name}</b><span>${x.text}</span></button>`).join('')}</div>
+      <h2>What if…</h2><div class="cards" id="situations">${SITUATIONS.map(x => `<button class="card" data-situation="${x.name}" ${x.fits(net()) ? '' : 'disabled'}><b>${x.name}</b><span>${x.text}</span></button>`).join('')}</div>
       <h2>Or build your own</h2><p class="hint">All-year events change the plan. Shorter ones hit the monthly costs and the live run.</p>
       <div class="chips" id="addEvent">${Object.entries(EVENTS)
         .map(([k, e]) => `<button class="chip" data-kind="${k}">+ ${e.name}</button>`)
@@ -12597,6 +12678,7 @@ APP.panels = (() => {
     goalsOf,
     setScope,
     setCount,
+    event: all,
     settings: () => Object.values(ALL).map(([k, t, , , , read]) => [t, String(read(goals()[k]))]),
   };
 })();
@@ -12932,14 +13014,14 @@ APP.dashboard = (() => {
     }
     return cost;
   }
-  // how long the yearly saving against today takes to earn the investment back, or null if it does not
+  // how long the yearly saving against today takes to earn the investment back, or null if it does not. It starts when
+  // the sites are ready.
   function payback(p) {
     const cost = investment(p);
     const saved = S.today && S.today.lanes ? running(S.today) - running(p) : 0;
     if (!cost || saved <= 0) return null;
-    return saved > cost
-      ? count(Math.max(1, Math.ceil((12 * cost) / saved)), 'month')
-      : `${number(cost / saved, 1)} years`;
+    const months = Math.ceil((12 * cost) / saved + S.scenario.longTerm.lead);
+    return months <= 24 ? count(months, 'month') : `${number(months / 12, 1)} years`;
   }
   const running = p => p.cost - term(p, 'Site changes');
   // id: [name, function of (plan, reference) -> [value, note]]
@@ -13491,7 +13573,7 @@ APP.dashboard = (() => {
           : `Best found in ${number(p.time / 1000)} s, at most ${number(p.gap * 100, 1)}% above the best possible.`;
     el.innerHTML =
       `<p class="main"><b>${escape(what)}: ${count(p.open.length, 'site')} in all.</b>${worth}</p>` +
-      `<p class="last">${S.told ? escape(S.told) + ' ' : ''}<span class="hint">${proof}</span></p>` +
+      `<p class="last">${S.trouble && t ? escape(APP.decision.trouble(S)) + ' ' : ''}${S.told ? escape(S.told) + ' ' : ''}<span class="hint">${proof}</span></p>` +
       shown()
         .notes.map(n => `<p class="note ${n.level}">${escape(n.text)}</p>`)
         .join('');
@@ -13675,19 +13757,23 @@ APP.decision = (() => {
   const pays = m => (m == null ? 'not in time' : m === 0 ? 'at once' : count(m, 'month'));
   const best = r => r.rows.find(x => x.id === r.pick);
   // what the events in effect do to today's bill
-  function trouble(r) {
-    if (!r.trouble) return '';
-    const by = r.trouble.after - r.trouble.before;
-    const on = S.scenario.events.filter(e => e.on !== false && MODEL.allYear(e));
-    const what =
-      on.length === 1
-        ? `${APP.panels.eventName(on[0])} ${APP.panels.EVENTS[on[0].kind].read(on[0].size)}`
-        : on.length
-          ? 'What you switched on under What if'
-          : 'The market you set';
-    return Math.abs(by) < r.trouble.before * 1e-3
+  function cause() {
+    const { events, goals } = S.scenario;
+    const on = events.filter(e => e.on !== false && MODEL.allYear(e));
+    const read = e => APP.panels.EVENTS[e.kind].read(e.size);
+    const alike = on.length && on.every(e => e.kind === on[0].kind && e.size === on[0].size);
+    const market = ['demand', 'freight', 'fixed', 'labor'].some(k => (goals[k] ?? 1) !== 1);
+    if (market || !alike) return on.length ? 'What you switched on under What if' : 'The market you set';
+    const { kind, target } = on[0];
+    if (kind === 'tariff')
+      return `A tariff of ${read(on[0])} on goods from ${on.length > 1 ? `${on.length} countries` : target}`;
+    return on.length > 1 ? 'What you switched on under What if' : `${APP.panels.eventName(on[0])} ${read(on[0])}`;
+  }
+  function trouble({ trouble: t }) {
+    const by = t ? t.after - t.before : 0;
+    return !t || Math.abs(by) < t.before * 1e-3
       ? ''
-      : `${what} ${by > 0 ? 'adds' : 'takes'} ${money(Math.abs(by))} a year ${by > 0 ? 'to' : 'off'} the cost of today’s network.`;
+      : `${cause()} ${by > 0 ? 'adds' : 'takes'} ${money(Math.abs(by))} a year ${by > 0 ? 'to' : 'off'} the cost of today’s network.`;
   }
   function verdict(r) {
     const p = best(r);
@@ -13697,10 +13783,32 @@ APP.decision = (() => {
         'Not now: today’s network is the right one.',
         `No change pays for itself within ${years} years at the pace you set.`,
       ];
+    const gains = aims(r);
+    if (p.value < 0)
+      return [
+        `${moves(p)}.`,
+        `It takes ${money(p.invest)} and costs ${money(-p.value)} more than changing nothing over ${years} years in today’s money.${gains ? ` For that, ${gains}.` : ''}`,
+      ];
     return [
       `${moves(p)}.`,
       `It takes ${money(p.invest)}, ${p.payback == null ? `does not pay back within ${years} years` : `pays back in ${pays(p.payback)}`} and is worth ${money(p.value)} over ${years} years in today’s money.`,
     ];
+  }
+  // what the goals asked for, and what the plan makes of it, measured in the last year
+  function aims(r) {
+    const G = { ...MODEL.GOALS, ...S.scenario.goals };
+    const [p, old] = [best(r), r.rows[0]];
+    const parts = [
+      p.end.fast - old.end.fast > 0.01 &&
+        `${percent(p.end.fast)} of demand arrives within ${+G.fastDays} days instead of ${percent(old.end.fast)}`,
+      G.maxShare < 100 &&
+        old.largest - p.largest > 0.01 &&
+        `the largest site carries ${percent(p.largest)} instead of ${percent(old.largest)}`,
+      G.carbonPrice > 0 &&
+        old.end.co2 - p.end.co2 > old.end.co2 * 0.01 &&
+        `freight emits ${percent(1 - p.end.co2 / old.end.co2)} less CO₂`,
+    ].filter(Boolean);
+    return parts.join(' and ');
   }
   const waiting = r => (r.late ? (best(r).value - r.late.value) / 12 : 0);
   function nothing(r) {
@@ -13895,26 +14003,29 @@ APP.decision = (() => {
       const p = best(r);
       if (!r.wrong)
         return (el.innerHTML = `<p class="wait">${a.state === 'busy' ? 'Trying it in worse worlds…' : 'There is nothing to test: no change is recommended.'}</p>`);
+      const paying = p.value >= 0;
       const bad = r.wrong.filter(w => w.value < 0);
       el.innerHTML = `<p class="hint">${
-        !bad.length
-          ? 'It is still worth doing in every one of these, even when all four come together.'
-          : bad.length === 1 && bad[0].id === 'all'
-            ? 'It survives each of these on its own, but not all four together.'
-            : `It would not be worth it with ${bad
-                .filter(w => w.id !== 'all')
-                .map(w => WRONG[w.id][0].toLowerCase())
-                .join(' or ')}.`
-      }</p><div data-bars></div><p class="hint">What it is still worth over ${r.options.years} years, and the months until the money is back.</p>`;
+        !paying
+          ? 'What the goals you set cost over the years, in other worlds.'
+          : !bad.length
+            ? 'It is still worth doing in every one of these, even when all four come together.'
+            : bad.length === 1 && bad[0].id === 'all'
+              ? 'It survives each of these on its own, but not all four together.'
+              : `It would not be worth it with ${bad
+                  .filter(w => w.id !== 'all')
+                  .map(w => WRONG[w.id][0].toLowerCase())
+                  .join(' or ')}.`
+      }</p><div data-bars></div>${paying ? `<p class="hint">What it is still worth over ${r.options.years} years, and the months until the money is back.</p>` : ''}`;
       const rows = [{ id: 'plan', value: p.value, payback: p.payback }, ...r.wrong];
       CHARTS.bars(
         el.querySelector('[data-bars]'),
         rows.map(w => ({
           label: w.id === 'plan' ? 'As planned' : WRONG[w.id][0],
-          value: Math.max(0, w.value),
+          value: paying ? Math.max(0, w.value) : Math.max(0, -w.value),
           color: w.id === 'plan' ? CHARTS.GREEN : undefined,
-          text: money(w.value),
-          note: w.payback == null ? 'not back' : `${w.payback} mo`,
+          text: money(paying ? w.value : -w.value),
+          note: !paying ? '' : w.payback == null ? 'not back' : `${w.payback} mo`,
           tip: `<b>${w.id === 'plan' ? 'As planned' : WRONG[w.id][0]}</b><br>${w.id === 'plan' ? 'Demand, prices and dates as set' : WRONG[w.id][1]}<br>Worth ${money(w.value)} over ${r.options.years} years`,
         })),
       );
@@ -13954,7 +14065,7 @@ APP.decision = (() => {
     if (shown) put(null);
   });
 
-  return { draw, ask, verdict, trouble, waiting, nothing, next, name, pays, best, WRONG };
+  return { draw, ask, verdict, trouble, cause, waiting, nothing, next, name, pays, best, WRONG };
 })();
 
 // Questions a network study has to answer. Each one is a button in plain words; the answer takes over the dashboard with
@@ -15035,12 +15146,14 @@ APP.today = (() => {
   const STAY = 1700; // ms that today's network is on the map, at least
   const CHANGE = 1300; // ms in which it becomes the best plan
   const READ = 2600; // ms the result stays in the middle of the map
+  let stay = STAY;
   let act = ''; // the opening: 'wait' for today's network, 'today' is on the map, 'best' takes over
   let shown = null; // the network of the second act
   let since = 0;
   let timer = 0;
   let frame = 0;
   let hurry = false;
+  let next = ''; // the question that opens when the plan is there
 
   const known = () => !!(ready() && !S.behind && S.today && S.today.lanes && S.today.open.length);
   const words = (name, p, cost = p.cost) =>
@@ -15062,21 +15175,25 @@ APP.today = (() => {
   }
 
   /* ---------------- the opening ---------------- */
-  // call it right before a network is loaded
-  function open() {
+  // call it right before a network is loaded; "question" is what the dashboard then answers
+  function open(question = '') {
+    next = '';
     finish();
+    next = question;
     if (calm.matches) return;
     act = 'wait';
     hurry = false;
     place.hold({ plan: null });
   }
-  function showToday(plan) {
+  function showToday(plan, trouble) {
     act = 'today';
     shown = plan;
     since = performance.now();
     document.body.classList.add('is-opening');
     place.hold({ plan }, true);
-    place.note(words('Today', plan));
+    const why = APP.decision.trouble({ trouble });
+    stay = why ? 1.9 * STAY : STAY; // more to read
+    place.note(words('Today', plan) + (why ? `<span class="why">${CHARTS.escape(why)}</span>` : ''));
   }
   function change() {
     act = 'best';
@@ -15102,6 +15219,13 @@ APP.today = (() => {
     place.note('');
     place.hold(null);
     render();
+    answer();
+  }
+  function answer() {
+    if (!next || !ready()) return;
+    const question = next;
+    next = '';
+    APP.questions.ask(question);
   }
 
   $('#showToday').addEventListener('click', () => show(true));
@@ -15110,8 +15234,8 @@ APP.today = (() => {
   const skip = () => (ready() ? finish() : (hurry = true));
   for (const e of ['pointerdown', 'keydown', 'wheel']) addEventListener(e, skip, { capture: true, passive: true });
 
-  APP.on('first', plan => {
-    if (act === 'wait' && plan.lanes && plan.open.length) showToday(plan);
+  APP.on('first', ({ first: plan, trouble }) => {
+    if (act === 'wait' && plan && plan.lanes && plan.open.length) showToday(plan, trouble);
   });
   APP.on('plan', ({ complete, draft }) => {
     if (act === 'best') finish();
@@ -15120,11 +15244,12 @@ APP.today = (() => {
       const changes = known() && Math.abs(S.today.cost - S.plan.cost) > S.plan.cost * 1e-3;
       if (!changes || hurry) finish();
       else {
-        if (act === 'wait') showToday(S.today);
-        timer = setTimeout(change, Math.max(0, STAY - (performance.now() - since)));
+        if (act === 'wait') showToday(S.today, S.trouble);
+        timer = setTimeout(change, Math.max(0, stay - (performance.now() - since)));
       }
     }
     render();
+    if (!act && complete) answer();
   });
   APP.on('looking', render);
   APP.on('load', render);
@@ -15339,9 +15464,12 @@ APP.data = (() => {
     if (b.dataset.use != null) {
       box.close();
       const chosen = APP.panels.goalsOf(settings.goals || {}, result.net);
-      const own = { ...settings, goals: { ...MODEL.GOALS, ...chosen, lostSale: lostSale(result.net) } };
-      APP.today.open();
-      APP.load(APP.fresh(result.net, own), 'Here is the best plan for your network');
+      const { run, ask = '', ...more } = settings;
+      const goals = { ...MODEL.GOALS, ...chosen, lostSale: lostSale(result.net) };
+      const scenario = APP.fresh(result.net, { ...more, goals });
+      if (run) run(scenario); // the problem picked on the first screen
+      APP.today.open(ask);
+      APP.load(scenario, ask ? '' : 'Here is the best plan for your network');
     }
   });
   box.addEventListener('change', e => {
@@ -15724,60 +15852,152 @@ APP.brief = (() => {
   return { open };
 })();
 
-// The first screen: pick a network, say what may change and what matters, and go.
+// The first screen: say what the problem is, pick a network, and go. What may change, what matters most and how far to
+// look ahead follow from the problem, and can be set under "Fine-tune".
 APP.start = (() => {
   const { $, S } = APP;
   const { escape } = CHARTS;
+  const { panels } = APP;
   const box = $('#start');
-  const pick = { network: 'northAmerica', scope: 'all', style: 'Lowest cost', years: 5, growth: 5 };
+  const situation = name => panels.SITUATIONS.find(x => x.name === name);
+
+  /* ---------------- what brings people here ---------------- */
+  // net: the sample that shows it best; run: what it changes in the study; ask: the question that opens with the answer
+  const PROBLEMS = [
+    {
+      id: 'freight',
+      name: 'Freight keeps getting dearer',
+      text: 'Rates are up 20%. Which sites win it back?',
+      net: 'northAmerica',
+      run: s => s.events.push(panels.event({ kind: 'fuel', size: 20 })),
+    },
+    {
+      id: 'tariffs',
+      name: 'Tariffs just changed',
+      text: '25 points more on imports. Move, switch or pay?',
+      net: 'northAmerica',
+      run: s => situation('New tariffs').fits(s.net) && situation('New tariffs').run(s),
+    },
+    {
+      id: 'space',
+      name: 'We are running out of space',
+      text: 'Orders grow 20% a year. Where does the next site go?',
+      net: 'growing',
+      growth: 20,
+    },
+    {
+      id: 'speed',
+      name: 'Customers want it faster',
+      text: '90% within a day and a half. What does it take?',
+      net: 'east',
+      style: 'Fast delivery',
+    },
+    {
+      id: 'merge',
+      name: 'We bought a competitor',
+      text: 'A third more volume, three more warehouses. Which stay?',
+      net: 'east',
+      run: s => situation('Buy a competitor').fits(s.net) && situation('Buy a competitor').run(s),
+    },
+    {
+      id: 'cost',
+      name: 'Costs have to come down',
+      text: 'The cheapest network that still delivers everything',
+      net: 'europe',
+    },
+    {
+      id: 'risk',
+      name: 'One stop would hurt too much',
+      text: 'No site above 25% of the volume, room to spare',
+      net: 'northAmerica',
+      style: 'Low risk',
+    },
+    { id: 'look', name: 'Just looking around', text: 'The best network for a sample, nothing else', ask: '' },
+  ];
+  const pick = { problem: 'freight', network: 'northAmerica', scope: 'all', style: 'Lowest cost', years: 5, growth: 5 };
+  let chosen = false; // the network was picked by hand, so a problem does not change it
+  let tuned = false; // "Fine-tune" is open
   const nets = Object.fromEntries(SAMPLES.list.map(s => [s.id, s.make()]));
+  const problem = () => PROBLEMS.find(p => p.id === pick.problem);
+  const isSample = () => SAMPLES.list.some(s => s.id === pick.network);
 
   function render() {
     const tile = (id, name, text, picture) =>
       `<button class="net" data-net="${id}" aria-pressed="${pick.network === id}">${picture}<b>${escape(name)}</b><span>${escape(text)}</span></button>`;
     const card = (group, value, name, text) =>
       `<button class="card" data-${group}="${escape(value)}" aria-pressed="${pick[group] === value}"><b>${escape(name)}</b><span>${escape(text)}</span></button>`;
+    const glyph = path =>
+      `<div class="glyph"><svg viewBox="0 0 48 48" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2"><path d="${path}"/></svg></div>`;
     box.innerHTML = `<div class="sheet-in">
-      <header><div><h2 class="big">Design a distribution network</h2><p>Which warehouses to run, where the next one goes, and when. Three choices to start; everything can change later.</p></div>${S.first ? '' : '<button class="x" data-close aria-label="Close">×</button>'}</header>
-      <h3><i>1</i> The network</h3>
+      <header><div><h2 class="big">From a problem to a decision</h2><p>Which warehouses to open, close or move, what it takes, when it pays back, and what waiting costs.</p></div>${S.first ? '' : '<button class="x" data-close aria-label="Close">×</button>'}</header>
+      <h3><i>1</i> What are you facing?</h3>
+      <div class="cards four">${PROBLEMS.map(p => card('problem', p.id, p.name, p.text)).join('')}</div>
+      <h3><i>2</i> Whose network?</h3>
       <div class="nets">${SAMPLES.list.map(s => tile(s.id, s.name, s.text, `<canvas data-preview="${s.id}"></canvas>`)).join('')}
       </div>
       <div class="nets own">
-        ${tile('own', 'Your own data', 'Excel or CSV. See what is needed first.', '<div class="glyph"><svg viewBox="0 0 48 48" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2"><path d="M24 32V10m0 0l-8 8m8-8l8 8M10 30v8h28v-8"/></svg></div>')}
-        ${tile('blank', 'Empty map', 'Click your sites and customers onto it.', '<div class="glyph"><svg viewBox="0 0 48 48" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2"><path d="M24 12v24M12 24h24"/></svg></div>')}</div>
-      <h3><i>2</i> The decision</h3>
-      <div class="cards three">${APP.panels.SCOPES.map(([id, name, text]) => card('scope', id, name, text)).join('')}</div>
-      <div class="knobs"><label>Plan ahead <select data-years>${[3, 5, 7, 10].map(v => `<option value="${v}" ${v === pick.years ? 'selected' : ''}>${v} years</option>`).join('')}</select></label>
-        <label>Demand grows <select data-growth>${[...new Set([-5, 0, 3, 4, 5, 10, 15, 20, 30, pick.growth])]
-          .sort((a, b) => a - b)
-          .map(v => `<option value="${v}" ${v === pick.growth ? 'selected' : ''}>${v}% a year</option>`)
-          .join('')}</select></label></div>
-      <h3><i>3</i> What matters most</h3>
-      <div class="cards four">${APP.panels.STYLES.map(([name, text]) => card('style', name, name, text)).join('')}</div>
-      <footer><span class="hint">Runs in your browser. Nothing you enter is sent anywhere.</span><button class="btn large" data-tour title="Nine short stops on a sample network">Show me around</button><button class="btn primary large" data-go>${pick.network === 'own' ? 'Continue to your data' : 'Find the best network'}</button></footer></div>`;
+        ${tile('own', 'Your own data', 'Excel or CSV. See what is needed first.', glyph('M24 32V10m0 0l-8 8m8-8l8 8M10 30v8h28v-8'))}
+        ${tile('blank', 'Empty map', 'Click your sites and customers onto it.', glyph('M24 12v24M12 24h24'))}</div>
+      <details class="tune"${tuned ? ' open' : ''}><summary><b>Fine-tune</b> <span data-tuning></span></summary>
+        <h3>What may change?</h3><div class="cards three">${panels.SCOPES.map(([id, name, text]) => card('scope', id, name, text)).join('')}</div>
+        <h3>What matters most?</h3><div class="cards four">${panels.STYLES.map(([name, text]) => card('style', name, name, text)).join('')}</div>
+        <div class="knobs"><label>Plan ahead <select data-years>${[3, 5, 7, 10].map(v => `<option value="${v}">${v} years</option>`).join('')}</select></label>
+        <label>Demand grows <select data-growth>${[-5, 0, 3, 4, 5, 10, 15, 20, 30].map(v => `<option value="${v}">${v}% a year</option>`).join('')}</select></label></div></details>
+      <footer><span class="hint">Runs in your browser. Nothing you enter is sent anywhere.</span><button class="btn large" data-tour title="Nine short stops on a sample network">Show me around</button><button class="btn primary large" data-go></button></footer></div>`;
     for (const c of box.querySelectorAll('[data-preview]')) NetworkMap.preview(c, APP.BASEMAP, nets[c.dataset.preview]);
+    show();
+  }
+  // the choices as they stand
+  function show() {
+    for (const k of ['problem', 'net', 'scope', 'style'])
+      for (const x of box.querySelectorAll(`[data-${k}]`))
+        x.setAttribute('aria-pressed', x.dataset[k] === pick[k === 'net' ? 'network' : k]);
+    box.querySelector('[data-years]').value = pick.years;
+    box.querySelector('[data-growth]').value = pick.growth;
+    const scope = panels.SCOPES.find(s => s[0] === pick.scope)[2];
+    box.querySelector('[data-tuning]').textContent =
+      `${scope.toLowerCase()}, ${pick.style.toLowerCase()}, ${pick.years} years ahead, demand ${pick.growth < 0 ? '' : '+'}${pick.growth}% a year`;
+    box.querySelector('[data-go]').textContent =
+      pick.network === 'own'
+        ? 'Continue to your data'
+        : pick.network === 'blank'
+          ? 'Open the map'
+          : 'Show me the answer';
   }
   function open() {
     if (!box.open) box.showModal();
     render();
   }
-  // the study settings chosen here, for whatever network they are used with
+  function choose(id) {
+    pick.problem = id;
+    const p = problem();
+    if (!chosen && p.net) pick.network = p.net;
+    const sample = SAMPLES.list.find(s => s.id === pick.network);
+    pick.style = p.style || 'Lowest cost';
+    pick.scope = 'all';
+    pick.growth = p.growth ?? (sample ? sample.growth : 5);
+  }
+
+  /* ---------------- the study that comes out of it ---------------- */
   function settings(net) {
-    const [, , set] = APP.panels.STYLES.find(s => s[0] === pick.style);
+    const [, , set] = panels.STYLES.find(s => s[0] === pick.style);
     const sample = SAMPLES.list.find(s => s.id === pick.network) || {};
     return {
       scope: pick.scope,
-      goals: { ...MODEL.GOALS, ...sample.goals, ...(net ? APP.panels.goalsOf(set, net) : set) },
+      goals: { ...MODEL.GOALS, ...sample.goals, ...(net ? panels.goalsOf(set, net) : set) },
       longTerm: { ...APP.LONG_TERM, years: pick.years, growth: pick.growth },
     };
   }
   function go() {
+    const { run = () => {}, ask = 'decide' } = problem();
     S.first = false;
     box.close();
-    if (pick.network === 'own') return APP.data.open(settings());
+    if (pick.network === 'own') return APP.data.open({ ...settings(), run, ask });
     const net = SAMPLES.templates[pick.network]();
-    APP.today.open();
-    APP.load(APP.fresh(net, settings(net)), 'Here is the best network');
+    const scenario = APP.fresh(net, settings(net));
+    if (pick.network !== 'blank') run(scenario);
+    APP.today.open(pick.network === 'blank' ? '' : ask);
+    APP.load(scenario, ask ? '' : 'Here is the best network');
     if (pick.network === 'blank') APP.place.setTool('W');
   }
   box.addEventListener('click', e => {
@@ -15787,32 +16007,29 @@ APP.start = (() => {
     if (b.dataset.close != null) return box.close();
     if (b.dataset.go != null) return go();
     if (b.dataset.tour != null) {
-      if (!SAMPLES.list.some(s => s.id === pick.network)) pick.network = 'northAmerica';
+      if (!isSample()) pick.network = 'northAmerica';
+      choose('look');
       go();
       return APP.tour.begin();
     }
-    const { net, scope, style } = b.dataset;
-    if (net) {
-      pick.network = net;
-      const sample = SAMPLES.list.find(s => s.id === net);
-      if (sample) pick.growth = sample.growth;
-      box.querySelector('[data-growth]').value = pick.growth;
-      box.querySelector('[data-go]').textContent =
-        net === 'own' ? 'Continue to your data' : net === 'blank' ? 'Open the map' : 'Find the best network';
+    if (b.dataset.problem) choose(b.dataset.problem);
+    if (b.dataset.net) {
+      chosen = true;
+      pick.network = b.dataset.net;
+      const sample = SAMPLES.list.find(s => s.id === pick.network);
+      if (sample) pick.growth = problem().growth ?? sample.growth;
     }
-    if (scope) pick.scope = scope;
-    if (style) pick.style = style;
-    for (const x of box.querySelectorAll('[data-net]')) x.setAttribute('aria-pressed', x.dataset.net === pick.network);
-    for (const x of box.querySelectorAll('[data-scope]'))
-      x.setAttribute('aria-pressed', x.dataset.scope === pick.scope);
-    for (const x of box.querySelectorAll('[data-style]'))
-      x.setAttribute('aria-pressed', x.dataset.style === pick.style);
+    if (b.dataset.scope) pick.scope = b.dataset.scope;
+    if (b.dataset.style) pick.style = b.dataset.style;
+    show();
   });
   box.addEventListener('dblclick', e => e.target.closest('[data-net]') && go());
   box.addEventListener('change', e => {
     if (e.target.dataset.years != null) pick.years = +e.target.value;
     if (e.target.dataset.growth != null) pick.growth = +e.target.value;
+    show();
   });
+  box.addEventListener('toggle', e => e.target.matches('.tune') && (tuned = e.target.open), true);
   box.addEventListener('cancel', () => {
     // leaving the first screen without choosing keeps the sample that is already on the map
     S.first = false;
@@ -16328,7 +16545,7 @@ APP.tour = (() => {
         run: () => APP.panels.setStyle(name),
       })),
       ...APP.panels.SCOPES.map(([id, name, text]) => ({ text: name, extra: text, run: () => APP.panels.setScope(id) })),
-      ...APP.panels.SITUATIONS.filter(x => x.fits()).map(x => ({
+      ...APP.panels.SITUATIONS.filter(x => x.fits(net())).map(x => ({
         text: x.name,
         extra: x.text,
         run: () => APP.panels.situation(x.name),

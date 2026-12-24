@@ -91,3 +91,20 @@ test('a company without sites has nothing to compare with', () => {
   assert.equal(decide({}, { net }), null);
   assert.ok(DECISION.roadmap(sample({ net }), { years: 3 }).steps[0].opened.length > 0);
 });
+
+test('trouble is what the events and the market add to the cost of today', () => {
+  assert.equal(DECISION.trouble(sample()), null);
+  const dear = DECISION.trouble(sample({ goals: { freight: 1.2 } }));
+  const today = MODEL.today(sample());
+  close(dear.before, today.cost, 1e-9);
+  // a fifth of the freight bill, less what choosing other lanes and modes takes off
+  const most = 0.2 * today.lanes.reduce((t, l) => t + l.freight * l.qty, 0);
+  assert.ok(dear.after - dear.before <= most * 1.0001 && dear.after - dear.before > most * 0.9);
+});
+
+test('a goal that costs money is worth its price: the plan that meets it is recommended, not the cheapest', () => {
+  const r = decide({}, { goals: { fastDays: 1.5, fastShare: 90 } });
+  const stay = r.rows.find(x => x.id === 'stay');
+  assert.ok(best(r).value < 0); // dearer than changing nothing
+  assert.ok(best(r).end.fast >= 0.895 && stay.end.fast < 0.6);
+});

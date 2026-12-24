@@ -206,9 +206,12 @@ APP.data = (() => {
     if (b.dataset.use != null) {
       box.close();
       const chosen = APP.panels.goalsOf(settings.goals || {}, result.net);
-      const own = { ...settings, goals: { ...MODEL.GOALS, ...chosen, lostSale: lostSale(result.net) } };
-      APP.today.open();
-      APP.load(APP.fresh(result.net, own), 'Here is the best plan for your network');
+      const { run, ask = '', ...more } = settings;
+      const goals = { ...MODEL.GOALS, ...chosen, lostSale: lostSale(result.net) };
+      const scenario = APP.fresh(result.net, { ...more, goals });
+      if (run) run(scenario); // the problem picked on the first screen
+      APP.today.open(ask);
+      APP.load(scenario, ask ? '' : 'Here is the best plan for your network');
     }
   });
   box.addEventListener('change', e => {

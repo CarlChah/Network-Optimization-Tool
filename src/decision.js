@@ -127,6 +127,17 @@ const DECISION = (() => {
       return out;
     };
     const over = p => p.over || 0;
+    const weight = p => M.weight(p, goals);
+    // rules for the new network that a plan does not keep, such as the most one site may carry
+    const breaks = p => {
+      const at = Object.fromEntries(net.nodes.map(n => [n.id, n.country || '']));
+      const home = M.homeOf(net);
+      const bought = {};
+      for (const l of p.lanes) if (l.kind !== 'out') bought[at[l.from]] = (bought[at[l.from]] || 0) + l.qty;
+      const abroad = Object.keys(bought).filter(c => c && c !== home);
+      const most = Math.max(0, ...abroad.map(c => bought[c]));
+      return 100 * p.topShare > goals.maxShare + 0.5 || 100 * most > (goals.maxCountry + 0.5) * p.served;
+    };
     const priced = (sites, year, change) => (same(sites, now) ? today(year, change) : price(sites, year, change));
 
     /* one-off costs of going from one set of sites to the next */
@@ -165,7 +176,15 @@ const DECISION = (() => {
       const overlap = calm ? 0 : Math.min(12 - lead, Math.max(0, o.overlap));
       const double = (overlap / 12) * sum(s.closed, id => (before.sites[id] || { fixed: 0 }).fixed);
       const blend = f => (lead / 12) * (lead ? f(before) : 0) + (1 - lead / 12) * f(after);
-      return { lead, overlap, double, run: blend(p => p.cost) + double, unmet: blend(p => p.unmet), over: blend(over) };
+      return {
+        lead,
+        overlap,
+        double,
+        run: blend(p => p.cost) + double,
+        weight: blend(weight) + double,
+        unmet: blend(p => p.unmet),
+        over: blend(over),
+      };
     };
     const useRounds = plan => (sharing = plan.sharing);
     return {
@@ -182,6 +201,8 @@ const DECISION = (() => {
       priced,
       today,
       over,
+      weight,
+      breaks,
       step,
       during,
       useRounds,
@@ -227,13 +248,13 @@ const DECISION = (() => {
         [last, o.years],
       ].map(([plan, year]) => {
         const all = M.keep(plan).sites;
-        const base = price(all, year).cost;
+        const base = H.weight(price(all, year));
         return m => {
           const without = { ...all };
           if (m.kind === 'open') delete without[m.id];
           else if (m.kind === 'switch') without[m.id] = early[m.id];
           else without[m.id] = plain(m.id);
-          return same(without, all) || !Object.keys(without).length ? 0 : price(without, year).cost - base;
+          return same(without, all) || !Object.keys(without).length ? 0 : H.weight(price(without, year)) - base;
         };
       });
       for (const m of moves) m.missed = Math.max(...missed.map(f => f(m)));
@@ -292,7 +313,7 @@ const DECISION = (() => {
           if (s.moves.length > o.pace && !(building && year === 1)) continue;
           const was = !s.moves.length ? p : from === -1 ? (building ? null : today(year)) : runs[year - 1].get(from);
           const y = during(year, s, was, p);
-          const cost = path.cost + worth(year) * (y.run + s.cost * rise(year));
+          const cost = path.cost + worth(year) * (y.weight + s.cost * rise(year));
           if (!best || cost < best.cost)
             best = {
               cost,
@@ -335,7 +356,7 @@ const DECISION = (() => {
     });
     return {
       options: o,
-      total: best.cost,
+      total: total(best.steps),
       steps: best.steps.map(s => ({
         ...s,
         demand: s.plan.demand,
@@ -367,7 +388,7 @@ const DECISION = (() => {
   // all at once, and the same sites in rented space. Each one is played month by month against changing nothing.
   function decide(scenario, plan, options = {}, each = () => {}) {
     const H = horizon(scenario, options);
-    const { o, F, now, worth, rise, today, priced, over, step, during } = H;
+    const { o, F, now, worth, rise, today, priced, over, weight, breaks, step, during } = H;
     if (!Object.keys(now).length || !today(1).lanes) return null;
     const path = roadmap(scenario, options, (n, of) => each({ n: 0.7 * n, of }), H);
     if (!path) return null;
@@ -379,17 +400,19 @@ const DECISION = (() => {
     /* one option over the years, as a company would see it: money out first, savings later */
     // "times" makes the one-off costs come out higher than planned
     function play(sets, { on = H, change = {}, times = 1 } = {}) {
-      const out = { value: 0, invest: 0, spent: 0, cash: [0], steps: [], moves: 0 };
+      const out = { value: 0, aims: 0, invest: 0, spent: 0, cash: [0], steps: [], moves: 0 };
       let before = now;
       for (const year of years) {
         const sites = sets[year - 1];
         const s = on.step(before, sites);
-        const stay = today(year, change).cost;
+        const old = today(year, change);
+        const stay = old.cost;
         const after = on.priced(sites, year, change);
         const was = s.moves.length ? on.priced(before, year, change) : after;
         const y = during(year, s, was, after);
         const cost = s.cost * rise(year) * times;
         out.value += worth(year) * (stay - y.run - cost);
+        out.aims += worth(year) * (weight(old) - stay - (y.weight - y.run));
         out.invest += cost;
         out.spent += worth(year) * cost;
         out.moves = Math.max(out.moves, s.moves.length);
@@ -423,8 +446,15 @@ const DECISION = (() => {
         sets,
         on,
         plan: on.priced(r.sites, 1),
-        end: { cost: end.cost, unmet: end.unmet / end.demand, over: over(end) / end.demand, fast: end.fast },
-        allowed: r.moves <= o.pace && id !== 'rent',
+        end: {
+          cost: end.cost,
+          unmet: end.unmet / end.demand,
+          over: over(end) / end.demand,
+          fast: end.fast,
+          co2: end.co2,
+        },
+        allowed: r.moves <= o.pace && id !== 'rent' && !breaks(end),
+        largest: end.topShare,
       });
     };
     const steps = path.steps.map(s => s.sites);
@@ -448,7 +478,7 @@ const DECISION = (() => {
       const closes = Object.keys(now).filter(id => M.stateOf(scenario, F[id]) !== 'open');
       // the first and the last year tell them apart; the winner is played in full
       const gain = sites =>
-        (sum([1, o.years], y => (today(y).cost - priced(sites, y).cost) * worth(y)) * o.years) / 2 -
+        (sum([1, o.years], y => (weight(today(y)) - weight(priced(sites, y))) * worth(y)) * o.years) / 2 -
         step(now, sites).cost;
       const rate = list =>
         list
@@ -465,10 +495,13 @@ const DECISION = (() => {
     }
 
     /* what to do: the most valuable option that keeps to the pace, or a cheaper one that comes close */
-    const own = rows.filter(r => r.allowed);
-    const top = Math.max(...own.map(r => r.value));
+    // what the goals for speed and carbon are worth counts here, but not in the money shown
+    const kept = rows.filter(r => r.allowed);
+    const own = kept.length ? kept : rows.filter(r => r.id === 'steps' || r.id === 'stay');
+    const good = r => r.value + r.aims;
+    const top = own.reduce((a, b) => (good(b) > good(a) ? b : a));
     const pick = own
-      .filter(r => r.value >= top - 0.03 * Math.abs(top))
+      .filter(r => good(r) >= good(top) - 0.03 * Math.abs(top.value))
       .reduce((a, b) => (b.invest < a.invest * 0.99 ? b : a));
     const result = {
       options: o,
@@ -478,7 +511,7 @@ const DECISION = (() => {
         const p = today(year);
         return { year, cost: p.cost, over: over(p) / p.demand, unmet: p.unmet / p.demand, fast: p.fast };
       }),
-      trouble: trouble(),
+      trouble: trouble(scenario),
     };
     each({ ...result, n: 0.88, of: 1 });
     if (pick.id === 'stay') return result;
@@ -515,7 +548,7 @@ const DECISION = (() => {
           const rest = without(final, id);
           const near = [...spare].sort((a, b) => apart(a, id) - apart(b, id)).slice(0, 5);
           const others = [rest, ...near.map(k => ({ ...rest, [k]: now[k] || listed(k, on) }))];
-          const each = (sites, year) => on.priced(sites, year).cost / rise(year) + on.step(rest, sites).cost / span;
+          const each = (sites, year) => on.price(sites, year).cost / rise(year) + on.step(rest, sites).cost / span;
           const gains = [...new Set([Math.min(since + 1, o.years), o.years])].map(
             year =>
               Math.min(...others.filter(sites => Object.keys(sites).length).map(sites => each(sites, year))) -
@@ -526,17 +559,19 @@ const DECISION = (() => {
           return { id, way, open: cost, cost: fixed, most: fixed + Math.max(0, sum(gains) / gains.length) };
         });
     }
-    // what the events and the market settings add to the cost of today's network
-    function trouble() {
-      const events = (scenario.events || []).filter(e => e.on !== false && M.allYear(e));
-      const market = ['demand', 'freight', 'fixed', 'labor'].filter(k => H.goals[k] !== 1);
-      if (!events.length && !market.length) return null;
-      const goals = { ...H.goals, ...Object.fromEntries(market.map(k => [k, 1])) };
-      const p = M.today({ ...scenario, events: [], goals });
-      return p && p.lanes ? { before: p.cost, after: today(1).cost } : null;
-    }
   }
 
-  return { LONG_TERM, roadmap, decide };
+  // what the events in effect and the market settings add to the yearly cost of today's network
+  function trouble(scenario, today = M.today(scenario)) {
+    const goals = { ...M.GOALS, ...scenario.goals };
+    const events = (scenario.events || []).filter(e => e.on !== false && M.allYear(e));
+    const market = ['demand', 'freight', 'fixed', 'labor'].filter(k => goals[k] !== 1);
+    if ((!events.length && !market.length) || !today || !today.lanes) return null;
+    const calm = { ...scenario, events: [], goals: { ...goals, ...Object.fromEntries(market.map(k => [k, 1])) } };
+    const p = M.today(calm);
+    return p && p.lanes ? { before: p.cost, after: today.cost } : null;
+  }
+
+  return { LONG_TERM, roadmap, decide, trouble };
 })();
 if (typeof module !== 'undefined') module.exports = DECISION;

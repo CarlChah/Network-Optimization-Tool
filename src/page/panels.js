@@ -427,58 +427,78 @@ APP.panels = (() => {
     target: '',
     ...more,
   });
-  const total = () => net().demand.reduce((t, d) => t + d.qty, 0);
-  const abroad = () => {
-    const homes = new Set(ofType('C').map(n => n.country));
-    return [...new Set(ofType('S').map(n => n.country))].filter(c => c && !homes.has(c));
+  // they look at the network they are given, so that they can also be part of a study that is still being set up
+  const type = (n, t) => n.nodes.filter(x => x.type === t);
+  const total = n => sum(n.demand, d => +d.qty || 0);
+  const abroad = n => {
+    const homes = new Set(type(n, 'C').map(x => x.country));
+    return [...new Set(type(n, 'S').map(x => x.country))].filter(c => c && !homes.has(c));
   };
-  const bySize = () => [...ofType('C')].sort((a, b) => demandOf(b.id) - demandOf(a.id));
-  const biggestSource = () => {
-    const sold = id => (ready() ? S.plan.lanes.filter(l => l.from === id).reduce((t, l) => t + l.qty, 0) : 0);
-    return [...ofType('S')].sort((a, b) => sold(b.id) - sold(a.id))[0];
+  const bySize = n => {
+    const units = {};
+    for (const d of n.demand) units[d.customer] = (units[d.customer] || 0) + (+d.qty || 0);
+    return type(n, 'C').sort((x, y) => (units[y.id] || 0) - (units[x.id] || 0));
+  };
+  const biggestSource = n => {
+    const sold = id =>
+      ready()
+        ? sum(
+            S.plan.lanes.filter(l => l.from === id),
+            l => l.qty,
+          )
+        : sum(
+            n.supply.filter(x => x.supplier === id),
+            x => +x.qty || 0,
+          );
+    return type(n, 'S').sort((x, y) => sold(y.id) - sold(x.id))[0];
+  };
+  const newName = (n, name) => {
+    let id = name;
+    for (let i = 2; n.nodes.some(x => x.id === id); i++) id = `${name} ${i}`;
+    return id;
   };
   const SITUATIONS = [
     {
       name: 'New tariffs',
       text: 'Everything made in another country costs 25 points more to import',
-      fits: () => new Set(net().nodes.map(n => n.country)).size > 1,
+      fits: n => new Set(n.nodes.map(x => x.country)).size > 1,
       run: s => {
-        const from = abroad().length ? abroad() : [...new Set(ofType('S').map(n => n.country))];
+        const from = abroad(s.net).length ? abroad(s.net) : [...new Set(type(s.net, 'S').map(n => n.country))];
         for (const c of from) s.events.push(all({ kind: 'tariff', target: c, size: 25 }));
       },
     },
     {
       name: 'Bring production closer',
       text: 'A new plant near your largest market, 10% dearer to make in. Does it pay?',
-      fits: () => ofType('C').length && ofType('S').length,
-      run: s => {
-        const home = bySize()[0];
-        const id = APP.place.uniqueName('Plant ' + home.id);
-        s.net.nodes.push({ id, type: 'S', country: home.country, lat: home.lat + 0.6, lon: home.lon + 0.6 });
-        for (const p of net().products) {
-          const rows = net().supply.filter(x => x.product === p.id);
-          const units = net()
-            .demand.filter(d => d.product === p.id)
-            .reduce((t, d) => t + d.qty, 0);
-          const price = rows.length
-            ? rows.reduce((t, x) => t + (x.purchase_price ?? p.value), 0) / rows.length
-            : +p.value;
+      fits: n => type(n, 'C').length && type(n, 'S').length,
+      run: ({ net: n }) => {
+        const home = bySize(n)[0];
+        const id = newName(n, 'Plant ' + home.id);
+        n.nodes.push({ id, type: 'S', country: home.country, lat: home.lat + 0.6, lon: home.lon + 0.6 });
+        const [wanted, offers] = [n.demand, [...n.supply]];
+        for (const p of n.products) {
+          const rows = offers.filter(x => x.product === p.id);
+          const units = sum(
+            wanted.filter(d => d.product === p.id),
+            d => d.qty,
+          );
+          const price = rows.length ? sum(rows, x => x.purchase_price ?? p.value) / rows.length : +p.value;
           if (units)
-            s.net.supply.push({
+            n.supply.push({
               supplier: id,
               product: p.id,
               qty: Math.round(units * 0.4),
               purchase_price: Math.round(price * 1.1),
             });
         }
-        (s.net.sources ||= []).push({ id, fixed_cost: Math.round(total() * 3), min_share: 0 });
+        (n.sources ||= []).push({ id, fixed_cost: Math.round(total(n) * 3), min_share: 0 });
       },
     },
     {
       name: 'Main source stops',
       text: 'The busiest plant or port is down from May to July',
-      fits: () => ofType('S').length > 1,
-      run: s => s.events.push(all({ kind: 'outage', target: biggestSource().id, size: 100, from: 5, to: 7 })),
+      fits: n => type(n, 'S').length > 1,
+      run: s => s.events.push(all({ kind: 'outage', target: biggestSource(s.net).id, size: 100, from: 5, to: 7 })),
     },
     {
       name: 'Fuel shock',
@@ -489,7 +509,7 @@ APP.panels = (() => {
     {
       name: 'Labor gets scarce',
       text: 'Handling costs 40% more. Is it time to automate or rent?',
-      fits: () => ofType('W').length,
+      fits: n => type(n, 'W').length,
       run: s => {
         s.events.push(all({ kind: 'labor', size: 40 }));
         Object.assign(s.goals, { automate: 1, rent: 1 });
@@ -498,8 +518,8 @@ APP.panels = (() => {
     {
       name: 'Peak-season storm',
       text: 'Freight doubles around the largest market in November and December',
-      fits: () => ofType('C').length,
-      run: s => s.events.push(all({ kind: 'storm', target: bySize()[0].id, size: 100, from: 11, to: 12 })),
+      fits: n => type(n, 'C').length,
+      run: s => s.events.push(all({ kind: 'storm', target: bySize(s.net)[0].id, size: 100, from: 11, to: 12 })),
     },
     {
       name: 'Demand falls',
@@ -510,19 +530,19 @@ APP.panels = (() => {
     {
       name: 'Buy a competitor',
       text: '35% more demand and three more warehouses. Which of them stay?',
-      fits: () => ofType('C').length > 5 && ofType('W').length,
+      fits: n => type(n, 'C').length > 5 && type(n, 'W').length,
       run: s => {
-        const sites = [...ofType('W')];
-        const typical = net().facilities.reduce((a, b) => (+b.capacity > +a.capacity ? b : a));
+        const n = s.net;
+        const typical = n.facilities.reduce((a, b) => (+b.capacity > +a.capacity ? b : a));
         const picked = [];
         // the largest markets, each away from the ones picked before it
         const gap = (a, b) => MODEL.straight(a, b);
-        for (const c of bySize()) if (picked.length < 3 && picked.every(p => gap(p, c) > 400)) picked.push(c);
+        for (const c of bySize(n)) if (picked.length < 3 && picked.every(p => gap(p, c) > 400)) picked.push(c);
+        const capacity = Math.round(((total(n) * 0.35) / 3) * 1.5);
         for (const c of picked) {
-          const id = APP.place.uniqueName(`DC ${c.id} (bought)`);
-          const capacity = Math.round(((total() * 0.35) / 3) * 1.5);
-          s.net.nodes.push({ id, type: 'W', country: c.country, lat: c.lat - 0.35, lon: c.lon - 0.35 });
-          s.net.facilities.push({
+          const id = newName(n, `DC ${c.id} (bought)`);
+          n.nodes.push({ id, type: 'W', country: c.country, lat: c.lat - 0.35, lon: c.lon - 0.35 });
+          n.facilities.push({
             ...SAMPLES.newSite(
               id,
               1,
@@ -532,9 +552,9 @@ APP.panels = (() => {
             ),
           });
         }
-        for (const d of s.net.demand) d.qty = Math.round(d.qty * 1.35);
-        for (const x of s.net.supply) x.qty = Math.round(x.qty * 1.35);
-        if (sites.length && s.scope === 'add') s.scope = 'all';
+        for (const d of n.demand) d.qty = Math.round(d.qty * 1.35);
+        for (const x of n.supply) x.qty = Math.round(x.qty * 1.35);
+        if (s.scope === 'add') s.scope = 'all';
       },
     },
     {
@@ -546,7 +566,7 @@ APP.panels = (() => {
   ];
   function situation(name) {
     const it = SITUATIONS.find(x => x.name === name);
-    if (it && it.fits()) change(it.name, it.run, { panels: true });
+    if (it && it.fits(net())) change(it.name, it.run, { panels: true });
   }
   function renderEvents() {
     const root = $('#side-events');
@@ -567,7 +587,7 @@ APP.panels = (() => {
     };
     const list = S.scenario.events;
     root.innerHTML = `${list.length ? `<h2>In effect</h2>${list.map(card).join('')}` : ''}
-      <h2>What if…</h2><div class="cards" id="situations">${SITUATIONS.map(x => `<button class="card" data-situation="${x.name}" ${x.fits() ? '' : 'disabled'}><b>${x.name}</b><span>${x.text}</span></button>`).join('')}</div>
+      <h2>What if…</h2><div class="cards" id="situations">${SITUATIONS.map(x => `<button class="card" data-situation="${x.name}" ${x.fits(net()) ? '' : 'disabled'}><b>${x.name}</b><span>${x.text}</span></button>`).join('')}</div>
       <h2>Or build your own</h2><p class="hint">All-year events change the plan. Shorter ones hit the monthly costs and the live run.</p>
       <div class="chips" id="addEvent">${Object.entries(EVENTS)
         .map(([k, e]) => `<button class="chip" data-kind="${k}">+ ${e.name}</button>`)
@@ -638,6 +658,7 @@ APP.panels = (() => {
     goalsOf,
     setScope,
     setCount,
+    event: all,
     settings: () => Object.values(ALL).map(([k, t, , , , read]) => [t, String(read(goals()[k]))]),
   };
 })();

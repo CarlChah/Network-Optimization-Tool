@@ -8,12 +8,14 @@ APP.today = (() => {
   const STAY = 1700; // ms that today's network is on the map, at least
   const CHANGE = 1300; // ms in which it becomes the best plan
   const READ = 2600; // ms the result stays in the middle of the map
+  let stay = STAY;
   let act = ''; // the opening: 'wait' for today's network, 'today' is on the map, 'best' takes over
   let shown = null; // the network of the second act
   let since = 0;
   let timer = 0;
   let frame = 0;
   let hurry = false;
+  let next = ''; // the question that opens when the plan is there
 
   const known = () => !!(ready() && !S.behind && S.today && S.today.lanes && S.today.open.length);
   const words = (name, p, cost = p.cost) =>
@@ -35,21 +37,25 @@ APP.today = (() => {
   }
 
   /* ---------------- the opening ---------------- */
-  // call it right before a network is loaded
-  function open() {
+  // call it right before a network is loaded; "question" is what the dashboard then answers
+  function open(question = '') {
+    next = '';
     finish();
+    next = question;
     if (calm.matches) return;
     act = 'wait';
     hurry = false;
     place.hold({ plan: null });
   }
-  function showToday(plan) {
+  function showToday(plan, trouble) {
     act = 'today';
     shown = plan;
     since = performance.now();
     document.body.classList.add('is-opening');
     place.hold({ plan }, true);
-    place.note(words('Today', plan));
+    const why = APP.decision.trouble({ trouble });
+    stay = why ? 1.9 * STAY : STAY; // more to read
+    place.note(words('Today', plan) + (why ? `<span class="why">${CHARTS.escape(why)}</span>` : ''));
   }
   function change() {
     act = 'best';
@@ -75,6 +81,13 @@ APP.today = (() => {
     place.note('');
     place.hold(null);
     render();
+    answer();
+  }
+  function answer() {
+    if (!next || !ready()) return;
+    const question = next;
+    next = '';
+    APP.questions.ask(question);
   }
 
   $('#showToday').addEventListener('click', () => show(true));
@@ -83,8 +96,8 @@ APP.today = (() => {
   const skip = () => (ready() ? finish() : (hurry = true));
   for (const e of ['pointerdown', 'keydown', 'wheel']) addEventListener(e, skip, { capture: true, passive: true });
 
-  APP.on('first', plan => {
-    if (act === 'wait' && plan.lanes && plan.open.length) showToday(plan);
+  APP.on('first', ({ first: plan, trouble }) => {
+    if (act === 'wait' && plan && plan.lanes && plan.open.length) showToday(plan, trouble);
   });
   APP.on('plan', ({ complete, draft }) => {
     if (act === 'best') finish();
@@ -93,11 +106,12 @@ APP.today = (() => {
       const changes = known() && Math.abs(S.today.cost - S.plan.cost) > S.plan.cost * 1e-3;
       if (!changes || hurry) finish();
       else {
-        if (act === 'wait') showToday(S.today);
-        timer = setTimeout(change, Math.max(0, STAY - (performance.now() - since)));
+        if (act === 'wait') showToday(S.today, S.trouble);
+        timer = setTimeout(change, Math.max(0, stay - (performance.now() - since)));
       }
     }
     render();
+    if (!act && complete) answer();
   });
   APP.on('looking', render);
   APP.on('load', render);

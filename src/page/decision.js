@@ -53,19 +53,23 @@ APP.decision = (() => {
   const pays = m => (m == null ? 'not in time' : m === 0 ? 'at once' : count(m, 'month'));
   const best = r => r.rows.find(x => x.id === r.pick);
   // what the events in effect do to today's bill
-  function trouble(r) {
-    if (!r.trouble) return '';
-    const by = r.trouble.after - r.trouble.before;
-    const on = S.scenario.events.filter(e => e.on !== false && MODEL.allYear(e));
-    const what =
-      on.length === 1
-        ? `${APP.panels.eventName(on[0])} ${APP.panels.EVENTS[on[0].kind].read(on[0].size)}`
-        : on.length
-          ? 'What you switched on under What if'
-          : 'The market you set';
-    return Math.abs(by) < r.trouble.before * 1e-3
+  function cause() {
+    const { events, goals } = S.scenario;
+    const on = events.filter(e => e.on !== false && MODEL.allYear(e));
+    const read = e => APP.panels.EVENTS[e.kind].read(e.size);
+    const alike = on.length && on.every(e => e.kind === on[0].kind && e.size === on[0].size);
+    const market = ['demand', 'freight', 'fixed', 'labor'].some(k => (goals[k] ?? 1) !== 1);
+    if (market || !alike) return on.length ? 'What you switched on under What if' : 'The market you set';
+    const { kind, target } = on[0];
+    if (kind === 'tariff')
+      return `A tariff of ${read(on[0])} on goods from ${on.length > 1 ? `${on.length} countries` : target}`;
+    return on.length > 1 ? 'What you switched on under What if' : `${APP.panels.eventName(on[0])} ${read(on[0])}`;
+  }
+  function trouble({ trouble: t }) {
+    const by = t ? t.after - t.before : 0;
+    return !t || Math.abs(by) < t.before * 1e-3
       ? ''
-      : `${what} ${by > 0 ? 'adds' : 'takes'} ${money(Math.abs(by))} a year ${by > 0 ? 'to' : 'off'} the cost of today’s network.`;
+      : `${cause()} ${by > 0 ? 'adds' : 'takes'} ${money(Math.abs(by))} a year ${by > 0 ? 'to' : 'off'} the cost of today’s network.`;
   }
   function verdict(r) {
     const p = best(r);
@@ -75,10 +79,32 @@ APP.decision = (() => {
         'Not now: today’s network is the right one.',
         `No change pays for itself within ${years} years at the pace you set.`,
       ];
+    const gains = aims(r);
+    if (p.value < 0)
+      return [
+        `${moves(p)}.`,
+        `It takes ${money(p.invest)} and costs ${money(-p.value)} more than changing nothing over ${years} years in today’s money.${gains ? ` For that, ${gains}.` : ''}`,
+      ];
     return [
       `${moves(p)}.`,
       `It takes ${money(p.invest)}, ${p.payback == null ? `does not pay back within ${years} years` : `pays back in ${pays(p.payback)}`} and is worth ${money(p.value)} over ${years} years in today’s money.`,
     ];
+  }
+  // what the goals asked for, and what the plan makes of it, measured in the last year
+  function aims(r) {
+    const G = { ...MODEL.GOALS, ...S.scenario.goals };
+    const [p, old] = [best(r), r.rows[0]];
+    const parts = [
+      p.end.fast - old.end.fast > 0.01 &&
+        `${percent(p.end.fast)} of demand arrives within ${+G.fastDays} days instead of ${percent(old.end.fast)}`,
+      G.maxShare < 100 &&
+        old.largest - p.largest > 0.01 &&
+        `the largest site carries ${percent(p.largest)} instead of ${percent(old.largest)}`,
+      G.carbonPrice > 0 &&
+        old.end.co2 - p.end.co2 > old.end.co2 * 0.01 &&
+        `freight emits ${percent(1 - p.end.co2 / old.end.co2)} less CO₂`,
+    ].filter(Boolean);
+    return parts.join(' and ');
   }
   const waiting = r => (r.late ? (best(r).value - r.late.value) / 12 : 0);
   function nothing(r) {
@@ -273,26 +299,29 @@ APP.decision = (() => {
       const p = best(r);
       if (!r.wrong)
         return (el.innerHTML = `<p class="wait">${a.state === 'busy' ? 'Trying it in worse worlds…' : 'There is nothing to test: no change is recommended.'}</p>`);
+      const paying = p.value >= 0;
       const bad = r.wrong.filter(w => w.value < 0);
       el.innerHTML = `<p class="hint">${
-        !bad.length
-          ? 'It is still worth doing in every one of these, even when all four come together.'
-          : bad.length === 1 && bad[0].id === 'all'
-            ? 'It survives each of these on its own, but not all four together.'
-            : `It would not be worth it with ${bad
-                .filter(w => w.id !== 'all')
-                .map(w => WRONG[w.id][0].toLowerCase())
-                .join(' or ')}.`
-      }</p><div data-bars></div><p class="hint">What it is still worth over ${r.options.years} years, and the months until the money is back.</p>`;
+        !paying
+          ? 'What the goals you set cost over the years, in other worlds.'
+          : !bad.length
+            ? 'It is still worth doing in every one of these, even when all four come together.'
+            : bad.length === 1 && bad[0].id === 'all'
+              ? 'It survives each of these on its own, but not all four together.'
+              : `It would not be worth it with ${bad
+                  .filter(w => w.id !== 'all')
+                  .map(w => WRONG[w.id][0].toLowerCase())
+                  .join(' or ')}.`
+      }</p><div data-bars></div>${paying ? `<p class="hint">What it is still worth over ${r.options.years} years, and the months until the money is back.</p>` : ''}`;
       const rows = [{ id: 'plan', value: p.value, payback: p.payback }, ...r.wrong];
       CHARTS.bars(
         el.querySelector('[data-bars]'),
         rows.map(w => ({
           label: w.id === 'plan' ? 'As planned' : WRONG[w.id][0],
-          value: Math.max(0, w.value),
+          value: paying ? Math.max(0, w.value) : Math.max(0, -w.value),
           color: w.id === 'plan' ? CHARTS.GREEN : undefined,
-          text: money(w.value),
-          note: w.payback == null ? 'not back' : `${w.payback} mo`,
+          text: money(paying ? w.value : -w.value),
+          note: !paying ? '' : w.payback == null ? 'not back' : `${w.payback} mo`,
           tip: `<b>${w.id === 'plan' ? 'As planned' : WRONG[w.id][0]}</b><br>${w.id === 'plan' ? 'Demand, prices and dates as set' : WRONG[w.id][1]}<br>Worth ${money(w.value)} over ${r.options.years} years`,
         })),
       );
@@ -332,5 +361,5 @@ APP.decision = (() => {
     if (shown) put(null);
   });
 
-  return { draw, ask, verdict, trouble, waiting, nothing, next, name, pays, best, WRONG };
+  return { draw, ask, verdict, trouble, cause, waiting, nothing, next, name, pays, best, WRONG };
 })();
