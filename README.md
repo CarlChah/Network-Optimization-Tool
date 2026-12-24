@@ -10,7 +10,7 @@ Six made-up networks to start from: pallets across North America, Europe with it
 
 New to it? Press **Show me around**. Nine short stops let you try each part on a sample network, and put everything back afterwards.
 
-![The best plan on the map, with its cost, investment, service and risk below](docs/screenshot.jpg)
+![Today's network turns into the best one while the cost counts down](docs/opening.gif)
 
 ## Questions it answers
 
@@ -30,6 +30,8 @@ New to it? Press **Show me around**. Nine short stops let you try each part on a
 | What could change the answer? | Every assumption 20% lower and higher, and what sticking to the plan would then cost |
 
 ![A year played day by day, with a warehouse taken down in May](docs/live-run.jpg)
+
+![The best plan on the map, with its cost, investment, service and risk below](docs/screenshot.jpg)
 
 ## What if
 
