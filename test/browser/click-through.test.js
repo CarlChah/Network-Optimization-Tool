@@ -169,6 +169,34 @@ test('the walkthrough leaves everything as it was', () =>
     assert.equal(await page.evaluate(() => JSON.stringify(APP.S.scenario)), before);
   }));
 
+test('a button that is redrawn while it is held down still counts as pressed, once', () =>
+  visit(DESK, async page => {
+    const hold = async (button, meanwhile) => {
+      await button.scrollIntoViewIfNeeded();
+      const { x, y, width, height } = await button.boundingBox();
+      await page.mouse.move(x + width / 2, y + height / 2);
+      await page.mouse.down();
+      await page.evaluate(meanwhile);
+      await page.mouse.up();
+    };
+    await page.click('#start [data-tour]');
+    await page.waitForSelector('.tour:not([hidden])');
+    await solved(page);
+    await hold(page.locator('.tour .primary'), () => {
+      const card = document.querySelector('.tour');
+      card.innerHTML = String(card.innerHTML);
+    });
+    assert.match(await page.innerText('.tour footer span'), /^2 of/);
+    await page.keyboard.press('Escape');
+
+    await page.click('[data-q=decide]');
+    await settled(page);
+    const option = page.locator('#dockBody [data-option][aria-pressed=false]').first();
+    const id = await option.getAttribute('data-option');
+    await hold(option, () => APP.dashboard.render());
+    await page.waitForSelector(`#dockBody [data-option="${id}"][aria-pressed=true]`);
+  }));
+
 test('a new tariff shows what paying, switching and moving cost, also as an example', () =>
   visit(DESK, async page => {
     await start(page, 'tariffs', 'europe');

@@ -32,6 +32,7 @@ const PAGE = [
   ],
   ...[
     'app',
+    'press',
     'place',
     'panels',
     'tables',
