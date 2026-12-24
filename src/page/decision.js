@@ -470,13 +470,17 @@ APP.decision = (() => {
     const G = { ...MODEL.GOALS, ...S.scenario.goals };
     const asked = x === best(r) && (x.value < 0 || G.maxShare < 100 || G.carbonPrice > 0 || G.fastShare > 0);
     const gains = asked && x.id !== 'stay' ? aims(r) : '';
+    // where something closes, the others want to know too
+    const old = today && today.lanes ? today.open : [];
+    const stay = old.filter(id => x.plan.open.includes(id));
+    const safe = stay.length && stay.length < old.length ? `${CHARTS.listed(stay.length > 5 ? [...stay.slice(0, 4).map(short), `${stay.length - 4} more`] : stay.map(short))} ${stay.length > 1 ? 'stay' : 'stays'}. ` : ''; // prettier-ignore
     const alike = x.plan.open.length === plan.open.length && x.plan.open.every(id => plan.open.includes(id));
     return {
       main:
         x.id === 'stay'
           ? `<b>Keep the sites you run today.</b> ${x === best(r) ? (dry(r) ? 'The sources run short before they do.' : `No change pays for itself ${years}.`) : `They cost ${money(x.end.cost)} in year ${r.options.years}.`}`
           : `<b>${escape(moves(x))}.</b> ${x.value >= 0 ? `That is worth <em>${money(x.value)}</em> ${years}.` : `That costs ${money(-x.value)} more than changing nothing ${years}, for the goals you set.`}`,
-      hint: `${gains ? `${gains[0].toUpperCase()}${gains.slice(1)}. ` : ''}${
+      hint: `${gains ? `${gains[0].toUpperCase()}${gains.slice(1)}. ` : ''}${safe}${
         alike
           ? 'It is the best network for a single year as well.'
           : `For a single year ${count(plan.open.length, 'site')} would be best${saves > 0 ? `, saving ${money(saves)}` : ''}. This also counts the cost and delay of each move, and growth.`
