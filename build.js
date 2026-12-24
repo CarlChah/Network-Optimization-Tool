@@ -33,6 +33,7 @@ const PAGE = [
     'tables',
     'dashboard',
     'decision',
+    'offer',
     'questions',
     'live',
     'today',

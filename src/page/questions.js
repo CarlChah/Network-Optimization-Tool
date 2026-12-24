@@ -20,6 +20,7 @@ APP.questions = (() => {
     ],
     'How to run it': [
       ['ways', 'Own, automate or rent?', 'From what volume each way pays'],
+      ['offer', 'Is this offer any good?', 'A warehouse quote, and the most it may ask'],
       ['rounds', 'Which orders share a truck?', 'Delivery rounds, and what they save'],
       ['daily', 'Does it work day to day?', 'A live run with random orders'],
     ],
@@ -218,6 +219,7 @@ APP.questions = (() => {
 
     /* ---- is it worth it ---- */
     decide: body => APP.decision.draw(body),
+    offer: body => APP.offer.draw(body),
 
     /* ---- when ---- */
     when(body) {
@@ -235,6 +237,7 @@ APP.questions = (() => {
         ['build', 'moving from rented space into your own building in', 'Own'],
         ['automate', 'automating', 'Automate'],
         ['extend', 'extending', 'Extend'],
+        ['hand', 'handing to a provider', 'Hand over'],
         ['close', 'closing', 'Close'],
       ];
       const first = doing

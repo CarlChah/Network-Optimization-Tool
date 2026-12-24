@@ -50,6 +50,7 @@ New to it? Press **Show me around**. Nine short stops let you try each part on a
 | When should we make each move? | A yearly plan with demand growth, inflation, investment and a limit on moves per year |
 | What do speed and carbon cost? | The price of each step towards faster or greener delivery |
 | Own, automate or rent? | How to run each site, and from what volume each way pays |
+| Is this offer any good? | Type in what a warehouse provider asks: take it or not, the most it may ask before the plan is better off without it, and several quotes next to each other. Works for a site you run today too |
 | Which orders share a truck? | The actual delivery rounds on the map, stop by stop, what they save, and the network planned with them |
 | Does it work day to day? | A live run with random orders, late trucks and stock. Take a warehouse down and watch |
 | Will it hold up? | 200 random futures, and what losing any site or source would cost |
@@ -84,7 +85,7 @@ Customers, today's sites and how the year runs come out of the file. The tool ad
 
 No file at hand? Press **See it with an example**.
 
-**For more detail** there are three short tables: customers with their demand, sites with their capacity, and sources. Optional ones cover products, transport, duties, agreed lane rates, building sizes and the months of the year. The tool shows every column it reads with an example, and hands you a workbook to fill in. What you leave out gets a stated default, and mistakes are named with their table, column and row.
+**For more detail** there are three short tables: customers with their demand, sites with their capacity, and sources. Optional ones cover products, transport, duties, agreed lane rates, building sizes, quotes from warehouse providers and the months of the year. The tool shows every column it reads with an example, and hands you a workbook to fill in. What you leave out gets a stated default, and mistakes are named with their table, column and row.
 
 ## What the model covers
 
@@ -95,7 +96,7 @@ It is one mixed-integer program that picks the sites, their size, how each one i
 - **Stock that depends on the network:** a product stands for many articles, each reordered every few weeks with a safety stock of its own at every site. So a wide range, more sites and longer supply lines all tie up more money. The samples come out at 30 to 36 days of stock; the [median company reports 40](https://www.apqc.org/what-we-do/benchmarking/open-standards-benchmarking/measures/field-finished-goods-inventory-days).
 - **Leases:** a site you are bound to cannot close before its lease ends. The yearly plan works around it and dates the notice.
 - **Rules:** capacity with room to spare, number of sites, largest share through one site, one site per customer, no customer left out unless you allow it, least volume per site, contract minimums, products per site, delivery promises, closed lanes, direct shipping from the source.
-- **Three ways to run a site:** your own building, the same building automated (more investment, less labor per unit), or a contract warehouse (a small yearly fee, a price per unit, nothing to build). The plan can mix them, and shows from what volume each one pays.
+- **Three ways to run a site:** your own building, the same building automated (more investment, less labor per unit), or a contract warehouse (a small yearly fee, a price per unit, nothing to build). The plan can mix them, and shows from what volume each one pays. Real quotes take the place of the assumed contract price.
 - **Scope:** redesign everything, only add sites, or only consolidate the ones you have.
 
 ![Customers who share a truck, stop by stop, and what that saves](docs/rounds.jpg)

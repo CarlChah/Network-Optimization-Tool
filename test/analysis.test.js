@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const MODEL = require('../src/model.js');
 const ANALYSIS = require('../src/analysis.js');
+const DECISION = require('../src/decision.js');
 const SAMPLES = require('../src/samples.js');
 const { sample, close } = require('./helpers.js');
 
@@ -69,6 +70,34 @@ test('each way to run a site is cheapest at the volume where the comparison says
     else assert.ok(cost('contract', 1000) < cost('own', 1000) && cost('contract', 1e6) > cost('own', 1e6));
     assert.ok(cost('automated', 1e6) < cost('own', 1e6));
   }
+});
+
+test('an offer for warehouse space is worth taking up to the price where the plan costs the same without it', () => {
+  const s = sample();
+  const plan = MODEL.solve(s);
+  const site = plan.open.find(id => !plan.sites[id].existing);
+  const asked = { site, name: 'Provider A', price: 5, fee: 150000, once: 50000, capacity: 0 };
+  const r = ANALYSIS.offer(s, plan, asked);
+  assert.ok(r.saves > 0 && r.limit.price > asked.price);
+  assert.ok(r.points.every((p, i, all) => !i || p.saves <= all[i - 1].saves + 1));
+  const at = price =>
+    MODEL.solve({ ...s, net: { ...s.net, offers: [{ ...asked, price, only: 1 }] }, sites: { [site]: 'open' } });
+  close(at(r.limit.price).steered, plan.steered, 3e-4);
+  // a plan that may use it does so below that price, and not above it
+  const may = price => MODEL.solve({ ...s, net: { ...s.net, offers: [{ ...asked, price }] } });
+  assert.equal(may(r.limit.price * 0.9).sites[site].size, 'offer Provider A');
+  assert.notEqual((may(r.limit.price * 1.1).sites[site] || {}).size, 'offer Provider A');
+});
+
+test('a provider can take over a site that runs today, once it is closed as your own', () => {
+  const s = sample();
+  const f = s.net.facilities.find(f => +f.existing);
+  s.net.offers = [{ site: f.id, name: '', price: 0.5, fee: 0, once: 1000, capacity: 0 }];
+  s.sites = { [f.id]: 'open' };
+  assert.equal(MODEL.solve(s).sites[f.id].way, 'contract');
+  const { steps } = DECISION.roadmap(s, { ...DECISION.LONG_TERM, years: 1, growth: 0, inflation: 0 });
+  assert.ok(steps[0].moves.some(([what, id]) => what === 'hand' && id === f.id));
+  assert.ok(steps[0].cost >= +f.close_cost + 1000);
 });
 
 test('why a site is in the plan, or not: the other way round costs more, and says what would turn it', () => {

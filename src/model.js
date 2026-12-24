@@ -216,8 +216,10 @@ const MODEL = (() => {
             open: o.open + goals.autoYears * o.fixed,
             labor: o.labor * (1 - goals.autoSaves / 100),
           });
-    // a yearly fee and the rest by the unit: cheap to start and while it is quiet, dearer than a full site of your own
-    if (goals.rent && !+f.existing) {
+    const offers = (net.offers || []).filter(o => o.site === f.id);
+    // a yearly fee and the rest by the unit: cheap to start and while it is quiet, dearer than a full site of your own.
+    // Assumed, so only where no provider has made an offer
+    if (goals.rent && !+f.existing && !offers.length) {
       const o = list.find(x => x.name === 'as listed') || list[0];
       const extra = 1 + goals.rentExtra / 100;
       if (o.capacity)
@@ -231,7 +233,26 @@ const MODEL = (() => {
           rent: (o.fixed * (extra - RENT_FEE)) / o.capacity,
         });
     }
-    return ways;
+    // what a warehouse provider asked in writing: a price for every unit it handles, a yearly fee, and what it can take.
+    // "only" leaves no other way, to see what using it would mean
+    for (const o of offers)
+      ways.push({
+        name: offerName(offers, o),
+        way: 'contract',
+        capacity: +o.capacity || +f.capacity || 0,
+        fixed: +o.fee || 0,
+        open: +o.once || 0,
+        labor: 0,
+        rent: +o.price || 0,
+        only: o.only,
+      });
+    const only = ways.filter(o => o.only);
+    return only.length ? only : ways;
+  }
+  // "offer", with the provider's name if there is one, and a number from the second one alike on
+  function offerName(offers, o) {
+    const at = offers.filter(x => x.site === o.site && (x.name || '') === (o.name || '')).indexOf(o);
+    return ['offer', o.name, at > 0 && at + 1].filter(Boolean).join(' ');
   }
   function buildings(net, f, goals) {
     const listed = {
@@ -380,8 +401,9 @@ const MODEL = (() => {
             way: s.way,
             labor: s.labor * goals.labor * C.labor, // per unit
             rent: s.rent * goals.fixed,
-            // closing is avoided by staying open, so for a site that runs today it counts as a saving
-            change: ((existing ? -(+f.close_cost || 0) : 0) + s.open) * (period / goals.years),
+            // closing is avoided by staying open, so for a site that runs today it counts as a saving, unless a
+            // provider takes over and your own operation there ends all the same
+            change: ((existing && s.way !== 'contract' ? -(+f.close_cost || 0) : 0) + s.open) * (period / goals.years),
           })),
         };
       });
@@ -1493,6 +1515,7 @@ const MODEL = (() => {
     missing,
     prepare,
     sizesOf,
+    offerName,
     stateOf,
     normalQuantile,
     within,

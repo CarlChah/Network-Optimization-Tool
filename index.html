@@ -1085,6 +1085,37 @@ td.least {
   font-size: 12.5px;
   color: var(--ink-2);
 }
+[data-verdict] {
+  display: contents;
+}
+.offer {
+  align-items: center;
+  gap: 8px 14px;
+  padding-bottom: 10px;
+}
+.offer label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.offer [hidden] {
+  display: none;
+}
+.offer input[type='number'] {
+  width: 86px;
+}
+.offer input[type='text'] {
+  width: 112px;
+}
+.offer .step {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.limits {
+  margin-top: 10px;
+}
 .years {
   display: grid;
   grid-auto-flow: column;
@@ -3790,8 +3821,10 @@ const MODEL = (() => {
             open: o.open + goals.autoYears * o.fixed,
             labor: o.labor * (1 - goals.autoSaves / 100),
           });
-    // a yearly fee and the rest by the unit: cheap to start and while it is quiet, dearer than a full site of your own
-    if (goals.rent && !+f.existing) {
+    const offers = (net.offers || []).filter(o => o.site === f.id);
+    // a yearly fee and the rest by the unit: cheap to start and while it is quiet, dearer than a full site of your own.
+    // Assumed, so only where no provider has made an offer
+    if (goals.rent && !+f.existing && !offers.length) {
       const o = list.find(x => x.name === 'as listed') || list[0];
       const extra = 1 + goals.rentExtra / 100;
       if (o.capacity)
@@ -3805,7 +3838,26 @@ const MODEL = (() => {
           rent: (o.fixed * (extra - RENT_FEE)) / o.capacity,
         });
     }
-    return ways;
+    // what a warehouse provider asked in writing: a price for every unit it handles, a yearly fee, and what it can take.
+    // "only" leaves no other way, to see what using it would mean
+    for (const o of offers)
+      ways.push({
+        name: offerName(offers, o),
+        way: 'contract',
+        capacity: +o.capacity || +f.capacity || 0,
+        fixed: +o.fee || 0,
+        open: +o.once || 0,
+        labor: 0,
+        rent: +o.price || 0,
+        only: o.only,
+      });
+    const only = ways.filter(o => o.only);
+    return only.length ? only : ways;
+  }
+  // "offer", with the provider's name if there is one, and a number from the second one alike on
+  function offerName(offers, o) {
+    const at = offers.filter(x => x.site === o.site && (x.name || '') === (o.name || '')).indexOf(o);
+    return ['offer', o.name, at > 0 && at + 1].filter(Boolean).join(' ');
   }
   function buildings(net, f, goals) {
     const listed = {
@@ -3954,8 +4006,9 @@ const MODEL = (() => {
             way: s.way,
             labor: s.labor * goals.labor * C.labor, // per unit
             rent: s.rent * goals.fixed,
-            // closing is avoided by staying open, so for a site that runs today it counts as a saving
-            change: ((existing ? -(+f.close_cost || 0) : 0) + s.open) * (period / goals.years),
+            // closing is avoided by staying open, so for a site that runs today it counts as a saving, unless a
+            // provider takes over and your own operation there ends all the same
+            change: ((existing && s.way !== 'contract' ? -(+f.close_cost || 0) : 0) + s.open) * (period / goals.years),
           })),
         };
       });
@@ -5067,6 +5120,7 @@ const MODEL = (() => {
     missing,
     prepare,
     sizesOf,
+    offerName,
     stateOf,
     normalQuantile,
     within,
@@ -5761,6 +5815,127 @@ const ANALYSIS = (() => {
     };
   }
 
+  /* ---------------- is this offer for warehouse space any good? ---------------- */
+  // asked: { site, price, fee, once, capacity }. The best plan that uses the offer against the best one without it, and
+  // the price at which the two cost the same. Then the same limit for every other place, for an offer that charges by the
+  // unit alone and gets at least a quarter of the site's volume.
+  function offer(scenario, plan, asked, each) {
+    const G = { ...M.GOALS, ...scenario.goals };
+    const all = scenario.net.offers || [];
+    const others = o => all.filter(x => x.site !== o.site || (x.name || '') !== (o.name || ''));
+    const solve = (site, offers, options, least) => {
+      const facilities = least
+        ? scenario.net.facilities.map(f => (f.id === site ? { ...f, min_load: least } : f))
+        : scenario.net.facilities;
+      const net = { ...scenario.net, offers, facilities };
+      // a least volume only holds for a site the model is free to leave out
+      return M.solve({ ...scenario, net, sites: { ...scenario.sites, [site]: least ? 'auto' : 'open' } }, options);
+    };
+    const using = (o, options, rest = others(o)) => solve(o.site, [...rest, { ...o, only: 1 }], options, o.least);
+    // The cost is a curve of the price that rises ever more slowly, since a dearer offer gets less to do. So following
+    // its slope from a price that is too low never goes past the price where the offer stops paying.
+    function limit(o, best, options, start = null, seen = [], rest) {
+      let price = start ? o.price : 0;
+      let p = start || using({ ...o, price }, options, rest);
+      if (p.lanes) seen.push({ price, saves: best - p.steered });
+      if (!p.lanes || p.steered >= best) return null;
+      let load = 0; // what it still gets to do close to that price
+      for (let i = 0; i < 8; i++) {
+        const { units } = p.sites[o.site] || { units: 0 };
+        if (units > 0) load = units;
+        const more = units > 0 ? (best - p.steered) / (units * G.fixed) : 0;
+        price += more;
+        if (more <= Math.max(0.005, price * 0.002)) break;
+        p = using({ ...o, price }, options, rest);
+        if (p.lanes) seen.push({ price, saves: best - p.steered });
+        if (!p.lanes || p.steered >= best) break;
+      }
+      return { price, units: load };
+    }
+    const brief = p =>
+      p.lanes && {
+        cost: p.cost,
+        steered: p.steered,
+        fast: p.fast,
+        open: p.open,
+        units: (p.sites[asked.site] || { units: 0 }).units,
+        way: p.open.includes(asked.site) ? p.sites[asked.site].way : '',
+        size: p.open.includes(asked.site) ? p.sites[asked.site].size : '',
+      };
+    const without =
+      others(asked).length < all.length
+        ? M.solve({ ...scenario, net: { ...scenario.net, offers: others(asked) } })
+        : plan;
+    const used = using(asked);
+    const own = solve(
+      asked.site,
+      all.filter(o => o.site !== asked.site),
+    );
+    const out = {
+      asked,
+      without: brief(without),
+      used: brief(used),
+      own: brief(own),
+      points: [],
+      rows: [],
+      limit: null,
+    };
+    if (!used.lanes || !without.lanes) return out;
+    out.saves = without.steered - used.steered;
+    if (each) each({ ...out, n: 0, of: 1 });
+    const points = [{ price: asked.price, saves: out.saves }];
+    out.limit = limit(asked, without.steered, undefined, out.saves > 0 ? used : null, points);
+    out.known = true;
+    // two more prices, for the picture: for nothing, and well above both
+    for (const price of [0, 1.35 * Math.max(asked.price, out.limit ? out.limit.price : 0)]) {
+      const p = points.some(x => x.price === price) ? {} : using({ ...asked, price });
+      if (p.lanes) points.push({ price, saves: without.steered - p.steered });
+    }
+    out.points = points
+      .sort((a, b) => a.price - b.price)
+      .filter((x, i, all) => !i || x.price > all[i - 1].price + 1e-6);
+    if (each) each({ ...out, n: 0, of: 1 });
+    // the places in the plan, then the ones that would bring the plan closest to its customers
+    const { nodes, facilities, demand } = scenario.net;
+    const at = Object.fromEntries(nodes.map(n => [n.id, n]));
+    const nearest = c => Math.min(...plan.open.map(id => M.straight(at[id], at[c])));
+    const now = Object.fromEntries(demand.map(d => [d.customer, nearest(d.customer)]));
+    const closer = id => sum(demand, d => +d.qty * Math.max(0, now[d.customer] - M.straight(at[id], at[d.customer])));
+    const free = facilities
+      .filter(f => f.id !== asked.site && !+f.existing && (scenario.sites || {})[f.id] !== 'closed')
+      .map(f => ({ ...f, inPlan: plan.open.includes(f.id), gain: closer(f.id) }))
+      .sort((a, b) => b.gain - a.gain);
+    const rest = [...free.filter(f => f.inPlan), ...free.filter(f => !f.inPlan).slice(0, 6)];
+    // every offer that is in, on its own: what it saves against a plan without any of them, and the most it may ask
+    if (all.length) {
+      const none = M.solve({ ...scenario, net: { ...scenario.net, offers: [] } });
+      out.quotes = [];
+      for (const o of none.lanes ? all.slice(0, 20) : []) {
+        const p = using(o, undefined, []);
+        const most = p.lanes ? limit(o, none.steered, quick, null, [], []) : null;
+        const s = plan.sites[o.site];
+        out.quotes.push({
+          ...o,
+          saves: p.lanes ? none.steered - p.steered : null,
+          most: most ? most.price : 0,
+          inPlan: !!s && s.open && s.size === M.offerName(all, o),
+        });
+        if (each) each({ ...out, quotes: [...out.quotes], n: 0, of: 1 });
+      }
+    }
+    for (const [i, f] of rest.entries()) {
+      // for a volume worth an offer: a price that only holds for a handful of units helps nobody
+      const o = { site: f.id, price: 0, fee: 0, once: 0, capacity: +f.capacity, least: +f.capacity / 4 };
+      const offers = all.filter(x => x.site !== f.id);
+      const best =
+        offers.length < all.length ? M.solve({ ...scenario, net: { ...scenario.net, offers } }, quick) : plan;
+      const most = best.lanes ? limit(o, best.steered, quick, null, [], offers) : null;
+      out.rows.push({ id: f.id, inPlan: f.inPlan, ...(most || { price: 0, units: 0 }) });
+      if (each) each({ ...out, rows: [...out.rows], n: i + 1, of: rest.length });
+    }
+    return out;
+  }
+
   /* ---------------- what does each customer cost to serve? ---------------- */
   // Freight and duty go to the customer that causes them. What goods cost on arrival at a site, and what the site costs
   // to run, are shared by the units that pass through it.
@@ -5810,6 +5985,7 @@ const ANALYSIS = (() => {
     sourcing,
     rounds,
     ways,
+    offer,
     why,
     costToServe,
     random,
@@ -5989,8 +6165,12 @@ const DECISION = (() => {
         } else if (from[id] !== size) {
           const was = sizeOf(id, from[id]).way;
           out.extended.push(id);
-          out.moves.push([is === 'automated' ? 'automate' : was === 'contract' ? 'build' : 'extend', id]);
-          out.cost += openCost(id, size);
+          const hands = is === 'contract' && was !== 'contract'; // a provider takes over: your own operation ends
+          out.moves.push([
+            hands ? 'hand' : is === 'automated' ? 'automate' : was === 'contract' ? 'build' : 'extend',
+            id,
+          ]);
+          out.cost += hands ? sizeOf(id, size).open + (+F[id].close_cost || 0) : openCost(id, size);
         }
       }
       for (const id of Object.keys(from))
@@ -8709,6 +8889,18 @@ const TEMPLATE = (() => {
         ['handling_cost', 'number', 0, 'Cost to handle one unit ($)', 6.5, 'As in the sites table', ['variable cost']],
       ],
     },
+    offers: {
+      text: 'What warehouse providers ask, one row for each quote. The plan takes one only where it pays.',
+      names: ['quotes', 'rfq', 'bids'],
+      columns: [
+        ['site', 'text', 1, 'A site from the sites table', 'DC Chicago', '', ['warehouse', 'dc', 'location']],
+        ['provider', 'text', 0, 'Whose offer it is', 'Provider A', '“offer”', ['name', 'bidder', 'company']],
+        ['price', 'number', 1, 'All they charge for one unit ($)', 24.5, '', ['rate', 'price per unit', 'unit price']],
+        ['fee', 'number', 0, 'What they charge a year whatever happens ($)', 250000, 'None', ['yearly fee', 'management fee']], // prettier-ignore
+        ['one_off', 'number', 0, 'To start ($)', 100000, 'None', ['setup', 'start up', 'implementation']],
+        ['capacity', 'number', 0, 'The most they take, units a year', 90000, 'As in the sites table', ['max units']],
+      ],
+    },
     months: {
       text: 'How demand spreads over the year. Left out: a consumer-goods year that peaks in November.',
       names: ['month', 'season', 'seasonality'],
@@ -8849,6 +9041,7 @@ const TEMPLATE = (() => {
       duties: net.duties || [],
       rates: net.rates || [],
       sizes: (net.sizes || []).map(s => ({ ...s, running_cost: s.fixed_cost, opening_cost: s.open_cost })),
+      offers: (net.offers || []).map(o => ({ ...o, provider: o.name, one_off: o.once })),
       months: (net.season || []).map((v, i) => ({ month: i + 1, demand: Math.round(v * 1000) / 10 })),
     };
     return book(rows);
@@ -9060,7 +9253,7 @@ const TEMPLATE = (() => {
     }
     const { sites, sources } = now;
     for (const r of t.customers) r.current_site = sites[r.current_site] || r.current_site;
-    for (const r of t.sizes || []) r.site = sites[r.site] || r.site;
+    for (const r of [...(t.sizes || []), ...(t.offers || [])]) r.site = sites[r.site] || r.site;
     for (const r of t.rates || []) {
       const bySource = sources[r.from] && (!sites[r.from] || sites[r.to]);
       r.from = (bySource ? sources[r.from] : sites[r.from]) || r.from;
@@ -9367,6 +9560,7 @@ const TEMPLATE = (() => {
     refer('rates', 'to', id => known[id] && known[id].type !== 'S', 'in the customers or sites table');
     if (t.rates) refer('rates', 'mode', m => !m || modes.some(x => x.id === m), 'a transport mode');
     refer('sizes', 'site', id => known[id] && known[id].type === 'W', 'in the sites table');
+    refer('offers', 'site', id => known[id] && known[id].type === 'W', 'in the sites table');
     let season = null;
     if (t.months && t.months.length) {
       const units = Array(12).fill(0);
@@ -9410,6 +9604,18 @@ const TEMPLATE = (() => {
                 fixed_cost: r.running_cost,
                 open_cost: r.opening_cost || 0,
                 ...(r.handling_cost != null && { handling_cost: r.handling_cost }),
+              })),
+            }
+          : {}),
+        ...(t.offers && t.offers.length
+          ? {
+              offers: t.offers.map(r => ({
+                site: r.site,
+                name: r.provider || '',
+                price: r.price,
+                fee: r.fee || 0,
+                once: r.one_off || 0,
+                capacity: r.capacity || 0,
               })),
             }
           : {}),
@@ -10777,6 +10983,7 @@ const STUDY = (() => {
     duties: ['from_country to_country product', 'rate fee'],
     rates: ['from to mode', 'cost_per_unit days'],
     sizes: ['site size', 'capacity fixed_cost open_cost handling_cost'],
+    offers: ['site name', 'price fee once capacity'],
   };
   const NEEDED = ['nodes', 'facilities', 'demand', 'supply', 'products', 'modes'];
   const words = s => s.split(/\s+/).filter(Boolean);
@@ -12163,6 +12370,64 @@ const CHARTS = (() => {
     refocus();
   }
 
+  /* ---------------- what an offer saves at every price it could ask ---------------- */
+  // points: { price, saves }, cheapest first; asked: the price of the offer; most: where it stops paying, or null
+  function offer(root, points, { asked, most, unit }) {
+    const [W, H] = size(root);
+    const [L, R, T, B] = [54, 14, 16, 36];
+    const far = points[points.length - 1].price || 1;
+    const ys = points.map(p => p.saves);
+    const span = Math.max(...ys, 0) - Math.min(...ys, 0) || 1;
+    const [y0, y1] = [Math.min(...ys, 0) - span * 0.06, Math.max(...ys, 0) + span * 0.06];
+    const x = v => L + ((W - L - R) * v) / far;
+    const y = v => T + (H - T - B) * (1 - (v - y0) / (y1 - y0));
+    const at = v => {
+      const i = Math.max(
+        1,
+        points.findIndex(p => p.price >= v),
+      );
+      const [a, b] = [points[i - 1], points[i] || points[i - 1]];
+      return b.price > a.price ? a.saves + ((b.saves - a.saves) * (v - a.price)) / (b.price - a.price) : a.saves;
+    };
+    const cash = v => '$' + number(v, far < 20 ? 2 : 0);
+    // the line falls, so a name has room above it on the right and below it on the left
+    const name = (v, up, text, first) => {
+      const wide = text.length * 6.4 + 14;
+      const right = first === 'right' ? x(v) + wide < W : x(v) - wide < L;
+      return `<text class="strong" x="${x(v) + (right ? 9 : -9)}" y="${y(up) + (right ? -8 : 17)}" text-anchor="${right ? 'start' : 'end'}">${escape(text)}</text>`;
+    };
+    const both = most != null && Math.abs(x(most) - x(asked)) < 12;
+    const cell = (W - L - R) / 30;
+    const refocus = draw(
+      root,
+      svg(
+        W,
+        H,
+        `What the offer saves a year at every price, in dollars a ${unit}`,
+        gridY(ticks(y0, y1, 4), y, L, W - R, axis(y0, y1)) +
+          ticks(0, far, W < 420 ? 3 : 5)
+            .map(v => `<text x="${x(v)}" y="${H - 20}" text-anchor="middle">${cash(v)}</text>`)
+            .join('') +
+          `<text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle">price a unit</text>` +
+          `<path d="M${L} ${y(0)}H${W - R}" stroke="${INK}" stroke-opacity=".55"/>` +
+          `<path d="${line(points.map(p => [x(p.price), y(p.saves)]))}" fill="none" stroke="${BLUE}" stroke-width="2" stroke-linejoin="round"/>` +
+          (most != null
+            ? `<circle cx="${x(most)}" cy="${y(0)}" r="5" fill="${SURFACE}" stroke="${INK}" stroke-width="2"/>${both ? '' : name(most, 0, `worth it up to $${number(most, 2)}`, 'left')}`
+            : '') +
+          `<circle cx="${x(asked)}" cy="${y(at(asked))}" r="6" fill="${INK}" stroke="${SURFACE}" stroke-width="2"/>${name(asked, at(asked), both ? `asked $${number(asked, 2)}, the limit` : `asked $${number(asked, 2)}`, 'right')}` +
+          Array.from({ length: 30 }, (_, i) =>
+            hot(i, cash(((i + 0.5) * far) / 30), L + i * cell, T, cell, H - T - B),
+          ).join(''),
+      ),
+    );
+    hover(root, i => {
+      const v = ((i + 0.5) * far) / 30;
+      const s = at(v);
+      return `<b>At $${number(v, 2)} a unit</b><br>${money(Math.abs(s))} a year ${s >= 0 ? 'cheaper than without it' : 'dearer than without it'}`;
+    });
+    refocus();
+  }
+
   /* ---------------- cost per unit against volume, for a few ways of doing the same ---------------- */
   // ways: { name, color, fixed, each, most }: a yearly cost, a cost per unit, and the most it can handle
   function breakEven(root, ways, volume, { unit, format }) {
@@ -12403,6 +12668,7 @@ const CHARTS = (() => {
     columns,
     tradeoff,
     breakEven,
+    offer,
     ranges,
     tornado,
     changes,
@@ -12635,7 +12901,8 @@ const BRIEF = (() => {
       ['open', fresh.filter(id => plan.sites[id].way !== 'contract')],
       ['rent space in', fresh.filter(id => plan.sites[id].way === 'contract')],
       ['automate', of(s => s.open && s.existing && s.way === 'automated')],
-      ['extend', of(s => s.open && s.existing && s.way !== 'automated' && s.size !== 'as listed')],
+      ['extend', of(s => s.open && s.existing && s.way === 'own' && s.size !== 'as listed')],
+      ['hand to a provider', of(s => s.open && s.existing && s.way === 'contract')],
       ['close', of(s => !s.open && s.existing && !s.offline)],
     ].filter(([, ids]) => ids.length);
   }
@@ -12895,7 +13162,7 @@ const BRIEF = (() => {
       y += 32;
     }
     // the years: a row is { year, moves, cost (one-off), run, last: the last column }
-    const doing = { open: 'open', rent: 'rent space in', build: 'own instead of rent in', automate: 'automate', extend: 'extend', close: 'close' }; // prettier-ignore
+    const doing = { open: 'open', rent: 'rent space in', build: 'own instead of rent in', automate: 'automate', extend: 'extend', hand: 'hand to a provider', close: 'close' }; // prettier-ignore
     function years(name, note, last, rows) {
       heading(LEFT, y, name);
       small(right, y, note, 'right');
@@ -13588,6 +13855,7 @@ const APP = (() => {
     if (kind === 'sourcing') return ANALYSIS.sourcing(scenario, plan, (r, n, of) => post({ ...r, n, of }));
     if (kind === 'rounds') return ANALYSIS.rounds(scenario, plan, options.stops, (r, n, of) => post({ ...r, n, of }));
     if (kind === 'ways') return ANALYSIS.ways(scenario, plan);
+    if (kind === 'offer') return ANALYSIS.offer(scenario, plan, options, post);
     if (kind === 'why') return ANALYSIS.why(scenario, plan, job.id, (r, n, of) => post({ ...r, n, of }));
     if (kind === 'simulate') return SIMULATE.many(scenario, plan, options.runs, (n, of) => post({ n, of }));
     throw new Error('Unknown job ' + kind);
@@ -13981,8 +14249,9 @@ APP.place = (() => {
     const usual = middle(sites.map(f => +f.fixed_cost / LOCAL.running(node(f.id) || at)));
     return usual ? Math.round((usual * LOCAL.running(at)) / 1000) * 1000 : undefined;
   };
-  function add(type, lat, lon) {
-    const { id, city } = nameFor(type, lat, lon);
+  function add(type, lat, lon, name) {
+    const { id: near, city } = nameFor(type, lat, lon);
+    const id = name ? uniqueName(name) : near;
     const nearest = [...net().nodes].sort(
       (a, b) => MODEL.straight(a, { lat, lon }) - MODEL.straight(b, { lat, lon }),
     )[0];
@@ -14030,6 +14299,7 @@ APP.place = (() => {
     });
     setTool('move');
     select(id);
+    return id;
   }
   function remove(id) {
     change(
@@ -14040,7 +14310,7 @@ APP.place = (() => {
         n.facilities = n.facilities.filter(x => x.id !== id);
         n.demand = n.demand.filter(x => x.customer !== id);
         n.supply = n.supply.filter(x => x.supplier !== id);
-        for (const k of ['sizes', 'rates', 'sources', 'current'])
+        for (const k of ['sizes', 'offers', 'rates', 'sources', 'current'])
           if (n[k]) n[k] = n[k].filter(r => ![r.site, r.from, r.to, r.id, r.customer].includes(id));
         s.blocked = s.blocked.filter(b => !b.split('|').includes(id));
         s.events = s.events.filter(e => e.target !== id);
@@ -14063,6 +14333,7 @@ APP.place = (() => {
         swap(n.demand, 'customer');
         swap(n.supply, 'supplier');
         swap(n.sizes, 'site');
+        swap(n.offers, 'site');
         swap(n.rates, 'from', 'to');
         swap(n.sources, 'id');
         swap(n.current, 'customer', 'site');
@@ -15531,6 +15802,7 @@ APP.dashboard = (() => {
       const size = MODEL.sizesOf(net(), f, { ...MODEL.GOALS, ...goals() }).find(x => x.name === s.size);
       if (s.open && !s.existing) cost += size ? size.open : +f.open_cost || 0;
       if (s.open && s.existing && size && size.name !== 'as listed') cost += size.open;
+      if (s.open && s.existing && s.way === 'contract') cost += +f.close_cost || 0;
       if (!s.open && s.existing && !s.offline) cost += +f.close_cost || 0;
     }
     return cost;
@@ -15711,7 +15983,9 @@ APP.dashboard = (() => {
       .sort((a, b) => b[1].units - a[1].units);
     return [
       ...opens.map(([id, s]) => line('open', first(s), id, what(s) + units(id))),
-      ...grows.map(([id, s]) => line('open', s.way === 'automated' ? 'Automate' : 'Extend', id, units(id))),
+      ...grows.map(([id, s]) =>
+        line('open', { automated: 'Automate', contract: 'Hand over' }[s.way] || 'Extend', id, units(id)),
+      ),
       ...closes.map(([id]) => line('close', 'Close', id, `costs ${money(+(facility(id) || {}).close_cost || 0)} once`)),
       ...stays.map(([id]) => line('keep', 'Keep', id, units(id))),
     ].join('');
@@ -16071,7 +16345,12 @@ APP.dashboard = (() => {
     const closes = Object.keys(p.sites).filter(id => p.sites[id].existing && !p.sites[id].open && !p.sites[id].offline);
     const t = S.today && S.today.lanes && !S.behind ? S.today : null;
     const bound = closes.filter(id => +(facility(id) || {}).lease > 0);
-    const act = [opens.length && `open ${APP.list(opens)}`, closes.length && `close ${APP.list(closes)}`]
+    const hands = p.open.filter(id => p.sites[id].existing && p.sites[id].way === 'contract');
+    const act = [
+      opens.length && `open ${APP.list(opens)}`,
+      hands.length && `hand ${APP.list(hands)} to a provider`,
+      closes.length && `close ${APP.list(closes)}`,
+    ]
       .filter(Boolean)
       .join(', ');
     const saving = t ? t.cost - p.cost : 0;
@@ -16249,6 +16528,7 @@ APP.decision = (() => {
     build: 'build in',
     automate: 'automate',
     extend: 'extend',
+    hand: 'hand to a provider',
     close: 'close',
   };
   const later = months => new Date(new Date().getFullYear(), new Date().getMonth() + 1 + months, 1);
@@ -16708,6 +16988,209 @@ APP.decision = (() => {
   return { draw, ask, trouble, forBrief, name, best, apart, leave, excel };
 })();
 
+// "Is this offer any good?": a quote from a warehouse provider, typed in as it comes. Says whether to take it, up to what
+// price, what the plan would look like with it, and what an offer may ask at every other place.
+APP.offer = (() => {
+  const { $, S, change, net, facility, node, unit, short, ready } = APP;
+  const { escape, number, money, percent } = CHARTS;
+  const { count } = APP.dashboard;
+  const place = APP.place;
+  let asked = null; // { site, name, price, fee, once, capacity }
+  let last = ''; // the offer the answer on screen is for
+  const of = o => `${o.site}|${o.name || ''}`;
+  const same = (a, b) => a && b && a.site === b.site && (a.name || '') === (b.name || '');
+  const taken = () => (net().offers || []).find(o => same(o, asked));
+
+  // something to start from: the busiest new site of the plan, at what such space typically asks
+  function typical(id) {
+    const known = (net().offers || []).find(o => o.site === id);
+    if (known) return { name: '', ...known };
+    const f = facility(id);
+    const G = { ...MODEL.GOALS, ...APP.goals(), sizes: 0, automate: 0, rent: 1 };
+    const at = MODEL.sizesOf({ ...net(), offers: [] }, f, G).find(o => o.way === 'contract');
+    const room = +f.capacity || 0;
+    const each = at ? at.rent + at.labor : (+f.handling_cost || 0) + (1.2 * (+f.fixed_cost || 0)) / (room || 1);
+    const round = (v, by) => Math.round(v / by) * by;
+    return {
+      site: id,
+      name: '',
+      price: each > 5 ? round(each, 0.5) : +each.toPrecision(2),
+      fee: at ? round(at.fixed, 10000) : 0,
+      once: at ? round(at.open, 10000) : 0,
+      capacity: room,
+    };
+  }
+  function first() {
+    if ((net().offers || []).length) return { name: '', ...net().offers[0] };
+    const sites = net().facilities.filter(f => node(f.id));
+    const units = f => (S.plan.sites[f.id] || { units: 0 }).units;
+    const fresh = sites.filter(f => !+f.existing);
+    const pick = (fresh.length ? fresh : sites).sort((a, b) => units(b) - units(a))[0];
+    return pick ? typical(pick.id) : null;
+  }
+
+  /* ---------------- the offer ---------------- */
+  function form() {
+    const sites = net().facilities.filter(f => node(f.id));
+    const field = (key, text, step, before = '$') =>
+      `<label>${text} <span class="step">${before}<input type="number" data-offer="${key}" value="${asked[key] || (key === 'capacity' ? '' : 0)}"${key === 'capacity' ? ` placeholder="${+facility(asked.site).capacity || ''}"` : ''} min="0" step="${step}"></span></label>`;
+    return `<div class="knobs offer" data-form><label>From <input type="text" data-offer="name" value="${escape(asked.name)}" placeholder="provider"></label>
+      <label>Space in <select data-offer="site">${sites
+        .map(
+          f =>
+            `<option value="${escape(f.id)}"${f.id === asked.site ? ' selected' : ''}>${escape(short(f.id))}</option>`,
+        )
+        .join('')}<option value="">another place…</option></select></label>
+      <label data-elsewhere hidden>City or ZIP <input type="text" data-offer="where" placeholder="Columbus, OH"></label>
+      ${field('price', 'asks', 0.5)} a unit
+      ${field('fee', 'plus', 10000)} a year
+      ${field('once', 'and to start', 10000)}
+      ${field('capacity', 'Takes up to', 1000, '')} ${escape(unit())}</div><div data-verdict></div>`;
+  }
+  function draw(body) {
+    if (!ready())
+      return (body.innerHTML = '<p class="wait">This needs a plan with a source, a site and a customer.</p>');
+    if (!asked || !facility(asked.site) || !node(asked.site)) asked = first();
+    if (!asked) return (body.innerHTML = '<p class="wait">Put a site on the map first.</p>');
+    const a = APP.ask('offer', { kind: 'offer', options: { ...asked } }, { again: last !== JSON.stringify(asked) });
+    last = JSON.stringify(asked);
+    // the fields stay as they are while the answer comes in, so nobody is interrupted while typing
+    const sites = net()
+      .facilities.map(f => f.id)
+      .join('|');
+    let box = body.querySelector('[data-form]');
+    if (!box || box.dataset.sites !== sites || box.dataset.of !== of(asked)) {
+      body.innerHTML = form();
+      box = body.querySelector('[data-form]');
+      box.dataset.sites = sites;
+      box.dataset.of = of(asked);
+    }
+    verdict(body.querySelector('[data-verdict]'), a);
+  }
+
+  /* ---------------- the answer ---------------- */
+  const each = v => `$${number(v, 2)}`;
+  function words(r) {
+    const name = escape(short(r.asked.site));
+    if (!r.used)
+      return `<b>It cannot be used.</b> ${name} is not allowed under the rules you set, or has no lane to anyone.`;
+    const most = r.limit && r.limit.price;
+    const looking = r.known ? '' : ' Looking for the price where that turns…';
+    const moved = [
+      ['adds', r.used.open.filter(id => !r.without.open.includes(id) && id !== r.asked.site)],
+      ['drops', r.without.open.filter(id => !r.used.open.includes(id))],
+    ].filter(([, list]) => list.length);
+    const then = moved.length
+      ? ` The plan then ${moved.map(([verb, list]) => `${verb} ${escape(APP.list(list))}`).join(' and ')}.`
+      : '';
+    const { way, size } = r.without; // what the plan does there without this offer
+    const rival = way === 'contract' && size.startsWith('offer');
+    const stands =
+      way === 'own'
+        ? `running ${name} yourself`
+        : rival
+          ? `the other offer there${size === 'offer' ? '' : `, from ${escape(size.slice(6))}`}`
+          : 'the best plan without it';
+    if (Math.abs(r.saves) < r.without.cost * 2e-4)
+      return `<b>It makes no difference.</b> The network costs about as much as with ${stands}. Anything below ${each(r.asked.price)} a unit is a gain.${then}`;
+    if (r.saves > 0)
+      return `<b>Take it.</b> It costs ${money(r.saves)} a year less than ${stands}${looking ? '.' : `, and stays the better choice up to ${each(most)} a unit.`}${then}${looking}`;
+    if (looking) return `<b>Not at this price.</b> It costs ${money(-r.saves)} a year more than ${stands}.${looking}`;
+    return `<b>${most > 0 ? 'Not at this price.' : 'Not at any price.'}</b> It costs ${money(-r.saves)} a year more than ${stands}. ${most > 0 ? `Ask for ${each(most)} a unit or less.` : 'Even without a price per unit, the rest of it costs more than it saves.'}`;
+  }
+  function verdict(el, a) {
+    const r = a.result;
+    if (!r || !r.without)
+      return (el.innerHTML =
+        a.state === 'error'
+          ? `<p class="wait">This one stopped: ${escape(a.error)}</p>`
+          : '<p class="wait">Pricing the network with and without it…</p>');
+    const G = APP.goals();
+    const row = (name, p, now) =>
+      p
+        ? `<tr${now ? ' class="now"' : ''}><td>${name}</td><td class="num">${money(p.cost)}</td><td class="num">${p.open.length}</td><td class="num">${number(p.units)}</td><td class="num">${percent(p.fast)}</td></tr>`
+        : '';
+    const own = r.own && r.without.way !== 'own';
+    const others = [...r.rows].sort((x, y) => y.inPlan - x.inPlan || y.price - x.price);
+    const mine = taken();
+    el.innerHTML = `<p class="say">${words(r)}</p>
+      <div class="finding right"><div class="plot stack"><h3>What it saves a year, by its price</h3><div class="plot"></div></div>
+      <div class="facts"><table><thead><tr><th>The best network</th><th class="num">Cost a year</th><th class="num">Sites</th><th class="num">Through ${escape(short(r.asked.site))}</th><th class="num">Within ${count(G.fastDays, 'day')}</th></tr></thead><tbody>${row('with this offer', r.used, true)}${row('without it', r.without)}${own ? row(`with your own building in ${escape(short(r.asked.site))}`, r.own) : ''}</tbody></table>
+      ${r.used ? `<div class="knobs"><button class="btn small${r.saves > 0 && !mine ? ' primary' : ''}" data-take="${mine ? 0 : 1}">${mine ? 'Remove this offer' : 'Let the plan use it'}</button></div>` : ''}
+      ${
+        r.quotes && r.quotes.length
+          ? `<table class="limits"><thead><tr><th>The offers you have</th><th class="num">Asks, a unit</th><th class="num">Saves, a year</th><th class="num">At most, a unit</th></tr></thead><tbody>${r.quotes
+              .map(
+                (q, i) =>
+                  `<tr${same(q, asked) ? ' class="now"' : ''}><td><button class="link" data-quote="${i}">${escape([short(q.site), q.name].filter(Boolean).join(', '))}</button>${q.inPlan ? ' <small class="hint">in the plan</small>' : ''}</td><td class="num">${each(q.price)}</td><td class="num">${q.saves == null ? '–' : money(q.saves)}</td><td class="num">${q.most > 0 ? each(q.most) : '<span class="hint">does not pay</span>'}</td></tr>`,
+              )
+              .join('')}</tbody></table>`
+          : ''
+      }
+      ${
+        others.length
+          ? `<table class="limits"><thead><tr><th>What an offer may ask elsewhere</th><th class="num">At most, a unit</th><th class="num">For, a year</th></tr></thead><tbody>${others
+              .map(
+                x =>
+                  `<tr><td>${escape(short(x.id))}${x.inPlan ? ' <small class="hint">in the plan</small>' : ''}</td><td class="num">${x.price > 0 ? each(x.price) : '<span class="hint">does not pay</span>'}</td><td class="num">${x.price > 0 ? number(x.units) : '–'}</td></tr>`,
+              )
+              .join('')}</tbody></table>`
+          : ''
+      }
+      <p class="hint">${a.state === 'busy' && r.n ? `Pricing the other places, ${percent(r.n / r.of)}. ` : ''}Costs of a full year; what it takes to start is spread over ${G.years} years. ${r.quotes && r.quotes.length ? 'Each offer is compared with the best plan without any of them. ' : ''}Elsewhere: all in, by the unit alone, for at least a quarter of the site’s volume.</p></div></div>`;
+    if (r.points.length > 1)
+      CHARTS.offer(el.querySelector('.plot .plot'), r.points, {
+        asked: r.asked.price,
+        most: r.limit && r.limit.price,
+        unit: unit(),
+      });
+  }
+
+  /* ---------------- typing it in ---------------- */
+  $('#dock').addEventListener('change', e => {
+    const key = e.target.dataset.offer;
+    if (!key || !asked) return;
+    const v = e.target.value;
+    if (key === 'site') {
+      const box = e.target.closest('[data-form]').querySelector('[data-elsewhere]');
+      box.hidden = !!v;
+      if (!v) return box.querySelector('input').focus();
+      asked = typical(v);
+    } else if (key === 'where') {
+      const p = v.trim() && PLACES.find(PLACES.line(v));
+      e.target.setCustomValidity(
+        p || !v.trim() ? '' : 'This place was not found. Try the city with its state, or a ZIP code.',
+      );
+      e.target.reportValidity();
+      if (!p) return;
+      const id = place.add('W', p.lat, p.lon, /\d/.test(v) ? '' : `DC ${v.split(',')[0].trim()}`);
+      place.select(null);
+      asked = typical(id);
+    } else if (key === 'name') asked = { ...asked, name: v.trim() };
+    else asked = { ...asked, [key]: Math.max(0, +v || 0) };
+    const box = $('#dock [data-form]');
+    if (key === 'name' && box) box.dataset.of = of(asked);
+    APP.dashboard.render();
+  });
+  $('#dock').addEventListener('click', e => {
+    const q = e.target.closest('[data-quote]');
+    if (q) {
+      asked = { name: '', ...net().offers[+q.dataset.quote] };
+      return APP.dashboard.render();
+    }
+    const b = e.target.closest('[data-take]');
+    if (!b || !asked) return;
+    const on = +b.dataset.take;
+    const rest = (net().offers || []).filter(o => !same(o, asked));
+    change(
+      on ? `The plan may use the offer in ${short(asked.site)}` : `Took the offer in ${short(asked.site)} out`,
+      s => (s.net.offers = on ? [...rest, { ...asked }] : rest),
+      { panels: true },
+    );
+  });
+  return { draw };
+})();
+
 // Questions a network study has to answer. Each one is a button in plain words; the answer takes over the dashboard with
 // one sentence, the evidence, and what to do with it.
 APP.questions = (() => {
@@ -16730,6 +17213,7 @@ APP.questions = (() => {
     ],
     'How to run it': [
       ['ways', 'Own, automate or rent?', 'From what volume each way pays'],
+      ['offer', 'Is this offer any good?', 'A warehouse quote, and the most it may ask'],
       ['rounds', 'Which orders share a truck?', 'Delivery rounds, and what they save'],
       ['daily', 'Does it work day to day?', 'A live run with random orders'],
     ],
@@ -16928,6 +17412,7 @@ APP.questions = (() => {
 
     /* ---- is it worth it ---- */
     decide: body => APP.decision.draw(body),
+    offer: body => APP.offer.draw(body),
 
     /* ---- when ---- */
     when(body) {
@@ -16945,6 +17430,7 @@ APP.questions = (() => {
         ['build', 'moving from rented space into your own building in', 'Own'],
         ['automate', 'automating', 'Automate'],
         ['extend', 'extending', 'Extend'],
+        ['hand', 'handing to a provider', 'Hand over'],
         ['close', 'closing', 'Close'],
       ];
       const first = doing
@@ -19351,6 +19837,8 @@ APP.tour = (() => {
       out.push({ text: 'Which orders share a truck?', run: () => APP.questions.ask('rounds') });
     if (/\b(payback|pay back|worth|roi|npv|business case|waiting|do nothing|invest(ment)?)\b/.test(s))
       out.push({ text: 'Is it worth doing?', run: () => APP.questions.ask('decide') });
+    if (/\b(offers?|quotes?|rfq|bids?|3pl|outsourc\w*|provider)\b/.test(s))
+      out.push({ text: 'Is this offer any good?', run: () => APP.questions.ask('offer') });
     if (/^(rent|contract|3pl|outsource)\b/.test(s))
       out.push(goal('rent', 1, 'Let the plan rent contract space where it pays'));
     if (/\b(tariff|duty|duties)\b/.test(s)) {

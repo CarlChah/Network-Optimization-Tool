@@ -113,6 +113,8 @@
       out.push({ text: 'Which orders share a truck?', run: () => APP.questions.ask('rounds') });
     if (/\b(payback|pay back|worth|roi|npv|business case|waiting|do nothing|invest(ment)?)\b/.test(s))
       out.push({ text: 'Is it worth doing?', run: () => APP.questions.ask('decide') });
+    if (/\b(offers?|quotes?|rfq|bids?|3pl|outsourc\w*|provider)\b/.test(s))
+      out.push({ text: 'Is this offer any good?', run: () => APP.questions.ask('offer') });
     if (/^(rent|contract|3pl|outsource)\b/.test(s))
       out.push(goal('rent', 1, 'Let the plan rent contract space where it pays'));
     if (/\b(tariff|duty|duties)\b/.test(s)) {

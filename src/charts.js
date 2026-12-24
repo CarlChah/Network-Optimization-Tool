@@ -410,6 +410,64 @@ const CHARTS = (() => {
     refocus();
   }
 
+  /* ---------------- what an offer saves at every price it could ask ---------------- */
+  // points: { price, saves }, cheapest first; asked: the price of the offer; most: where it stops paying, or null
+  function offer(root, points, { asked, most, unit }) {
+    const [W, H] = size(root);
+    const [L, R, T, B] = [54, 14, 16, 36];
+    const far = points[points.length - 1].price || 1;
+    const ys = points.map(p => p.saves);
+    const span = Math.max(...ys, 0) - Math.min(...ys, 0) || 1;
+    const [y0, y1] = [Math.min(...ys, 0) - span * 0.06, Math.max(...ys, 0) + span * 0.06];
+    const x = v => L + ((W - L - R) * v) / far;
+    const y = v => T + (H - T - B) * (1 - (v - y0) / (y1 - y0));
+    const at = v => {
+      const i = Math.max(
+        1,
+        points.findIndex(p => p.price >= v),
+      );
+      const [a, b] = [points[i - 1], points[i] || points[i - 1]];
+      return b.price > a.price ? a.saves + ((b.saves - a.saves) * (v - a.price)) / (b.price - a.price) : a.saves;
+    };
+    const cash = v => '$' + number(v, far < 20 ? 2 : 0);
+    // the line falls, so a name has room above it on the right and below it on the left
+    const name = (v, up, text, first) => {
+      const wide = text.length * 6.4 + 14;
+      const right = first === 'right' ? x(v) + wide < W : x(v) - wide < L;
+      return `<text class="strong" x="${x(v) + (right ? 9 : -9)}" y="${y(up) + (right ? -8 : 17)}" text-anchor="${right ? 'start' : 'end'}">${escape(text)}</text>`;
+    };
+    const both = most != null && Math.abs(x(most) - x(asked)) < 12;
+    const cell = (W - L - R) / 30;
+    const refocus = draw(
+      root,
+      svg(
+        W,
+        H,
+        `What the offer saves a year at every price, in dollars a ${unit}`,
+        gridY(ticks(y0, y1, 4), y, L, W - R, axis(y0, y1)) +
+          ticks(0, far, W < 420 ? 3 : 5)
+            .map(v => `<text x="${x(v)}" y="${H - 20}" text-anchor="middle">${cash(v)}</text>`)
+            .join('') +
+          `<text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle">price a unit</text>` +
+          `<path d="M${L} ${y(0)}H${W - R}" stroke="${INK}" stroke-opacity=".55"/>` +
+          `<path d="${line(points.map(p => [x(p.price), y(p.saves)]))}" fill="none" stroke="${BLUE}" stroke-width="2" stroke-linejoin="round"/>` +
+          (most != null
+            ? `<circle cx="${x(most)}" cy="${y(0)}" r="5" fill="${SURFACE}" stroke="${INK}" stroke-width="2"/>${both ? '' : name(most, 0, `worth it up to $${number(most, 2)}`, 'left')}`
+            : '') +
+          `<circle cx="${x(asked)}" cy="${y(at(asked))}" r="6" fill="${INK}" stroke="${SURFACE}" stroke-width="2"/>${name(asked, at(asked), both ? `asked $${number(asked, 2)}, the limit` : `asked $${number(asked, 2)}`, 'right')}` +
+          Array.from({ length: 30 }, (_, i) =>
+            hot(i, cash(((i + 0.5) * far) / 30), L + i * cell, T, cell, H - T - B),
+          ).join(''),
+      ),
+    );
+    hover(root, i => {
+      const v = ((i + 0.5) * far) / 30;
+      const s = at(v);
+      return `<b>At $${number(v, 2)} a unit</b><br>${money(Math.abs(s))} a year ${s >= 0 ? 'cheaper than without it' : 'dearer than without it'}`;
+    });
+    refocus();
+  }
+
   /* ---------------- cost per unit against volume, for a few ways of doing the same ---------------- */
   // ways: { name, color, fixed, each, most }: a yearly cost, a cost per unit, and the most it can handle
   function breakEven(root, ways, volume, { unit, format }) {
@@ -650,6 +708,7 @@ const CHARTS = (() => {
     columns,
     tradeoff,
     breakEven,
+    offer,
     ranges,
     tornado,
     changes,

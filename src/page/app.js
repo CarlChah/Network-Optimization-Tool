@@ -132,6 +132,7 @@ const APP = (() => {
     if (kind === 'sourcing') return ANALYSIS.sourcing(scenario, plan, (r, n, of) => post({ ...r, n, of }));
     if (kind === 'rounds') return ANALYSIS.rounds(scenario, plan, options.stops, (r, n, of) => post({ ...r, n, of }));
     if (kind === 'ways') return ANALYSIS.ways(scenario, plan);
+    if (kind === 'offer') return ANALYSIS.offer(scenario, plan, options, post);
     if (kind === 'why') return ANALYSIS.why(scenario, plan, job.id, (r, n, of) => post({ ...r, n, of }));
     if (kind === 'simulate') return SIMULATE.many(scenario, plan, options.runs, (n, of) => post({ n, of }));
     throw new Error('Unknown job ' + kind);

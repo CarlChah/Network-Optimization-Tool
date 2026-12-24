@@ -16,6 +16,7 @@ APP.decision = (() => {
     build: 'build in',
     automate: 'automate',
     extend: 'extend',
+    hand: 'hand to a provider',
     close: 'close',
   };
   const later = months => new Date(new Date().getFullYear(), new Date().getMonth() + 1 + months, 1);

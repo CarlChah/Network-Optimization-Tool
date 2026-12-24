@@ -165,6 +165,17 @@ test('places without a column of names go by their city', () => {
   assert.match(report.notes.join(' '), /called after its city/);
 });
 
+test('quotes of warehouse providers become offers the plan can take', () => {
+  const heads = 'Warehouse,Bidder,Unit price,Management fee,Setup,Max units';
+  const { report, net } = read({ offers: `${heads}\nDC Toronto,Provider A,$9.50,"120,000",,` });
+  assert.equal(report.ok, true, JSON.stringify(report.errors));
+  assert.deepEqual(net.offers, [
+    { site: 'DC Toronto', name: 'Provider A', price: 9.5, fee: 120000, once: 0, capacity: 0 },
+  ]);
+  assert.equal(TEMPLATE.read(tables(TEMPLATE.sheets(net))).net.offers[0].price, 9.5);
+  assert.equal(read({ offers: 'site,price\nDC Nowhere,9' }).report.ok, false);
+});
+
 test('a site with the name of a customer is told apart, wherever it is named', () => {
   const rows = (...list) => ({ headers: Object.keys(list[0]), rows: list });
   const { report, net } = TEMPLATE.read({

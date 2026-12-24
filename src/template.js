@@ -296,6 +296,18 @@ const TEMPLATE = (() => {
         ['handling_cost', 'number', 0, 'Cost to handle one unit ($)', 6.5, 'As in the sites table', ['variable cost']],
       ],
     },
+    offers: {
+      text: 'What warehouse providers ask, one row for each quote. The plan takes one only where it pays.',
+      names: ['quotes', 'rfq', 'bids'],
+      columns: [
+        ['site', 'text', 1, 'A site from the sites table', 'DC Chicago', '', ['warehouse', 'dc', 'location']],
+        ['provider', 'text', 0, 'Whose offer it is', 'Provider A', '“offer”', ['name', 'bidder', 'company']],
+        ['price', 'number', 1, 'All they charge for one unit ($)', 24.5, '', ['rate', 'price per unit', 'unit price']],
+        ['fee', 'number', 0, 'What they charge a year whatever happens ($)', 250000, 'None', ['yearly fee', 'management fee']], // prettier-ignore
+        ['one_off', 'number', 0, 'To start ($)', 100000, 'None', ['setup', 'start up', 'implementation']],
+        ['capacity', 'number', 0, 'The most they take, units a year', 90000, 'As in the sites table', ['max units']],
+      ],
+    },
     months: {
       text: 'How demand spreads over the year. Left out: a consumer-goods year that peaks in November.',
       names: ['month', 'season', 'seasonality'],
@@ -436,6 +448,7 @@ const TEMPLATE = (() => {
       duties: net.duties || [],
       rates: net.rates || [],
       sizes: (net.sizes || []).map(s => ({ ...s, running_cost: s.fixed_cost, opening_cost: s.open_cost })),
+      offers: (net.offers || []).map(o => ({ ...o, provider: o.name, one_off: o.once })),
       months: (net.season || []).map((v, i) => ({ month: i + 1, demand: Math.round(v * 1000) / 10 })),
     };
     return book(rows);
@@ -647,7 +660,7 @@ const TEMPLATE = (() => {
     }
     const { sites, sources } = now;
     for (const r of t.customers) r.current_site = sites[r.current_site] || r.current_site;
-    for (const r of t.sizes || []) r.site = sites[r.site] || r.site;
+    for (const r of [...(t.sizes || []), ...(t.offers || [])]) r.site = sites[r.site] || r.site;
     for (const r of t.rates || []) {
       const bySource = sources[r.from] && (!sites[r.from] || sites[r.to]);
       r.from = (bySource ? sources[r.from] : sites[r.from]) || r.from;
@@ -954,6 +967,7 @@ const TEMPLATE = (() => {
     refer('rates', 'to', id => known[id] && known[id].type !== 'S', 'in the customers or sites table');
     if (t.rates) refer('rates', 'mode', m => !m || modes.some(x => x.id === m), 'a transport mode');
     refer('sizes', 'site', id => known[id] && known[id].type === 'W', 'in the sites table');
+    refer('offers', 'site', id => known[id] && known[id].type === 'W', 'in the sites table');
     let season = null;
     if (t.months && t.months.length) {
       const units = Array(12).fill(0);
@@ -997,6 +1011,18 @@ const TEMPLATE = (() => {
                 fixed_cost: r.running_cost,
                 open_cost: r.opening_cost || 0,
                 ...(r.handling_cost != null && { handling_cost: r.handling_cost }),
+              })),
+            }
+          : {}),
+        ...(t.offers && t.offers.length
+          ? {
+              offers: t.offers.map(r => ({
+                site: r.site,
+                name: r.provider || '',
+                price: r.price,
+                fee: r.fee || 0,
+                once: r.one_off || 0,
+                capacity: r.capacity || 0,
               })),
             }
           : {}),

@@ -682,6 +682,127 @@ const ANALYSIS = (() => {
     };
   }
 
+  /* ---------------- is this offer for warehouse space any good? ---------------- */
+  // asked: { site, price, fee, once, capacity }. The best plan that uses the offer against the best one without it, and
+  // the price at which the two cost the same. Then the same limit for every other place, for an offer that charges by the
+  // unit alone and gets at least a quarter of the site's volume.
+  function offer(scenario, plan, asked, each) {
+    const G = { ...M.GOALS, ...scenario.goals };
+    const all = scenario.net.offers || [];
+    const others = o => all.filter(x => x.site !== o.site || (x.name || '') !== (o.name || ''));
+    const solve = (site, offers, options, least) => {
+      const facilities = least
+        ? scenario.net.facilities.map(f => (f.id === site ? { ...f, min_load: least } : f))
+        : scenario.net.facilities;
+      const net = { ...scenario.net, offers, facilities };
+      // a least volume only holds for a site the model is free to leave out
+      return M.solve({ ...scenario, net, sites: { ...scenario.sites, [site]: least ? 'auto' : 'open' } }, options);
+    };
+    const using = (o, options, rest = others(o)) => solve(o.site, [...rest, { ...o, only: 1 }], options, o.least);
+    // The cost is a curve of the price that rises ever more slowly, since a dearer offer gets less to do. So following
+    // its slope from a price that is too low never goes past the price where the offer stops paying.
+    function limit(o, best, options, start = null, seen = [], rest) {
+      let price = start ? o.price : 0;
+      let p = start || using({ ...o, price }, options, rest);
+      if (p.lanes) seen.push({ price, saves: best - p.steered });
+      if (!p.lanes || p.steered >= best) return null;
+      let load = 0; // what it still gets to do close to that price
+      for (let i = 0; i < 8; i++) {
+        const { units } = p.sites[o.site] || { units: 0 };
+        if (units > 0) load = units;
+        const more = units > 0 ? (best - p.steered) / (units * G.fixed) : 0;
+        price += more;
+        if (more <= Math.max(0.005, price * 0.002)) break;
+        p = using({ ...o, price }, options, rest);
+        if (p.lanes) seen.push({ price, saves: best - p.steered });
+        if (!p.lanes || p.steered >= best) break;
+      }
+      return { price, units: load };
+    }
+    const brief = p =>
+      p.lanes && {
+        cost: p.cost,
+        steered: p.steered,
+        fast: p.fast,
+        open: p.open,
+        units: (p.sites[asked.site] || { units: 0 }).units,
+        way: p.open.includes(asked.site) ? p.sites[asked.site].way : '',
+        size: p.open.includes(asked.site) ? p.sites[asked.site].size : '',
+      };
+    const without =
+      others(asked).length < all.length
+        ? M.solve({ ...scenario, net: { ...scenario.net, offers: others(asked) } })
+        : plan;
+    const used = using(asked);
+    const own = solve(
+      asked.site,
+      all.filter(o => o.site !== asked.site),
+    );
+    const out = {
+      asked,
+      without: brief(without),
+      used: brief(used),
+      own: brief(own),
+      points: [],
+      rows: [],
+      limit: null,
+    };
+    if (!used.lanes || !without.lanes) return out;
+    out.saves = without.steered - used.steered;
+    if (each) each({ ...out, n: 0, of: 1 });
+    const points = [{ price: asked.price, saves: out.saves }];
+    out.limit = limit(asked, without.steered, undefined, out.saves > 0 ? used : null, points);
+    out.known = true;
+    // two more prices, for the picture: for nothing, and well above both
+    for (const price of [0, 1.35 * Math.max(asked.price, out.limit ? out.limit.price : 0)]) {
+      const p = points.some(x => x.price === price) ? {} : using({ ...asked, price });
+      if (p.lanes) points.push({ price, saves: without.steered - p.steered });
+    }
+    out.points = points
+      .sort((a, b) => a.price - b.price)
+      .filter((x, i, all) => !i || x.price > all[i - 1].price + 1e-6);
+    if (each) each({ ...out, n: 0, of: 1 });
+    // the places in the plan, then the ones that would bring the plan closest to its customers
+    const { nodes, facilities, demand } = scenario.net;
+    const at = Object.fromEntries(nodes.map(n => [n.id, n]));
+    const nearest = c => Math.min(...plan.open.map(id => M.straight(at[id], at[c])));
+    const now = Object.fromEntries(demand.map(d => [d.customer, nearest(d.customer)]));
+    const closer = id => sum(demand, d => +d.qty * Math.max(0, now[d.customer] - M.straight(at[id], at[d.customer])));
+    const free = facilities
+      .filter(f => f.id !== asked.site && !+f.existing && (scenario.sites || {})[f.id] !== 'closed')
+      .map(f => ({ ...f, inPlan: plan.open.includes(f.id), gain: closer(f.id) }))
+      .sort((a, b) => b.gain - a.gain);
+    const rest = [...free.filter(f => f.inPlan), ...free.filter(f => !f.inPlan).slice(0, 6)];
+    // every offer that is in, on its own: what it saves against a plan without any of them, and the most it may ask
+    if (all.length) {
+      const none = M.solve({ ...scenario, net: { ...scenario.net, offers: [] } });
+      out.quotes = [];
+      for (const o of none.lanes ? all.slice(0, 20) : []) {
+        const p = using(o, undefined, []);
+        const most = p.lanes ? limit(o, none.steered, quick, null, [], []) : null;
+        const s = plan.sites[o.site];
+        out.quotes.push({
+          ...o,
+          saves: p.lanes ? none.steered - p.steered : null,
+          most: most ? most.price : 0,
+          inPlan: !!s && s.open && s.size === M.offerName(all, o),
+        });
+        if (each) each({ ...out, quotes: [...out.quotes], n: 0, of: 1 });
+      }
+    }
+    for (const [i, f] of rest.entries()) {
+      // for a volume worth an offer: a price that only holds for a handful of units helps nobody
+      const o = { site: f.id, price: 0, fee: 0, once: 0, capacity: +f.capacity, least: +f.capacity / 4 };
+      const offers = all.filter(x => x.site !== f.id);
+      const best =
+        offers.length < all.length ? M.solve({ ...scenario, net: { ...scenario.net, offers } }, quick) : plan;
+      const most = best.lanes ? limit(o, best.steered, quick, null, [], offers) : null;
+      out.rows.push({ id: f.id, inPlan: f.inPlan, ...(most || { price: 0, units: 0 }) });
+      if (each) each({ ...out, rows: [...out.rows], n: i + 1, of: rest.length });
+    }
+    return out;
+  }
+
   /* ---------------- what does each customer cost to serve? ---------------- */
   // Freight and duty go to the customer that causes them. What goods cost on arrival at a site, and what the site costs
   // to run, are shared by the units that pass through it.
@@ -731,6 +852,7 @@ const ANALYSIS = (() => {
     sourcing,
     rounds,
     ways,
+    offer,
     why,
     costToServe,
     random,

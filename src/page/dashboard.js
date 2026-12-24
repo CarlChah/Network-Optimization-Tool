@@ -28,6 +28,7 @@ APP.dashboard = (() => {
       const size = MODEL.sizesOf(net(), f, { ...MODEL.GOALS, ...goals() }).find(x => x.name === s.size);
       if (s.open && !s.existing) cost += size ? size.open : +f.open_cost || 0;
       if (s.open && s.existing && size && size.name !== 'as listed') cost += size.open;
+      if (s.open && s.existing && s.way === 'contract') cost += +f.close_cost || 0;
       if (!s.open && s.existing && !s.offline) cost += +f.close_cost || 0;
     }
     return cost;
@@ -208,7 +209,9 @@ APP.dashboard = (() => {
       .sort((a, b) => b[1].units - a[1].units);
     return [
       ...opens.map(([id, s]) => line('open', first(s), id, what(s) + units(id))),
-      ...grows.map(([id, s]) => line('open', s.way === 'automated' ? 'Automate' : 'Extend', id, units(id))),
+      ...grows.map(([id, s]) =>
+        line('open', { automated: 'Automate', contract: 'Hand over' }[s.way] || 'Extend', id, units(id)),
+      ),
       ...closes.map(([id]) => line('close', 'Close', id, `costs ${money(+(facility(id) || {}).close_cost || 0)} once`)),
       ...stays.map(([id]) => line('keep', 'Keep', id, units(id))),
     ].join('');
@@ -568,7 +571,12 @@ APP.dashboard = (() => {
     const closes = Object.keys(p.sites).filter(id => p.sites[id].existing && !p.sites[id].open && !p.sites[id].offline);
     const t = S.today && S.today.lanes && !S.behind ? S.today : null;
     const bound = closes.filter(id => +(facility(id) || {}).lease > 0);
-    const act = [opens.length && `open ${APP.list(opens)}`, closes.length && `close ${APP.list(closes)}`]
+    const hands = p.open.filter(id => p.sites[id].existing && p.sites[id].way === 'contract');
+    const act = [
+      opens.length && `open ${APP.list(opens)}`,
+      hands.length && `hand ${APP.list(hands)} to a provider`,
+      closes.length && `close ${APP.list(closes)}`,
+    ]
       .filter(Boolean)
       .join(', ');
     const saving = t ? t.cost - p.cost : 0;

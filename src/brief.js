@@ -29,7 +29,8 @@ const BRIEF = (() => {
       ['open', fresh.filter(id => plan.sites[id].way !== 'contract')],
       ['rent space in', fresh.filter(id => plan.sites[id].way === 'contract')],
       ['automate', of(s => s.open && s.existing && s.way === 'automated')],
-      ['extend', of(s => s.open && s.existing && s.way !== 'automated' && s.size !== 'as listed')],
+      ['extend', of(s => s.open && s.existing && s.way === 'own' && s.size !== 'as listed')],
+      ['hand to a provider', of(s => s.open && s.existing && s.way === 'contract')],
       ['close', of(s => !s.open && s.existing && !s.offline)],
     ].filter(([, ids]) => ids.length);
   }
@@ -289,7 +290,7 @@ const BRIEF = (() => {
       y += 32;
     }
     // the years: a row is { year, moves, cost (one-off), run, last: the last column }
-    const doing = { open: 'open', rent: 'rent space in', build: 'own instead of rent in', automate: 'automate', extend: 'extend', close: 'close' }; // prettier-ignore
+    const doing = { open: 'open', rent: 'rent space in', build: 'own instead of rent in', automate: 'automate', extend: 'extend', hand: 'hand to a provider', close: 'close' }; // prettier-ignore
     function years(name, note, last, rows) {
       heading(LEFT, y, name);
       small(right, y, note, 'right');

@@ -171,8 +171,12 @@ const DECISION = (() => {
         } else if (from[id] !== size) {
           const was = sizeOf(id, from[id]).way;
           out.extended.push(id);
-          out.moves.push([is === 'automated' ? 'automate' : was === 'contract' ? 'build' : 'extend', id]);
-          out.cost += openCost(id, size);
+          const hands = is === 'contract' && was !== 'contract'; // a provider takes over: your own operation ends
+          out.moves.push([
+            hands ? 'hand' : is === 'automated' ? 'automate' : was === 'contract' ? 'build' : 'extend',
+            id,
+          ]);
+          out.cost += hands ? sizeOf(id, size).open + (+F[id].close_cost || 0) : openCost(id, size);
         }
       }
       for (const id of Object.keys(from))

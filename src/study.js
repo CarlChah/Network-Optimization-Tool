@@ -34,6 +34,7 @@ const STUDY = (() => {
     duties: ['from_country to_country product', 'rate fee'],
     rates: ['from to mode', 'cost_per_unit days'],
     sizes: ['site size', 'capacity fixed_cost open_cost handling_cost'],
+    offers: ['site name', 'price fee once capacity'],
   };
   const NEEDED = ['nodes', 'facilities', 'demand', 'supply', 'products', 'modes'];
   const words = s => s.split(/\s+/).filter(Boolean);

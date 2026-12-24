@@ -22,8 +22,9 @@ APP.place = (() => {
     const usual = middle(sites.map(f => +f.fixed_cost / LOCAL.running(node(f.id) || at)));
     return usual ? Math.round((usual * LOCAL.running(at)) / 1000) * 1000 : undefined;
   };
-  function add(type, lat, lon) {
-    const { id, city } = nameFor(type, lat, lon);
+  function add(type, lat, lon, name) {
+    const { id: near, city } = nameFor(type, lat, lon);
+    const id = name ? uniqueName(name) : near;
     const nearest = [...net().nodes].sort(
       (a, b) => MODEL.straight(a, { lat, lon }) - MODEL.straight(b, { lat, lon }),
     )[0];
@@ -71,6 +72,7 @@ APP.place = (() => {
     });
     setTool('move');
     select(id);
+    return id;
   }
   function remove(id) {
     change(
@@ -81,7 +83,7 @@ APP.place = (() => {
         n.facilities = n.facilities.filter(x => x.id !== id);
         n.demand = n.demand.filter(x => x.customer !== id);
         n.supply = n.supply.filter(x => x.supplier !== id);
-        for (const k of ['sizes', 'rates', 'sources', 'current'])
+        for (const k of ['sizes', 'offers', 'rates', 'sources', 'current'])
           if (n[k]) n[k] = n[k].filter(r => ![r.site, r.from, r.to, r.id, r.customer].includes(id));
         s.blocked = s.blocked.filter(b => !b.split('|').includes(id));
         s.events = s.events.filter(e => e.target !== id);
@@ -104,6 +106,7 @@ APP.place = (() => {
         swap(n.demand, 'customer');
         swap(n.supply, 'supplier');
         swap(n.sizes, 'site');
+        swap(n.offers, 'site');
         swap(n.rates, 'from', 'to');
         swap(n.sources, 'id');
         swap(n.current, 'customer', 'site');
