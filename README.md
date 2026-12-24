@@ -48,7 +48,7 @@ If a tariff is what brought you here, one more question comes first: **pay it, s
 
 ![What a new tariff costs if you keep buying, switch suppliers or also move sites](docs/tariff.jpg)
 
-**4. See if it is worth doing.** Changing nothing, the best single move, a step-by-step plan, everything at once, and renting instead of building stand next to each other, with the investment, the payback month by month and the value over the coming years. Then the questions that decide it: what today's network costs if nothing changes, what is left when demand or freight comes out 20% lower, the moves cost double or everything runs a year late, and the most each new site may cost before another place is better. For sales it names the customers who get their orders later and has you tell them first; for finance it says how much more or less money sits in stock.
+**4. See if it is worth doing.** Changing nothing, the best single move, a step-by-step plan, everything at once, and renting instead of building stand next to each other, with the investment, the payback month by month and the value over the coming years. Then the questions that decide it: what today's network costs if nothing changes, what is left when demand or freight comes out 20% lower, the moves cost double or everything runs a year late, and the most each new site may cost before another place is better. It also puts a price on your own pace: what making two moves a year costs against making them all at once. For sales it names the customers who get their orders later and has you tell them first; for finance it says how much more or less money sits in stock.
 
 ![Is it worth doing? The options, their payback and the cost of waiting](docs/decision.jpg)
 
