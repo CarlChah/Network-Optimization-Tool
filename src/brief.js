@@ -366,7 +366,7 @@ const BRIEF = (() => {
       heading(LEFT, y, 'Will it hold up?');
       y = p.lines(LEFT, y + 16, wide, [
         `In ${number(mine.costs.length)} random futures, with other demand, freight prices and outages, the plan costs between ${money(mine.low)} and ${money(mine.high)} in 9 out of 10. `,
-        old ? [`It is cheaper than today’s network in ${percent(mine.byRun.filter((c, i) => c < old.byRun[i]).length / mine.byRun.length)} of them`, true] : '', // prettier-ignore
+        old ? [`It is cheaper than today’s network in ${mine.byRun.every((c, i) => c < old.byRun[i]) ? 'all' : percent(mine.byRun.filter((c, i) => c < old.byRun[i]).length / mine.byRun.length)} of them`, true] : '', // prettier-ignore
         old ? `, and ${mine.misses ? `misses orders in ${percent(mine.misses)}` : 'never misses orders'}${old.misses ? ` where today’s network does in ${percent(old.misses)}` : ''}.` : '', // prettier-ignore
       ].filter(s => s.length)); // prettier-ignore
       const [lo, hi] = [Math.min(...rows.map(x => x.low)), Math.max(...rows.map(x => x.high))];
@@ -649,6 +649,6 @@ const BRIEF = (() => {
   }
   const closingOf = plan => Object.values(plan.sites).filter(s => !s.open && s.existing && !s.offline);
 
-  return { pages, moves, names };
+  return { pages, map, moves, names };
 })();
 if (typeof module !== 'undefined') module.exports = BRIEF;

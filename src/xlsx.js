@@ -1,6 +1,7 @@
 /* Minimal .xlsx reader and writer (no dependencies). Reader: deflate via DecompressionStream. Writer: stored zip. */
 const XLSX_MIN = (() => {
   const CHECK = typeof UPLOAD_CHECK !== 'undefined' ? UPLOAD_CHECK : require('./validate.js');
+  const CHART = typeof OFFICE_CHART !== 'undefined' ? OFFICE_CHART : require('./office-chart.js');
   const td = new TextDecoder();
   const u16 = (b, o) => b[o] | (b[o + 1] << 8);
   const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
@@ -259,17 +260,17 @@ const XLSX_MIN = (() => {
         `<xf numFmtId="${format}" fontId="${font}" fillId="${fill}" borderId="${border}" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1"${align ? ` applyAlignment="1"><alignment ${align === 'wrap' ? 'wrapText="1" vertical="top"' : align === 'indent' ? 'horizontal="left" indent="1"' : `horizontal="${align}"`}/></xf>` : '/>'}`,
     )
     .join('');
-  // one line over months, drawn by the spreadsheet itself from the cells it points at
-  function chartXml({ title, sheet, cats, values, points }) {
-    const at = ref => `'${esc(sheet)}'!${ref}`;
-    const cache = list =>
-      `<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="${list.length}"/>${list.map((v, i) => `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>`).join('')}</c:numCache>`;
-    const small = '<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="900"><a:solidFill><a:srgbClr val="595959"/></a:solidFill></a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>'; // prettier-ignore
-    const axis = (id, other, pos, more) =>
-      `<c:axId val="${id}"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="${pos}"/>${more}<c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="low"/><c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="A6A6A6"/></a:solidFill></a:ln></c:spPr>${small}<c:crossAx val="${other}"/>`;
-    const named = text => `<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="900" b="0"/></a:pPr><a:r><a:rPr lang="en-US" sz="900" b="0"/><a:t>${esc(text)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>`; // prettier-ignore
-    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:roundedCorners val="0"/><c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1100" b="1"/></a:pPr><a:r><a:rPr lang="en-US" sz="1100" b="1"/><a:t>${esc(title)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title><c:autoTitleDeleted val="0"/><c:plotArea><c:layout/><c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/><c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>Added up</c:v></c:tx><c:spPr><a:ln w="25400" cap="rnd"><a:solidFill><a:srgbClr val="1F6FC9"/></a:solidFill><a:round/></a:ln></c:spPr><c:marker><c:symbol val="none"/></c:marker><c:cat><c:numRef><c:f>${at(cats)}</c:f>${cache(points.map((_, i) => i + 1))}</c:numRef></c:cat><c:val><c:numRef><c:f>${at(values)}</c:f>${cache(points)}</c:numRef></c:val><c:smooth val="0"/></c:ser><c:marker val="1"/><c:axId val="111"/><c:axId val="222"/></c:lineChart><c:catAx>${axis(111, 222, 'b', named('Months from the decision'))}<c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:tickLblSkip val="6"/><c:noMultiLvlLbl val="0"/></c:catAx><c:valAx>${axis(222, 111, 'l', '<c:majorGridlines><c:spPr><a:ln w="6350"><a:solidFill><a:srgbClr val="E3E3E3"/></a:solidFill></a:ln></c:spPr></c:majorGridlines><c:numFmt formatCode="$#,##0" sourceLinked="0"/>')}<c:crosses val="autoZero"/><c:crossBetween val="midCat"/></c:valAx></c:plotArea><c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`;
-  }
+  // one line, drawn by the spreadsheet itself from the cells it points at
+  const chartXml = ({ title, x, sheet, cats, values, points }) => {
+    const at = ref => `'${sheet}'!${ref}`;
+    return CHART.xml({
+      title,
+      x,
+      step: 6,
+      cats: { ref: at(cats), values: points.map((_, i) => i + 1) },
+      series: [{ name: 'Added up', ref: at(values), values: points, color: '1F6FC9' }],
+    });
+  };
   const drawingXml = ([x0, y0, x1, y1]) => {
     const spot = (tag, x, y) => `<xdr:${tag}><xdr:col>${x}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${y}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:${tag}>`; // prettier-ignore
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><xdr:twoCellAnchor>${spot('from', x0, y0)}${spot('to', x1, y1)}<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="2" name="Chart 1"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>`;
@@ -371,6 +372,6 @@ const XLSX_MIN = (() => {
     );
     return zip(entries);
   }
-  return { read, write };
+  return { read, write, zip, unzip };
 })();
 if (typeof module !== 'undefined') module.exports = XLSX_MIN;

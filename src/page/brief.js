@@ -6,6 +6,7 @@ APP.brief = (() => {
   const { dashboard, panels } = APP;
   const box = $('#brief');
   let pages = null;
+  let told = null; // what the pages say, for the slides
 
   /* ---------------- what the plan rests on, in sentences ---------------- */
   function basis(r) {
@@ -132,7 +133,7 @@ APP.brief = (() => {
     if (!left) {
       const { decision: r, ...rest } = Object.fromEntries(Object.entries(list).map(([k, x]) => [k, x.result]));
       const p = r ? APP.decision.best(r).plan : S.plan;
-      pages = BRIEF.pages({
+      told = {
         ...rest,
         decision: r && APP.decision.forBrief(r),
         name: net().name || 'My network',
@@ -148,10 +149,11 @@ APP.brief = (() => {
         fastDays: goals().fastDays,
         longTerm: S.scenario.longTerm,
         basis: basis(r),
-      });
+      };
+      pages = BRIEF.pages(told);
     }
     box.innerHTML = `<div class="sheet-in"><header><div><h2 class="big">Decision brief</h2><p>${!pages ? 'Playing the options through the years and 200 futures…' : pages.length > 2 ? 'The first page to decide on, the others to back it up.' : 'Two pages to send or print, made from the plan on screen.'}</p></div>
-      <div class="actions"><button class="btn primary" data-brief="save" ${pages ? '' : 'disabled'}>Save as PDF</button><button class="x" data-brief="close" aria-label="Close">×</button></div></header>
+      <div class="actions">${pages && told.decision ? '<button class="btn" data-brief="slides">Save as slides</button>' : ''}<button class="btn primary" data-brief="save" ${pages ? '' : 'disabled'}>Save as PDF</button><button class="x" data-brief="close" aria-label="Close">×</button></div></header>
       ${pages ? `<div class="papers">${pages.map((p, i) => `<div class="paper" role="img" aria-label="Page ${i + 1} of the brief">${PAPER.svg(p)}</div>`).join('')}</div>` : `<div class="progress"><i style="width:${(100 * (all - left)) / all}%"></i></div>`}</div>`;
   }
   function open() {
@@ -164,6 +166,11 @@ APP.brief = (() => {
     const b = e.target.closest('[data-brief]');
     if (!b) return;
     if (b.dataset.brief === 'close') box.close();
+    if (b.dataset.brief === 'slides' && pages) {
+      const map = (page, ...at) => BRIEF.map(page, told, ...at);
+      const file = SLIDES.file({ ...told, map });
+      APP.data.save('network-decision.pptx', new Blob([file], { type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' })); // prettier-ignore
+    }
     if (b.dataset.brief === 'save' && pages) {
       const file = PAPER.pdf(pages, `Network brief: ${net().name || 'My network'}`);
       APP.data.save('network-brief.pdf', new Blob([file], { type: 'application/pdf' }));

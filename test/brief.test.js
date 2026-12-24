@@ -9,6 +9,8 @@ global.NetworkMap = require('../src/map.js');
 global.CHARTS = require('../src/charts.js');
 const PAPER = (global.PAPER = require('../src/paper.js'));
 const BRIEF = require('../src/brief.js');
+const SLIDES = require('../src/slides.js');
+const XLSX = require('../src/xlsx.js');
 const { sample } = require('./helpers.js');
 
 const basemap = JSON.parse(fs.readFileSync(path.join(__dirname, '../data/basemap.json'), 'utf8'));
@@ -41,7 +43,7 @@ function brief(goals, more = {}) {
     basis: ['One line about where it comes from.'],
     ...more,
   };
-  return { plan, pages: BRIEF.pages(data) };
+  return { plan, data, pages: BRIEF.pages(data) };
 }
 
 // nothing broken in the words, and nothing outside the paper
@@ -57,6 +59,24 @@ function sound(pages) {
   }
 }
 
+// a decision with so many years and next steps
+const many = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+const decision = (years, moves) => ({
+  years,
+  title: 'Open Harrisburg now, open Indianapolis and close Chicago in year 2',
+  problem: 'Freight price +20% adds $6.6M a year to the cost of today’s network.',
+  text: 'It takes $3.8M, pays back in 22 months and is worth $8.8M over 5 years in today’s money.',
+  nothing: 'If nothing changes, the network costs $62.7M in year 1 and $75.0M in year 5.',
+  figures: many(4, i => ['$1.2M', 'figure ' + i]),
+  options: many(5, i => ({ name: 'Option ' + i, note: i ? '' : 'recommended', invest: '$1M', pays: '9 months', value: '+$8M', cost: '$60M', fast: '90%', mine: !i })), // prettier-ignore
+  hint: 'Renting the same places deserves a quote.',
+  cash: many(4, i => ({ name: 'Option ' + i, values: many(12 * years + 1, m => (m - 9) * 1e5 * (i + 1)), mine: !i, back: !i && 9 })), // prettier-ignore
+  steps: many(years, i => ({ year: i + 1, moves: i ? [] : [['open', 'DC Harrisburg']], cost: 1e6, run: 5e7, stay: 6e7 })), // prettier-ignore
+  agenda: many(moves, i => ['January 2027', 'Do this first ' + i, 'because it takes the longest']),
+  limits: many(Math.min(8, moves), i => ({ id: 'DC ' + i, cost: 1e6, most: 2e6 })),
+  wrong: many(6, i => ({ name: 'World ' + i, value: 1e6 * (3 - i), pays: '12 months' })),
+});
+
 test('the brief names every move and stays on its two pages', () => {
   for (const goals of [{}, { automate: 1, rent: 1 }]) {
     const { plan, pages } = brief(goals);
@@ -68,22 +88,6 @@ test('the brief names every move and stays on its two pages', () => {
 });
 
 test('with a decision to make, it is on the first page and the rest backs it up', () => {
-  const many = (n, f) => Array.from({ length: n }, (_, i) => f(i));
-  const decision = (years, moves) => ({
-    years,
-    title: 'Open Harrisburg now, open Indianapolis and close Chicago in year 2',
-    problem: 'Freight price +20% adds $6.6M a year to the cost of today’s network.',
-    text: 'It takes $3.8M, pays back in 22 months and is worth $8.8M over 5 years in today’s money.',
-    nothing: 'If nothing changes, the network costs $62.7M in year 1 and $75.0M in year 5.',
-    figures: many(4, i => ['$1.2M', 'figure ' + i]),
-    options: many(5, i => ({ name: 'Option ' + i, note: i ? '' : 'recommended', invest: '$1M', pays: '9 months', value: '+$8M', cost: '$60M', fast: '90%', mine: !i })), // prettier-ignore
-    hint: 'Renting the same places deserves a quote.',
-    cash: many(4, i => ({ name: 'Option ' + i, values: many(12 * years + 1, m => (m - 9) * 1e5 * (i + 1)), mine: !i, back: !i && 9 })), // prettier-ignore
-    steps: many(years, i => ({ year: i + 1, moves: i ? [] : [['open', 'DC Harrisburg']], cost: 1e6, run: 5e7, stay: 6e7 })), // prettier-ignore
-    agenda: many(moves, i => ['January 2027', 'Do this first ' + i, 'because it takes the longest']),
-    limits: many(Math.min(8, moves), i => ({ id: 'DC ' + i, cost: 1e6, most: 2e6 })),
-    wrong: many(6, i => ({ name: 'World ' + i, value: 1e6 * (3 - i), pays: '12 months' })),
-  });
   const { pages } = brief({}, { decision: decision(5, 6) });
   assert.equal(pages.length, 3);
   sound(pages);
@@ -122,4 +126,45 @@ test('the PDF is a sound file: every object is where its table says', () => {
   for (const m of file.matchAll(/<<\/Length (\d+)>>\nstream\n/g))
     assert.equal(file.substr(m.index + m[0].length + +m[1], 10), '\nendstream');
   assert.ok(file.includes('/Title(Poznan \\(1\\))'));
+});
+
+test('the slides are a sound file: all parts are there, well formed, and say what the brief says', async () => {
+  for (const [years, moves] of [
+    [5, 6],
+    [10, 24],
+  ]) {
+    const { data } = brief({}, { decision: { ...decision(years, moves), title: 'Open <Harrisburg> & "Dallas"' } });
+    const file = SLIDES.file({ ...data, map: (page, ...at) => BRIEF.map(page, data, ...at) });
+    const parts = await XLSX.unzip(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength));
+    const names = Object.keys(parts);
+    const read = name => new TextDecoder().decode(parts[name].data);
+    const slides = names.filter(n => /^ppt\/slides\/slide\d+\.xml$/.test(n));
+    assert.equal(slides.length, 5 + Math.ceil(moves / 10));
+    for (const name of names.filter(n => /\.(xml|rels)$/.test(n))) {
+      const xml = read(name);
+      assert.ok(!/NaN|undefined|Infinity|&(?!(amp|lt|gt|quot);)/.test(xml), name);
+      // every element that opens is closed again
+      const open = [];
+      for (const [, end, tag, alone] of xml.matchAll(/<(\/?)([\w:]+)[^>]*?(\/?)>/g))
+        if (end) assert.equal(open.pop(), tag, name);
+        else if (!alone) open.push(tag);
+      assert.deepEqual(open, [], name);
+      // and every part it points at exists
+      const home = name.replace(/_rels\/[^/]*$/, '');
+      if (/\.rels$/.test(name))
+        for (const [, to] of xml.matchAll(/Target="([^"]+)"/g))
+          assert.ok(parts[new URL(to, 'file:///' + home).pathname.slice(1)], `${name}: ${to}`);
+    }
+    const said = slides.map(n => read(n).replace(/<[^>]+>/g, ' ')).join(' ');
+    for (const s of [
+      'Open &lt;Harrisburg&gt; &amp; &quot;Dallas&quot;',
+      'Option 4',
+      'World 5',
+      `Do this first ${moves - 1}`,
+    ])
+      assert.ok(said.includes(s), s);
+    // the numbers behind a chart come with it
+    const book = await XLSX.read(parts['ppt/embeddings/numbers1.xlsx'].data.slice().buffer);
+    assert.equal(book.Sheet1.rows.length, years);
+  }
 });

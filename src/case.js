@@ -147,6 +147,7 @@ const CASE = (() => {
         grid,
         chart: {
           title: 'Money in and out against changing nothing, added up ($)',
+          x: 'Months from the decision',
           sheet: 'Month by month',
           cats: `$A$2:$A$${end}`,
           values: `$F$2:$F$${end}`,

@@ -26,9 +26,15 @@ The decision is large, hard to undo, and usually waits for a study. This tool gi
 
 ![Is it worth doing? The options, their payback and the cost of waiting](docs/decision.jpg)
 
-**4. Take it to the meeting.** **Export plan** writes a three-page brief as a PDF. The first page is the decision: what to do, what it takes, when the money is back and what the alternatives are. The other two hold the dated next steps, where the saving comes from, what could go wrong, and what the numbers rest on. For finance there is a **business case** in Excel, year by year and with live formulas: change the discount rate, the tax rate, the share of the savings you believe in or the size of an overrun, and see what is left. The plan itself is also available as a workbook, down to every lane.
+**4. Take it to the meeting.** **Export plan** writes three things:
 
-![The first two pages of the decision brief](docs/brief.jpg)
+- **A brief** of three pages as a PDF. The first page is the decision: what to do, what it takes, when the money is back and what the alternatives are. The other two hold the dated next steps, where the saving comes from, what could go wrong, and what the numbers rest on.
+- **Slides** with the same story for PowerPoint. Nothing on them is a picture: the titles, tables, charts and the map can all be edited.
+- **A business case** for finance in Excel, year by year and with live formulas. Change the discount rate, the tax rate, the share of the savings you believe in or the size of an overrun, and see what is left.
+
+The plan itself is also available as a workbook, down to every lane.
+
+![The first page of the decision brief, and two of the slides](docs/brief.jpg)
 
 New to it? Press **Show me around**. Nine short stops let you try each part on a sample network, and put everything back afterwards.
 
@@ -133,6 +139,7 @@ npm test         # Node 20 or newer, no packages to install
 | `src/study.js` | Opening a saved study: rebuilt field by field, so a file from someone else can only bring text and numbers |
 | `src/map.js`, `src/charts.js` | The map and the charts |
 | `src/brief.js`, `src/paper.js` | The decision brief, and the small PDF writer behind it |
+| `src/slides.js`, `src/office-chart.js` | The slides for PowerPoint, and the charts in them and in the business case |
 | `src/page/` | The page: start screen, guided tour, questions, controls, dashboards, tables, command line |
 | `src/samples.js` | The sample networks |
 | `src/cities.js`, `src/states.js`, `src/places.js` | The cities, states and ZIP codes the tool knows, and how an address is read |

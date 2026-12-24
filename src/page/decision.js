@@ -202,7 +202,7 @@ APP.decision = (() => {
       years,
       title: bold.replace(/\.$/, ''),
       problem: trouble(r),
-      text: rest + (p.id === 'stay' || (!paying && aims(r)) ? '' : ` ${percent(p.end.fast)} of demand arrives within ${+S.scenario.goals.fastDays} days, against ${percent(r.rows[0].end.fast)} if nothing changes.`), // prettier-ignore
+      text: (trouble(r) ? rest.replace(/^It takes/, 'The change takes') : rest) + (p.id === 'stay' || (!paying && aims(r)) ? '' : ` ${percent(p.end.fast)} of demand arrives within ${+S.scenario.goals.fastDays} days, against ${percent(r.rows[0].end.fast)} if nothing changes.`), // prettier-ignore
       nothing: nothing(r),
       figures:
         p.id === 'stay'
