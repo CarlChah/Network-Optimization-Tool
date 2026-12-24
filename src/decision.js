@@ -128,6 +128,12 @@ const DECISION = (() => {
     };
     const over = p => p.over || 0;
     const weight = p => M.weight(p, goals);
+    // A site whose lease still runs cannot close before it ends: until then it stays, whatever a plan would like.
+    const leased = (id, year) => id in now && (+F[id].lease || 0) >= year;
+    const hold = (sites, year) => {
+      const kept = Object.keys(now).filter(id => !(id in sites) && leased(id, year));
+      return kept.length ? { ...sites, ...Object.fromEntries(kept.map(id => [id, now[id]])) } : sites;
+    };
     // how many sites too many or too few a set has for the goals; sites that must run or may not are no fault of it
     const state = net.facilities.map(f => M.stateOf(scenario, f));
     const most = goals.maxSites ? Math.max(goals.maxSites, state.filter(s => s === 'open').length) : Infinity;
@@ -210,6 +216,8 @@ const DECISION = (() => {
       today,
       over,
       weight,
+      leased,
+      hold,
       outside,
       breaks,
       step,
@@ -223,7 +231,7 @@ const DECISION = (() => {
   // every mix of them is priced in every year, and the cheapest path through the years is found by dynamic programming.
   // A move that is made is not taken back later.
   function roadmap(scenario, options = {}, each, H = horizon(scenario, options)) {
-    const { o, net, sizes, now, rise, worth, at, price, priced, today, over, outside, step, during } = H;
+    const { o, net, sizes, now, rise, worth, at, price, priced, today, over, leased, hold, outside, step, during } = H;
     const first = M.solve(at(1), quick);
     H.useRounds(first);
     const last = M.solve(at(o.years), quick);
@@ -301,6 +309,7 @@ const DECISION = (() => {
     for (let year = 1; year <= o.years; year++)
       for (const s of sets) {
         if (!building && ones(s.mask) > o.pace * year) continue; // more moves than there was time for
+        if (moves.some((m, i) => (s.mask >> i) & 1 && m.kind === 'close' && leased(m.id, year))) continue;
         // far too small to carry the demand: not worth pricing unless there is nothing better
         const enough = roomy(s.sites, year) || (tight && outside(s.sites) <= outside(now));
         if (enough || s.mask === 0 || s.mask === sets[sets.length - 1].mask)
@@ -365,9 +374,10 @@ const DECISION = (() => {
         });
     const all = M.keep(last).sites;
     const once = years.map(year => {
-      const s = step(year === 1 ? now : all, all);
-      const p = priced(all, year);
-      return { year, cost: s.cost, run: during(year, s, building ? null : today(year), p).run };
+      const [before, after] = [year === 1 ? now : hold(all, year - 1), hold(all, year)];
+      const s = step(before, after);
+      const was = year === 1 ? (building ? null : today(year)) : priced(before, year);
+      return { year, cost: s.cost, run: during(year, s, was, priced(after, year)).run };
     });
     return {
       options: o,
@@ -403,12 +413,12 @@ const DECISION = (() => {
   // all at once, and the same sites in rented space. Each one is played month by month against changing nothing.
   function decide(scenario, plan, options = {}, each = () => {}) {
     const H = horizon(scenario, options);
-    const { o, F, now, worth, rise, today, priced, over, weight, outside, breaks, step, during } = H;
+    const { o, F, now, worth, rise, today, priced, over, weight, leased, hold, outside, breaks, step, during } = H;
     if (!Object.keys(now).length || !today(1).lanes) return null;
     const path = roadmap(scenario, options, (n, of) => each({ n: 0.7 * n, of }), H);
     if (!path) return null;
     const years = Array.from({ length: o.years }, (_, i) => i + 1);
-    const always = sites => years.map(() => sites);
+    const always = sites => years.map(year => hold(sites, year));
     const listed = (id, on = H) => (on.sizes(id).find(s => s.name === 'as listed') || on.sizes(id)[0]).name;
     const without = (sites, id) => Object.fromEntries(Object.entries(sites).filter(([k]) => k !== id));
 
@@ -470,6 +480,7 @@ const DECISION = (() => {
         },
         allowed: r.moves <= o.pace && id !== 'rent' && !outside(r.sites) && !breaks(end),
         largest: end.topShare,
+        held: Object.keys(now).filter(id => !(id in sets[o.years - 1]) && leased(id, 1)), // closes when its lease ends
       });
     };
     const steps = path.steps.map(s => s.sites);
@@ -490,10 +501,10 @@ const DECISION = (() => {
     // one project: a single site opened or closed, or one that takes the place of another
     function single() {
       const opens = Object.keys(F).filter(id => !(id in now) && M.stateOf(scenario, F[id]) !== 'closed');
-      const closes = Object.keys(now).filter(id => M.stateOf(scenario, F[id]) !== 'open');
+      const ending = Object.keys(now).filter(id => M.stateOf(scenario, F[id]) !== 'open' && !leased(id, o.years));
       // the first and the last year tell them apart; the winner is played in full
       const gain = sites =>
-        (sum([1, o.years], y => (weight(today(y)) - weight(priced(sites, y))) * worth(y)) * o.years) / 2 -
+        (sum([1, o.years], y => (weight(today(y)) - weight(priced(hold(sites, y), y))) * worth(y)) * o.years) / 2 -
         step(now, sites).cost;
       const rate = list =>
         list
@@ -502,8 +513,8 @@ const DECISION = (() => {
           .sort((a, b) => b.gain - a.gain);
       const opened = rate(opens.map(id => ({ ...now, [id]: target[id] || listed(id) })));
       const rest = rate([
-        ...closes.map(id => without(now, id)),
-        ...opened.slice(0, 3).flatMap(x => closes.map(id => without(x.sites, id))),
+        ...ending.map(id => without(now, id)),
+        ...opened.slice(0, 3).flatMap(x => ending.map(id => without(x.sites, id))),
       ]);
       const best = [opened[0], rest[0]].filter(Boolean).sort((a, b) => b.gain - a.gain)[0];
       return best && best.gain > 0 ? best.sites : null;

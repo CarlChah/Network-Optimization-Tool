@@ -123,3 +123,22 @@ test('a limit on the number of sites holds for the steps and for what is recomme
   const more = decide({ growth: 0 }, { goals: { minSites: 5 } });
   assert.equal(count(best(more).sites), 5);
 });
+
+test('a site under lease closes when the lease ends, in every option', () => {
+  const plan = lease => {
+    const net = SAMPLES.list.find(s => s.id === 'growing').make();
+    const old = net.facilities.find(f => +f.existing);
+    old.lease = lease;
+    const scenario = { net, goals: {}, sites: {}, blocked: [], events: [] };
+    const r = DECISION.decide(scenario, MODEL.solve(scenario));
+    return { r, id: old.id };
+  };
+  const closes = ({ r, id }) =>
+    r.rows.flatMap(x => x.steps.filter(s => s.moves.some(m => m[0] === 'close' && m[1] === id)).map(s => s.year));
+  assert.equal(Math.min(...closes(plan(0))), 1);
+  const three = plan(3);
+  assert.ok(closes(three).length && closes(three).every(year => year === 4));
+  assert.deepEqual(closes(plan(9)), []);
+  // being bound to it never makes the change worth more
+  assert.ok(best(three.r).value <= best(plan(0).r).value + 1);
+});

@@ -55,6 +55,9 @@ APP.brief = (() => {
           .filter(Boolean)
           .join(' and ')}.`,
       );
+    const bound = net().facilities.filter(f => +f.existing && +f.lease > 0);
+    if (r && bound.length)
+      out.push(`Leases that still run: ${bound.map(f => `${short(f.id)} ${count(+f.lease, 'year')}`).join(', ')}.`);
     const events = S.scenario.events.filter(e => e.on);
     if (events.length)
       out.push(

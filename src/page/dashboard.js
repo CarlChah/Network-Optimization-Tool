@@ -567,6 +567,7 @@ APP.dashboard = (() => {
     const opens = p.open.filter(id => !p.sites[id].existing);
     const closes = Object.keys(p.sites).filter(id => p.sites[id].existing && !p.sites[id].open && !p.sites[id].offline);
     const t = S.today && S.today.lanes && !S.behind ? S.today : null;
+    const bound = closes.filter(id => +(facility(id) || {}).lease > 0);
     const act = [opens.length && `open ${APP.list(opens)}`, closes.length && `close ${APP.list(closes)}`]
       .filter(Boolean)
       .join(', ');
@@ -592,6 +593,9 @@ APP.dashboard = (() => {
     el.innerHTML =
       `<p class="main"><b>${escape(what)}: ${count(p.open.length, 'site')} in all.</b>${worth}</p>` +
       `<p class="last">${S.trouble && t ? escape(APP.decision.trouble(S)) + ' ' : ''}${S.told ? escape(S.told) + ' ' : ''}<span class="hint">${escape((special && APP.decision.apart()) || proof)}</span></p>` +
+      (bound.length
+        ? `<p class="note info">The lease of ${escape(APP.list(bound))} still runs${bound.length === 1 ? ` for ${count(+facility(bound[0]).lease, 'year')}` : ''}. “Is it worth doing?” plans the closing around it.</p>`
+        : '') +
       shown()
         .notes.map(n => `<p class="note ${n.level}">${escape(n.text)}</p>`)
         .join('');

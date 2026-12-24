@@ -683,6 +683,13 @@ input[type='range']:hover::-webkit-slider-thumb {
   margin: 7px 0 0;
   font-size: 12px;
 }
+.inspector .actions {
+  position: sticky;
+  bottom: -12px;
+  margin-bottom: -12px;
+  padding: 8px 0 12px;
+  background: #191d25;
+}
 .inspector .seg {
   display: flex;
   margin-bottom: 10px;
@@ -5903,6 +5910,12 @@ const DECISION = (() => {
     };
     const over = p => p.over || 0;
     const weight = p => M.weight(p, goals);
+    // A site whose lease still runs cannot close before it ends: until then it stays, whatever a plan would like.
+    const leased = (id, year) => id in now && (+F[id].lease || 0) >= year;
+    const hold = (sites, year) => {
+      const kept = Object.keys(now).filter(id => !(id in sites) && leased(id, year));
+      return kept.length ? { ...sites, ...Object.fromEntries(kept.map(id => [id, now[id]])) } : sites;
+    };
     // how many sites too many or too few a set has for the goals; sites that must run or may not are no fault of it
     const state = net.facilities.map(f => M.stateOf(scenario, f));
     const most = goals.maxSites ? Math.max(goals.maxSites, state.filter(s => s === 'open').length) : Infinity;
@@ -5985,6 +5998,8 @@ const DECISION = (() => {
       today,
       over,
       weight,
+      leased,
+      hold,
       outside,
       breaks,
       step,
@@ -5998,7 +6013,7 @@ const DECISION = (() => {
   // every mix of them is priced in every year, and the cheapest path through the years is found by dynamic programming.
   // A move that is made is not taken back later.
   function roadmap(scenario, options = {}, each, H = horizon(scenario, options)) {
-    const { o, net, sizes, now, rise, worth, at, price, priced, today, over, outside, step, during } = H;
+    const { o, net, sizes, now, rise, worth, at, price, priced, today, over, leased, hold, outside, step, during } = H;
     const first = M.solve(at(1), quick);
     H.useRounds(first);
     const last = M.solve(at(o.years), quick);
@@ -6076,6 +6091,7 @@ const DECISION = (() => {
     for (let year = 1; year <= o.years; year++)
       for (const s of sets) {
         if (!building && ones(s.mask) > o.pace * year) continue; // more moves than there was time for
+        if (moves.some((m, i) => (s.mask >> i) & 1 && m.kind === 'close' && leased(m.id, year))) continue;
         // far too small to carry the demand: not worth pricing unless there is nothing better
         const enough = roomy(s.sites, year) || (tight && outside(s.sites) <= outside(now));
         if (enough || s.mask === 0 || s.mask === sets[sets.length - 1].mask)
@@ -6140,9 +6156,10 @@ const DECISION = (() => {
         });
     const all = M.keep(last).sites;
     const once = years.map(year => {
-      const s = step(year === 1 ? now : all, all);
-      const p = priced(all, year);
-      return { year, cost: s.cost, run: during(year, s, building ? null : today(year), p).run };
+      const [before, after] = [year === 1 ? now : hold(all, year - 1), hold(all, year)];
+      const s = step(before, after);
+      const was = year === 1 ? (building ? null : today(year)) : priced(before, year);
+      return { year, cost: s.cost, run: during(year, s, was, priced(after, year)).run };
     });
     return {
       options: o,
@@ -6178,12 +6195,12 @@ const DECISION = (() => {
   // all at once, and the same sites in rented space. Each one is played month by month against changing nothing.
   function decide(scenario, plan, options = {}, each = () => {}) {
     const H = horizon(scenario, options);
-    const { o, F, now, worth, rise, today, priced, over, weight, outside, breaks, step, during } = H;
+    const { o, F, now, worth, rise, today, priced, over, weight, leased, hold, outside, breaks, step, during } = H;
     if (!Object.keys(now).length || !today(1).lanes) return null;
     const path = roadmap(scenario, options, (n, of) => each({ n: 0.7 * n, of }), H);
     if (!path) return null;
     const years = Array.from({ length: o.years }, (_, i) => i + 1);
-    const always = sites => years.map(() => sites);
+    const always = sites => years.map(year => hold(sites, year));
     const listed = (id, on = H) => (on.sizes(id).find(s => s.name === 'as listed') || on.sizes(id)[0]).name;
     const without = (sites, id) => Object.fromEntries(Object.entries(sites).filter(([k]) => k !== id));
 
@@ -6245,6 +6262,7 @@ const DECISION = (() => {
         },
         allowed: r.moves <= o.pace && id !== 'rent' && !outside(r.sites) && !breaks(end),
         largest: end.topShare,
+        held: Object.keys(now).filter(id => !(id in sets[o.years - 1]) && leased(id, 1)), // closes when its lease ends
       });
     };
     const steps = path.steps.map(s => s.sites);
@@ -6265,10 +6283,10 @@ const DECISION = (() => {
     // one project: a single site opened or closed, or one that takes the place of another
     function single() {
       const opens = Object.keys(F).filter(id => !(id in now) && M.stateOf(scenario, F[id]) !== 'closed');
-      const closes = Object.keys(now).filter(id => M.stateOf(scenario, F[id]) !== 'open');
+      const ending = Object.keys(now).filter(id => M.stateOf(scenario, F[id]) !== 'open' && !leased(id, o.years));
       // the first and the last year tell them apart; the winner is played in full
       const gain = sites =>
-        (sum([1, o.years], y => (weight(today(y)) - weight(priced(sites, y))) * worth(y)) * o.years) / 2 -
+        (sum([1, o.years], y => (weight(today(y)) - weight(priced(hold(sites, y), y))) * worth(y)) * o.years) / 2 -
         step(now, sites).cost;
       const rate = list =>
         list
@@ -6277,8 +6295,8 @@ const DECISION = (() => {
           .sort((a, b) => b.gain - a.gain);
       const opened = rate(opens.map(id => ({ ...now, [id]: target[id] || listed(id) })));
       const rest = rate([
-        ...closes.map(id => without(now, id)),
-        ...opened.slice(0, 3).flatMap(x => closes.map(id => without(x.sites, id))),
+        ...ending.map(id => without(now, id)),
+        ...opened.slice(0, 3).flatMap(x => ending.map(id => without(x.sites, id))),
       ]);
       const best = [opened[0], rest[0]].filter(Boolean).sort((a, b) => b.gain - a.gain)[0];
       return best && best.gain > 0 ? best.sites : null;
@@ -8268,6 +8286,15 @@ const TEMPLATE = (() => {
           ['close cost'],
         ],
         [
+          'lease_years',
+          'number',
+          0,
+          'Years you are bound to it: it cannot close earlier',
+          2,
+          'Free to leave',
+          ['lease', 'lease left', 'years left on lease', 'remaining lease'],
+        ],
+        [
           'min_load',
           'number',
           0,
@@ -8518,6 +8545,7 @@ const TEMPLATE = (() => {
           handling_cost: f.handling_cost,
           opening_cost: f.open_cost,
           closing_cost: f.close_cost,
+          lease_years: f.lease,
           min_load: f.min_load,
           products: f.products,
         })),
@@ -8912,6 +8940,7 @@ const TEMPLATE = (() => {
       existing: r.runs_today ? 1 : 0,
       handling_cost: r.handling_cost ?? +(7 * scale * (local[r.site] ? local[r.site].wage : 1)).toPrecision(3),
       ...(r.min_load ? { min_load: r.min_load } : {}),
+      ...(r.lease_years > 0 && r.runs_today ? { lease: Math.min(50, Math.ceil(r.lease_years)) } : {}),
       ...(r.products ? { products: r.products } : {}),
     }));
     const lacking = key => t.sites.filter(r => r[key] == null).length;
@@ -9770,7 +9799,7 @@ const STUDY = (() => {
   // table: [text fields, number fields]; the first text field has to be there
   const TABLES = {
     nodes: ['id type country', 'lat lon max_days orders_per_week'],
-    facilities: ['id products', 'capacity fixed_cost open_cost close_cost handling_cost min_load existing'],
+    facilities: ['id products', 'capacity fixed_cost open_cost close_cost handling_cost min_load lease existing'],
     products: ['id', 'value capacity_use cost_factor articles'],
     modes: [
       'id zones',
@@ -13275,7 +13304,7 @@ APP.place = (() => {
     if (n.type === 'W') {
       const f = facility(id);
       const oneOff = +f.existing
-        ? field('close_cost', f.close_cost, 'Cost to close ($)', 50000)
+        ? field('close_cost', f.close_cost, 'Cost to close ($)', 50000) + field('lease', f.lease, 'Lease left (years)')
         : field('open_cost', f.open_cost, 'Cost to open ($)', 50000);
       box.innerHTML =
         head +
@@ -14219,6 +14248,7 @@ APP.tables = (() => {
           '#Handling ($)',
           '#Cost to open ($)',
           '#Cost to close ($)',
+          '#Lease left (years)',
         ],
         net().facilities.map(f => {
           const s = p && p.sites[f.id];
@@ -14253,6 +14283,7 @@ APP.tables = (() => {
               input(f.id, 'handling_cost', f.handling_cost, 0.1),
             ],
             ...[input(f.id, 'open_cost', f.open_cost, 50000), input(f.id, 'close_cost', f.close_cost, 50000)],
+            +f.existing ? input(f.id, 'lease', f.lease, 1) : '',
           ];
         }),
       );
@@ -15009,6 +15040,7 @@ APP.dashboard = (() => {
     const opens = p.open.filter(id => !p.sites[id].existing);
     const closes = Object.keys(p.sites).filter(id => p.sites[id].existing && !p.sites[id].open && !p.sites[id].offline);
     const t = S.today && S.today.lanes && !S.behind ? S.today : null;
+    const bound = closes.filter(id => +(facility(id) || {}).lease > 0);
     const act = [opens.length && `open ${APP.list(opens)}`, closes.length && `close ${APP.list(closes)}`]
       .filter(Boolean)
       .join(', ');
@@ -15034,6 +15066,9 @@ APP.dashboard = (() => {
     el.innerHTML =
       `<p class="main"><b>${escape(what)}: ${count(p.open.length, 'site')} in all.</b>${worth}</p>` +
       `<p class="last">${S.trouble && t ? escape(APP.decision.trouble(S)) + ' ' : ''}${S.told ? escape(S.told) + ' ' : ''}<span class="hint">${escape((special && APP.decision.apart()) || proof)}</span></p>` +
+      (bound.length
+        ? `<p class="note info">The lease of ${escape(APP.list(bound))} still runs${bound.length === 1 ? ` for ${count(+facility(bound[0]).lease, 'year')}` : ''}. “Is it worth doing?” plans the closing around it.</p>`
+        : '') +
       shown()
         .notes.map(n => `<p class="note ${n.level}">${escape(n.text)}</p>`)
         .join('');
@@ -15205,7 +15240,8 @@ APP.decision = (() => {
   function name(row) {
     if (row.id === 'stay') return 'Change nothing';
     if (row.id === 'steps') return 'Step by step';
-    if (row.id === 'once') return 'All in year 1';
+    if (row.id === 'once')
+      return row.steps.slice(1).some(s => s.moves.length) ? 'As early as possible' : 'All in year 1';
     if (row.id === 'rent') return 'Rented instead';
     const m = row.steps[0].moves;
     const to = m.filter(x => x[0] !== 'close').map(x => x[1]);
@@ -15298,7 +15334,8 @@ APP.decision = (() => {
   function next(r) {
     const p = best(r);
     const o = r.options;
-    const out = [];
+    const list = []; // [months from now, what, detail]
+    const add = (at, ...what) => list.push([at, ...what]);
     const limit = id => (r.limits || []).find(l => l.id === id);
     const first = p.steps.find(s => s.moves.length);
     if (!first)
@@ -15309,8 +15346,8 @@ APP.decision = (() => {
       .flatMap(s => s.moves)
       .filter(m => m[0] === 'close')
       .map(m => m[1]);
-    out.push([
-      month(0),
+    add(
+      0,
       'Check the few numbers this rests on',
       [
         'quotes for the new sites',
@@ -15320,38 +15357,39 @@ APP.decision = (() => {
       ]
         .filter(Boolean)
         .join('; '),
-    ]);
+    );
+    for (const id of closing) {
+      const lease = +(facility(id) || {}).lease || 0;
+      if (lease)
+        add(Math.max(0, lease * 12 - 6), `Do not renew the lease of ${short(id)}`, `it ends in ${month(lease * 12)}`);
+    }
     for (const s of p.steps.filter(x => x.moves.length)) {
       const at = (s.year - 1) * 12;
       const fresh = s.moves.filter(m => m[0] === 'open' || m[0] === 'rent').map(m => m[1]);
       for (const id of fresh) {
         const l = limit(id);
-        out.push([
-          month(at + (s.year === first.year ? 1 : 0)),
+        add(
+          at + (s.year === first.year ? 1 : 0),
           `Sign ${short(id)}`,
           l
             ? `${money(l.cost)} a year to run is planned${l.most > l.cost * 1.02 ? `; up to ${money(l.most)} it is still the best choice` : ', and there is no room above that'}`
             : 'at the running cost in the plan',
-        ]);
+        );
       }
       const other = s.moves.filter(m => m[0] !== 'open' && m[0] !== 'rent' && m[0] !== 'close');
-      if (other.length) out.push([month(at + 1), `Start to ${verbs(other)}`, `${money(s.cost)} one-off this year`]);
+      if (other.length) add(at + 1, `Start to ${verbs(other)}`, `${money(s.cost)} one-off this year`);
       const taken = Object.values(p.plan.customers).filter(c => fresh.includes(c.from[0])).length;
       if (fresh.length)
-        out.push([
-          month(at + o.lead),
-          `Move customers to ${names(fresh)}`,
-          `${count(taken, 'customer')} mainly served from there`,
-        ]);
+        add(at + o.lead, `Move customers to ${names(fresh)}`, `${count(taken, 'customer')} mainly served from there`);
       const ends = s.moves.filter(m => m[0] === 'close').map(m => m[1]);
       if (ends.length)
-        out.push([
-          month(at + Math.min(12, o.lead + o.overlap)),
+        add(
+          at + Math.min(12, o.lead + o.overlap),
           `Close ${names(ends)}`,
           o.overlap ? `after ${count(o.overlap, 'month')} side by side` : 'as soon as the others have taken over',
-        ]);
+        );
     }
-    return out;
+    return list.sort((a, b) => a[0] - b[0]).map(([at, ...what]) => [month(at), ...what]);
   }
 
   // everything the first pages of the brief need, already in words
@@ -15467,13 +15505,20 @@ APP.decision = (() => {
     const p = best(r);
     if (!once || p === once) return '';
     const opens = Object.keys(once.sites).filter(id => !(id in p.sites));
-    const closes = Object.keys(p.sites).filter(id => !(id in once.sites) && p.plan.sites[id].existing);
+    const lease = id => +(facility(id) || {}).lease || 0;
+    const stays = Object.keys(p.sites).filter(id => !(id in once.sites) && p.plan.sites[id].existing);
+    const closes = stays.filter(id => !lease(id));
+    const bound = stays.filter(id => lease(id));
+    const { years } = r.options;
+    const held = bound.length
+      ? ` The lease of ${names(bound)} still runs, and once it ends, too little of the ${years} years is left to earn back what closing costs.`
+      : '';
     const what = [opens.length && `opening ${names(opens)}`, closes.length && `closing ${names(closes)}`].filter(
       Boolean,
     );
     return what.length
-      ? `The best network for a single year also has you ${what.join(' and ')}. With the months a move takes and at most ${count(r.options.pace, 'move')} a year, that does not earn its money back within ${r.options.years} years.`
-      : '';
+      ? `The best network for a single year also has you ${what.join(' and ')}. With the months a move takes and at most ${count(r.options.pace, 'move')} a year, that does not earn its money back within ${years} years.${held}`
+      : held.trim();
   }
   // why the sentence above the map asks for more than the steps recommended below it
   function apart() {
@@ -17441,6 +17486,9 @@ APP.brief = (() => {
           .filter(Boolean)
           .join(' and ')}.`,
       );
+    const bound = net().facilities.filter(f => +f.existing && +f.lease > 0);
+    if (r && bound.length)
+      out.push(`Leases that still run: ${bound.map(f => `${short(f.id)} ${count(+f.lease, 'year')}`).join(', ')}.`);
     const events = S.scenario.events.filter(e => e.on);
     if (events.length)
       out.push(

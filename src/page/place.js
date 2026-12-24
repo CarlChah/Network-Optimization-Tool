@@ -363,7 +363,7 @@ APP.place = (() => {
     if (n.type === 'W') {
       const f = facility(id);
       const oneOff = +f.existing
-        ? field('close_cost', f.close_cost, 'Cost to close ($)', 50000)
+        ? field('close_cost', f.close_cost, 'Cost to close ($)', 50000) + field('lease', f.lease, 'Lease left (years)')
         : field('open_cost', f.open_cost, 'Cost to open ($)', 50000);
       box.innerHTML =
         head +

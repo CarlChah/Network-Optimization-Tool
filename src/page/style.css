@@ -673,6 +673,13 @@ input[type='range']:hover::-webkit-slider-thumb {
   margin: 7px 0 0;
   font-size: 12px;
 }
+.inspector .actions {
+  position: sticky;
+  bottom: -12px;
+  margin-bottom: -12px;
+  padding: 8px 0 12px;
+  background: #191d25;
+}
 .inspector .seg {
   display: flex;
   margin-bottom: 10px;

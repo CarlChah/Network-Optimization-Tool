@@ -20,7 +20,7 @@ const STUDY = (() => {
   // table: [text fields, number fields]; the first text field has to be there
   const TABLES = {
     nodes: ['id type country', 'lat lon max_days orders_per_week'],
-    facilities: ['id products', 'capacity fixed_cost open_cost close_cost handling_cost min_load existing'],
+    facilities: ['id products', 'capacity fixed_cost open_cost close_cost handling_cost min_load lease existing'],
     products: ['id', 'value capacity_use cost_factor articles'],
     modes: [
       'id zones',

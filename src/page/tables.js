@@ -74,6 +74,7 @@ APP.tables = (() => {
           '#Handling ($)',
           '#Cost to open ($)',
           '#Cost to close ($)',
+          '#Lease left (years)',
         ],
         net().facilities.map(f => {
           const s = p && p.sites[f.id];
@@ -108,6 +109,7 @@ APP.tables = (() => {
               input(f.id, 'handling_cost', f.handling_cost, 0.1),
             ],
             ...[input(f.id, 'open_cost', f.open_cost, 50000), input(f.id, 'close_cost', f.close_cost, 50000)],
+            +f.existing ? input(f.id, 'lease', f.lease, 1) : '',
           ];
         }),
       );

@@ -134,6 +134,15 @@ const TEMPLATE = (() => {
           ['close cost'],
         ],
         [
+          'lease_years',
+          'number',
+          0,
+          'Years you are bound to it: it cannot close earlier',
+          2,
+          'Free to leave',
+          ['lease', 'lease left', 'years left on lease', 'remaining lease'],
+        ],
+        [
           'min_load',
           'number',
           0,
@@ -384,6 +393,7 @@ const TEMPLATE = (() => {
           handling_cost: f.handling_cost,
           opening_cost: f.open_cost,
           closing_cost: f.close_cost,
+          lease_years: f.lease,
           min_load: f.min_load,
           products: f.products,
         })),
@@ -778,6 +788,7 @@ const TEMPLATE = (() => {
       existing: r.runs_today ? 1 : 0,
       handling_cost: r.handling_cost ?? +(7 * scale * (local[r.site] ? local[r.site].wage : 1)).toPrecision(3),
       ...(r.min_load ? { min_load: r.min_load } : {}),
+      ...(r.lease_years > 0 && r.runs_today ? { lease: Math.min(50, Math.ceil(r.lease_years)) } : {}),
       ...(r.products ? { products: r.products } : {}),
     }));
     const lacking = key => t.sites.filter(r => r[key] == null).length;
