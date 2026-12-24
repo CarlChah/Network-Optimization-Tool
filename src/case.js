@@ -39,7 +39,12 @@ const CASE = (() => {
     put({ v: 'What you can change', s: 'head' }, { v: '', s: 'head' }, { v: '', s: 'head' });
     const input = (name, v, s, note) => `$B$${put({ v: name }, { v, s }, { v: note, s: 'note' })}`;
     const rate = input('Discount rate', discount / 100, 'inputPct', 'What money loses by coming a year later');
-    const come = input('Share of the savings that comes true', 1, 'inputPct', 'Set it to 80% to see a cautious case');
+    const come = input(
+      'Share of the savings that comes true',
+      1,
+      'inputPct',
+      'Set it to 80% to see a cautious case. A year that costs more always counts in full',
+    );
     const over = input('One-off costs against the plan', 1, 'inputPct', '130% is a budget that runs over by 30%');
     const tax = input('Tax rate', 0, 'inputPct', 'One-off costs are deducted in the year they are paid');
     put();
@@ -74,7 +79,9 @@ const CASE = (() => {
     const saving = steps.map((s, i) => old.values[i] - fresh.values[i]);
     const once = steps.map(s => round(s.cost));
     const plan = line('One-off costs as planned', once);
-    const saved = line('Saving', saving, c => `(${c}${old.at}-${c}${fresh.at})*${come}`);
+    // what a year costs more comes true in full, or a cautious case would look better than the plan
+    const counts = (c, sheet = '') => `IF(${sheet}${c}${old.at}>${sheet}${c}${fresh.at},${sheet}${come},1)`;
+    const saved = line('Saving', saving, c => `(${c}${old.at}-${c}${fresh.at})*${counts(c)}`);
     const paid = line(
       'One-off costs',
       once.map(v => -v),
@@ -112,7 +119,7 @@ const CASE = (() => {
         { v: round(was), s: 'money' },
         { v: round(is), s: 'money' },
         { v: round(once), s: 'money' },
-        { v: was - is - once, f: `(B${r}-C${r})*${"'Business case'!"}${come}-D${r}*${"'Business case'!"}${over}`, s: 'money' }, // prettier-ignore
+        { v: was - is - once, f: `(B${r}-C${r})*${counts(col(1 + Math.floor(i / 12)), "'Business case'!")}-D${r}*${"'Business case'!"}${over}`, s: 'money' }, // prettier-ignore
         { v: so, f: i ? `F${r - 1}+E${r}` : `E${r}`, s: 'money' },
         { v: so < -1 ? i + 1 : 0, f: `IF(F${r}<-1,A${r},0)` },
       ];

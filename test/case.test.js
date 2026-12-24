@@ -8,12 +8,12 @@ const { sample } = require('./helpers.js');
 const scenario = sample();
 const r = DECISION.decide(scenario, MODEL.solve(scenario), {});
 const p = r.rows.find(x => x.id === r.pick);
-const workbook = () =>
+const workbook = (steps = p.steps) =>
   CASE.sheets({
     net: 'A network',
     title: 'Do it',
     text: 'It pays.',
-    steps: p.steps,
+    steps,
     rows: r.rows.map(x => ({ ...x, name: x.id, mine: x === p })),
     options: r.options,
     basis: ['One sentence.'],
@@ -105,4 +105,29 @@ test('the inputs of the business case change its results', () => {
   assert.ok(Math.abs(worth(change('Tax rate', 0.25)) - base * 0.75) < 5);
   assert.ok(result(change('Share of the savings that comes true', 0.5), 'Money back after, in months') > p.payback);
   assert.equal(result(change('Share of the savings that comes true', 0), 'Money back after, in months'), 'not in time');
+});
+
+test('a cautious share of the savings never makes a year that costs more look better', () => {
+  // the same plan with a first year that costs two million more than changing nothing
+  const by = 2e6 + r.stay[0].cost - p.steps[0].run;
+  const steps = p.steps.map((s, i) => {
+    if (i) return s;
+    const [first] = Object.keys(s.parts);
+    return {
+      ...s,
+      parts: { ...s.parts, [first]: s.parts[first] + by },
+      flow: s.flow.map(([was, is, once]) => [was, is + by / 12, once]),
+    };
+  });
+  const cautious = workbook(steps);
+  cautious[0].grid[row(cautious[0], 'Share of the savings that comes true') - 1][1].v = 0.5;
+  const [at, before] = [calculate(cautious), calculate(workbook(steps))];
+  const saving = row(cautious[0], 'Saving');
+  assert.ok(before('Business case', `B${saving}`) < -1e6);
+  assert.equal(at('Business case', `B${saving}`), before('Business case', `B${saving}`));
+  assert.ok(Math.abs(at('Business case', `C${saving}`) - before('Business case', `C${saving}`) / 2) < 1);
+  // the months still add up to the years
+  const last = String.fromCharCode(65 + steps.length);
+  const added = at('Business case', `${last}${row(cautious[0], 'Added up')}`);
+  assert.ok(Math.abs(at('Month by month', `F${12 * steps.length + 1}`) - added) < 5);
 });
