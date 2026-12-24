@@ -142,3 +142,22 @@ test('a site under lease closes when the lease ends, in every option', () => {
   // being bound to it never makes the change worth more
   assert.ok(best(three.r).value <= best(plan(0).r).value + 1);
 });
+
+test('pricing only what may be on the cheapest path finds the same path as pricing everything', () => {
+  for (const [options, goals] of [
+    [{ years: 5, growth: 8, pace: 2 }, {}],
+    [{ years: 4, growth: -5, pace: 1, inflation: 6 }, { sizes: 1 }],
+    [
+      { years: 5, growth: 5, pace: 2 },
+      { fastShare: 90, rent: 1 },
+    ],
+  ]) {
+    const scenario = sample({ goals });
+    const [quick, all] = [undefined, 9].map(doubt => DECISION.roadmap(scenario, { ...options, doubt }));
+    assert.deepEqual(
+      quick.steps.map(s => s.sites),
+      all.steps.map(s => s.sites),
+    );
+    close(quick.total, all.total, 1);
+  }
+});

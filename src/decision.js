@@ -15,6 +15,7 @@ const DECISION = (() => {
     overlap: 2, // months that a closing site keeps running next to the one that takes over
     overflow: 50, // what rented space next to a full site asks on top of the cost per unit in your own, %
   };
+  const DOUBT = 0.03; // how much cheaper than its guess a year may turn out, as a share of its cost
   const same = (a, b) => {
     const ids = Object.keys(a);
     return ids.length === Object.keys(b).length && ids.every(id => a[id] === b[id]);
@@ -305,67 +306,110 @@ const DECISION = (() => {
     const roomy = (sites, year) => room(sites) >= load * (1 + o.growth / 100) ** (year - 1) * 0.9;
     // where the goals allow too few sites for the demand, those mixes are priced all the same
     const tight = !sets.some(s => !outside(s.sites) && roomy(s.sites, o.years));
+    const allowed = (s, year) => {
+      if (!building && ones(s.mask) > o.pace * year) return false; // more moves than there was time for
+      if (moves.some((m, i) => (s.mask >> i) & 1 && m.kind === 'close' && leased(m.id, year))) return false;
+      if (s.mask === 0 || s.mask === sets[sets.length - 1].mask) return true;
+      // far too small to carry the demand: not worth pricing unless there is nothing better
+      return roomy(s.sites, year) || (tight && outside(s.sites) <= outside(now));
+    };
+    // Every mix is priced in the last year, and in the years before as long as it is too small for the demand. From
+    // there back it is a guess: the same flows, with the demand and the prices of the year. Whatever ends up on the
+    // cheapest path is then priced in full, until nothing on it is a guess any more.
+    const grown = (year, to) => (1 + o.growth / 100) ** (to - year);
+    const guess = (p, year, to) => {
+      const [less, dear] = [grown(year, to), rise(to) / rise(year)];
+      const by = { 'Running the sites': dear, 'Site changes': 0, 'Source commitments': 1 };
+      for (const label of ['Handling', 'Contract space', 'Freight in', 'Freight out']) by[label] = less * dear;
+      const cost = sum(p.terms, t => t.cost * (by[t.label] ?? less));
+      const sites = Object.fromEntries(Object.entries(p.sites).map(([id, x]) => [id, { fixed: x.fixed * dear }]));
+      return { ...p, cost, sites, served: p.served * less, demand: p.demand * less, co2: p.co2 * less, guess: cost };
+    };
     let done = 0;
-    for (let year = 1; year <= o.years; year++)
-      for (const s of sets) {
-        if (!building && ones(s.mask) > o.pace * year) continue; // more moves than there was time for
-        if (moves.some((m, i) => (s.mask >> i) & 1 && m.kind === 'close' && leased(m.id, year))) continue;
-        // far too small to carry the demand: not worth pricing unless there is nothing better
-        const enough = roomy(s.sites, year) || (tight && outside(s.sites) <= outside(now));
-        if (enough || s.mask === 0 || s.mask === sets[sets.length - 1].mask)
-          runs[year - 1].set(s.mask, priced(s.sites, year));
-        if (each && ++done % 20 === 0) each(done, sets.length * o.years);
-      }
-
+    let count = sets.length;
+    const full = (mask, year) => {
+      const p = priced(mix.get(mask), year);
+      const was = runs[year - 1].get(mask);
+      if (was && was.guess) off[year - 1] = Math.min(off[year - 1], p.cost / was.guess);
+      runs[year - 1].set(mask, p);
+      if (each && ++done % 10 === 0) each(Math.min(done, count - 1), count);
+      return p;
+    };
     const mix = new Map(sets.map(s => [s.mask, s.sites]));
+    const years = Array.from({ length: o.years }, (_, i) => i + 1);
+    const off = Array(o.years).fill(1); // the lowest that a full price came out against its guess
+    for (const s of sets) {
+      let p = null;
+      let known = o.years;
+      // from the busiest year to the quietest, so that a guess never has more to carry than its year of origin
+      for (const year of o.growth < 0 ? years : [...years].reverse()) {
+        if (!allowed(s, year)) continue;
+        if (!p || over(p) || p.unmet >= 1 || s.mask === 0) [p, known] = [full(s.mask, year), year];
+        else runs[year - 1].set(s.mask, guess(p, known, year));
+      }
+    }
+    count = done * 1.3;
+
     // a limit on the number of sites is met as early as the pace allows: a year outside it outweighs any saving
     const never = 10 * (runs[o.years - 1].get(0) || last).cost;
     const fault = new Map(sets.map(s => [s.mask, never * outside(s.sites)]));
-    let paths = new Map([[-1, { cost: 0, steps: [] }]]);
-    for (let year = 1; year <= o.years; year++) {
-      const next = new Map();
-      // staying as you are is always possible, even where the first look found the mix too small to price
-      for (const from of paths.keys())
-        if (from !== -1 && !runs[year - 1].has(from)) runs[year - 1].set(from, priced(mix.get(from), year));
-      for (const [mask, p] of runs[year - 1]) {
-        let best = null;
-        for (const [from, path] of paths) {
-          // a move is made once and for good: nobody closes a warehouse to open it again two years later
-          if (from !== -1 && (from & mask) !== from) continue;
-          const before = from === -1 ? now : mix.get(from);
-          const s = step(before, mix.get(mask));
-          if (s.moves.length > o.pace && !(building && year === 1)) continue;
-          const was = !s.moves.length ? p : from === -1 ? (building ? null : today(year)) : runs[year - 1].get(from);
-          const y = during(year, s, was, p);
-          const cost = path.cost + worth(year) * (y.weight + s.cost * rise(year)) + fault.get(mask);
-          if (!best || cost < best.cost)
-            best = {
-              cost,
-              steps: [
-                ...path.steps,
-                {
-                  year,
-                  ...s,
-                  cost: s.cost * rise(year),
-                  run: y.run,
-                  unmet: y.unmet,
-                  over: y.over,
-                  plan: p,
-                  sites: mix.get(mask),
-                },
-              ],
-            };
+    const steps = new Map();
+    const change = (from, mask) => {
+      const at = from * 4096 + mask;
+      if (!steps.has(at)) steps.set(at, step(from === -1 ? now : mix.get(from), mix.get(mask)));
+      return steps.get(at);
+    };
+    // staying as you are is always possible, even where the first look found the mix too small to price
+    const running = (mask, year) => runs[year - 1].get(mask) || full(mask, year);
+    // a guess counts for a little less than the most favourable one so far, so that it is looked into when in doubt
+    const cheapest = () => {
+      let paths = new Map([[-1, { cost: 0, steps: [] }]]);
+      for (let year = 1; year <= o.years; year++) {
+        const next = new Map();
+        for (const from of paths.keys()) if (from !== -1) running(from, year);
+        for (const [mask, p] of runs[year - 1]) {
+          let best = null;
+          for (const [from, path] of paths) {
+            // a move is made once and for good: nobody closes a warehouse to open it again two years later
+            if (from !== -1 && (from & mask) !== from) continue;
+            const s = change(from, mask);
+            if (s.moves.length > o.pace && !(building && year === 1)) continue;
+            const was = !s.moves.length ? p : from === -1 ? (building ? null : today(year)) : runs[year - 1].get(from);
+            const y = during(year, s, was, p);
+            const doubt = p.guess ? (1 - off[year - 1] + (o.doubt ?? DOUBT)) * p.cost : 0;
+            const cost = path.cost + worth(year) * (y.weight - doubt + s.cost * rise(year)) + fault.get(mask);
+            if (!best || cost < best.cost) best = { cost, path, year, s, y, plan: p, mask, from };
+          }
+          if (best) next.set(mask, best);
         }
-        if (best) next.set(mask, best);
+        paths = next;
       }
-      paths = next;
+      return [...paths.values()].reduce((a, b) => (!a || b.cost < a.cost ? b : a), null);
+    };
+    let best = cheapest();
+    for (let again = true; best && again;) {
+      again = false;
+      for (let x = best; x.year; x = x.path)
+        for (const mask of [x.mask, x.from])
+          if (mask !== -1 && running(mask, x.year).guess) again = !!full(mask, x.year);
+      if (again) best = cheapest();
     }
-    const best = [...paths.values()].reduce((a, b) => (!a || b.cost < a.cost ? b : a), null);
     if (!best) return null;
+    const way = [];
+    for (let x = best; x.year; x = x.path)
+      way.unshift({
+        year: x.year,
+        ...x.s,
+        cost: x.s.cost * rise(x.year),
+        run: x.y.run,
+        unmet: x.y.unmet,
+        over: x.y.over,
+        plan: x.plan,
+        sites: mix.get(x.mask),
+      });
 
     /* the alternatives it is measured against */
     const total = steps => sum(steps, s => worth(s.year) * (s.run + s.cost));
-    const years = Array.from({ length: o.years }, (_, i) => i + 1);
     const stay = building
       ? null
       : years.map(year => {
@@ -381,8 +425,8 @@ const DECISION = (() => {
     });
     return {
       options: o,
-      total: total(best.steps),
-      steps: best.steps.map(s => ({
+      total: total(way),
+      steps: way.map(s => ({
         ...s,
         demand: s.plan.demand,
         days: s.plan.days,
