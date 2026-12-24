@@ -35,6 +35,7 @@ const STUDY = (() => {
     rates: ['from to mode carrier', 'cost_per_unit days'],
     sizes: ['site size', 'capacity fixed_cost open_cost handling_cost'],
     offers: ['site name', 'price fee once capacity'],
+    paid: ['from to', 'units cost'],
   };
   const NEEDED = ['nodes', 'facilities', 'demand', 'supply', 'products', 'modes'];
   const words = s => s.split(/\s+/).filter(Boolean);

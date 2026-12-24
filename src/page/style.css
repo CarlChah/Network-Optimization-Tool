@@ -1580,6 +1580,9 @@ h2 + .event {
 .net[aria-pressed='true'] > span {
   color: var(--ink-2);
 }
+.outcome .tiles + p {
+  margin-top: 12px;
+}
 .sheet .knobs {
   margin-top: 10px;
 }
@@ -1588,6 +1591,9 @@ h2 + .event {
   grid-template-columns: 1fr 1fr 1fr;
   gap: 22px;
   color: var(--ink-2);
+}
+.steps.two {
+  grid-template-columns: 1fr 1.6fr;
 }
 .steps > div {
   display: flex;
@@ -2035,6 +2041,7 @@ h2 + .event {
   }
   .cards.three,
   .steps,
+  .steps.two,
   .look {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -115,6 +115,10 @@
       out.push({ text: 'Is it worth doing?', run: () => APP.questions.ask('decide') });
     if (/\b(offers?|quotes?|rfq|bids?|3pl|outsourc\w*|provider)\b/.test(s))
       out.push({ text: 'Is this offer any good?', run: () => APP.questions.ask('offer') });
+    if (/\b(hold|holds|newer|update|updated|latest|next year|still|look again|changed)\b/.test(s)) {
+      out.push({ text: 'Does the plan still hold?', run: () => APP.questions.ask('hold') });
+      out.push({ text: 'Load newer shipments', run: () => APP.data.open({ newer: true }) });
+    }
     if (/^(rent|contract|3pl|outsource)\b/.test(s))
       out.push(goal('rent', 1, 'Let the plan rent contract space where it pays'));
     if (/\b(tariff|duty|duties)\b/.test(s)) {
@@ -207,7 +211,7 @@
         run: () => APP.data.askForQuotes(),
       },
       { text: 'Export the business case', extra: 'Excel, for finance', run: APP.decision.excel },
-      { text: 'Save this plan', run: APP.dashboard.savePlan },
+      { text: 'Save this plan', run: () => APP.dashboard.savePlan() },
       { text: 'Use your own data', run: () => APP.data.open() },
       { text: 'Pick another network', run: APP.start.open },
     ];

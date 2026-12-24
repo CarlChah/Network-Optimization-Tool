@@ -577,6 +577,56 @@ const CHARTS = (() => {
     refocus();
   }
 
+  /* ---------------- how far things may move ---------------- */
+  // rows: { label, low, high, ends: [low, high] }: from and until how many percent nothing changes, and whether
+  // something does beyond that
+  function holds(root, rows, most = 50) {
+    const W = Math.max(240, root.clientWidth);
+    const [L, R, T] = [16, 16, 8];
+    const row = Math.min(64, Math.max(48, ((root.clientHeight || 170) - T - 22) / rows.length));
+    const H = T + rows.length * row + 22;
+    const x = v => L + ((W - L - R) * (v + most)) / (2 * most);
+    const sign = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v) + '%';
+    const text = r =>
+      `${r.label}: nothing changes from ${sign(r.low)} to ${sign(r.high)}${r.ends.every(Boolean) ? '' : r.ends[0] || r.ends[1] ? `, or further ${r.ends[0] ? 'up' : 'down'}` : ', or further'}`;
+    const refocus = draw(
+      root,
+      svg(
+        W,
+        H,
+        'How far volume and freight prices may move before other sites are better',
+        [-most, -most / 2, 0, most / 2, most]
+          .map(
+            v =>
+              `<line x1="${x(v)}" x2="${x(v)}" y1="${T}" y2="${H - 20}" stroke="${v ? GRID : INK}" ${v ? '' : 'stroke-opacity=".6"'}/><text x="${x(v)}" y="${H - 5}" text-anchor="${v === -most ? 'start' : v === most ? 'end' : 'middle'}"${v === -most ? ` dx="${-L + 2}"` : v === most ? ` dx="${R - 2}"` : ''}>${v ? sign(v) : 'now'}</text>`,
+          )
+          .join('') +
+          rows
+            .map((r, i) => {
+              const y = T + row * i;
+              const [a, b] = [x(r.low), x(r.high)];
+              const bar = y + row / 2 + 2;
+              // the numbers stand inside the bar's ends where there is room, and just outside where there is not
+              const inside = b - a > 110;
+              const end = (v, at, left) =>
+                `<text class="strong" x="${at + (left === inside ? 8 : -8)}" y="${bar + 4.5}" text-anchor="${left === inside ? 'start' : 'end'}"${inside ? ' style="fill:#fff"' : ''}>${sign(v)}</text>`;
+              return (
+                `<text class="strong" x="${L}" y="${y + 13}">${escape(r.label)}</text>` +
+                `<rect x="${L}" y="${bar - 9}" width="${W - L - R}" height="18" rx="4" fill="${GRID}"/>` +
+                `<rect x="${a}" y="${bar - 9}" width="${Math.max(3, b - a)}" height="18" rx="4" fill="${BLUE}"/>` +
+                `<line x1="${x(0)}" x2="${x(0)}" y1="${bar - 12}" y2="${bar + 12}" stroke="${INK}" stroke-width="2"/>` +
+                (r.low < 0 ? end(r.low, a, true) : '') +
+                (r.high > 0 ? end(r.high, b, false) : '') +
+                hot(i, text(r), 0, y, W, row)
+              );
+            })
+            .join(''),
+      ),
+    );
+    hover(root, i => escape(text(rows[i])));
+    refocus();
+  }
+
   /* ---------------- which assumption moves the cost most ---------------- */
   // rows: { label, low, high, note, tip }: change in cost when the assumption is lower and higher
   function tornado(root, rows, by) {
@@ -709,6 +759,7 @@ const CHARTS = (() => {
     tradeoff,
     breakEven,
     offer,
+    holds,
     ranges,
     tornado,
     changes,

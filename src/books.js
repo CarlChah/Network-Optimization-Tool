@@ -50,6 +50,6 @@ const BOOKS = (() => {
     }
     return { net: out, before, after, by };
   }
-  return { today, fit };
+  return { today, fit, dearer };
 })();
 if (typeof module !== 'undefined') module.exports = BOOKS;

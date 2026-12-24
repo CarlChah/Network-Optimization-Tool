@@ -7,7 +7,8 @@ APP.data = (() => {
   const CHECK = UPLOAD_CHECK;
   const box = $('#data');
   let tab = 'shipments';
-  let settings = {}; // the choices from the start screen, for the network that comes in
+  let settings = {}; // the choices from the start screen, for the network that comes in; newer: it is about the one on screen
+  let anew = false; // newer shipments, but the person wants a new network from them
   let given = null; // the tables read so far, by name, and what came out of them
   let result = null;
   let ship = null; // a list of shipments: { table, options, made: what came out of it }
@@ -115,6 +116,7 @@ APP.data = (() => {
       ${row('warehouses', 'Warehouses', 'Rent, labor and overhead of the sites that run today')}</tbody></table>
       ${far.length ? `<p class="warn">That is far from typical. Check what one unit is and how many fill a truck.</p>` : ''}${b.before.unmet > 0.001 ? `<p class="warn">Today’s sites cannot carry ${percent(b.before.unmet, 1)} of the demand, so the figures are too low. Check their capacity.</p>` : ''}`;
   }
+  const day = t => new Date(t).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' }); // prettier-ignore
   // what was filled in because the data did not say
   const assumed = () => [...((ship && ship.made.assumed) || []), ...result.defaults];
   function report() {
@@ -133,9 +135,9 @@ APP.data = (() => {
         : '';
     if (!n)
       return `<div class="outcome bad"><h3>${R.errors.length === 1 ? 'One thing' : R.errors.length + ' things'} to fix</h3><p class="hint">${seen} ${ship ? 'Correct it here, or fix the file and drop it again.' : 'Fix the file and drop it again; tables that were fine are kept.'}</p>${issues(R.errors, 'issues')}${ship && ship.made.needsFrom ? `<div class="asks">${field('from', 'Which warehouses run today?', 'Cities, separated by semicolons. Every shipment is taken to come from the nearest one.', 'placeholder="Chicago, IL; Atlanta, GA"')}</div>` : ''}${ship && ship.made.facts.unplaced && ship.made.facts.unplaced.length ? `<div class="asks">${codes()}</div>` : ''}${columns(true)}${adjusted}</div>`;
+    if (result.newer && !anew) return renewed(result.newer, seen, adjusted);
     const of = type => n.nodes.filter(x => x.type === type).length;
     const f = ship && ship.made.facts;
-    const day = t => new Date(t).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' }); // prettier-ignore
     const facts = [
       ...(f ? [[number(f.used), `shipments${f.last ? `, ${day(f.first)} to ${day(f.last)}` : ''}`]] : []),
       [
@@ -211,15 +213,23 @@ APP.data = (() => {
   }
   function render() {
     box.innerHTML = `<div class="sheet-in">
-      <header><div><h2 class="big">Your own data</h2><p>Last year’s shipments are enough. Files are read in your browser and stay on your computer.</p></div><button class="x" data-close aria-label="Close">×</button></header>
-      <div class="steps">
-        <div><h3>A list of shipments</h3><p>As your transport or order system exports it: where from, where to, how much. Customers, today’s sites, seasons and freight prices come out of it.</p><div class="actions"><button class="btn" data-try>See it with an example</button><button class="btn" data-get="shipments">Get the example file</button></div></div>
-        <div><h3>Or the workbook</h3><p>Customers, sites and sources in three short tables, and every cost you know.</p><div class="actions"><button class="btn" data-get="blank">Empty, one example row each</button><button class="btn" data-get="map"${net().nodes.length ? '' : ' disabled'}>Filled with the map on screen</button></div></div>
+      <header><div><h2 class="big">${settings.newer ? 'Newer shipments' : 'Your own data'}</h2><p>${settings.newer ? 'See what changed since you made the plan, and whether it is still the right one.' : 'Last year’s shipments are enough.'} Files are read in your browser and stay on your computer.</p></div><button class="x" data-close aria-label="Close">×</button></header>
+      <div class="steps${settings.newer ? ' two' : ''}">
+        ${
+          settings.newer
+            ? `<div><h3>The latest list of shipments</h3><p>As your transport or order system exports it: where from, where to, how much, and what was paid. The last twelve months are best. A few months will do: they are scaled to a year, and the season is taken into account.</p></div>`
+            : `<div><h3>A list of shipments</h3><p>As your transport or order system exports it: where from, where to, how much. Customers, today’s sites, seasons and freight prices come out of it.</p><div class="actions"><button class="btn" data-try>See it with an example</button><button class="btn" data-get="shipments">Get the example file</button></div></div>
+        <div><h3>Or the workbook</h3><p>Customers, sites and sources in three short tables, and every cost you know.</p><div class="actions"><button class="btn" data-get="blank">Empty, one example row each</button><button class="btn" data-get="map"${net().nodes.length ? '' : ' disabled'}>Filled with the map on screen</button></div></div>`
+        }
         <label class="drop" id="drop"><input type="file" id="file" multiple accept=".xlsx,.csv,.tsv,.txt,.json" class="hidden-input"><b>Drop an Excel file or CSVs here</b><span>or click to choose. You can also copy cells in Excel and paste them here with Ctrl+V.</span></label>
       </div>
       <div id="outcome">${report()}</div>
-      <h3>What is needed</h3>${requirements()}
-      <footer><span class="hint">A saved study (.json) opens here as well.</span><button class="btn" data-get="project"${net().nodes.length ? '' : ' disabled'}>Save this study as a file</button></footer></div>`;
+      ${
+        settings.newer
+          ? ''
+          : `<h3>What is needed</h3>${requirements()}
+      <footer><span class="hint">A saved study (.json) opens here as well.</span><button class="btn" data-get="project"${net().nodes.length ? '' : ' disabled'}>Save this study as a file</button></footer>`
+      }</div>`;
     const c = box.querySelector('[data-preview]');
     if (c) NetworkMap.preview(c, APP.BASEMAP, result.net);
   }
@@ -242,6 +252,7 @@ APP.data = (() => {
 
   function startOver() {
     given = result = ship = null;
+    anew = false;
     bills = {};
     unit = 'pallets';
     perVehicle = 26;
@@ -292,6 +303,7 @@ APP.data = (() => {
       result.report.notes.unshift(...ship.made.report.notes);
     }
     const n = result.net;
+    if (n && ship) n.paid = ship.made.facts.paid;
     // pricing today takes a moment on very large networks, and there it is left out
     if (n && n.demand.length * n.facilities.length < 3e4) {
       result.books = BOOKS.fit(n, bills);
@@ -301,7 +313,60 @@ APP.data = (() => {
         if (Object.keys(paid).length) result.net.books = paid;
       }
     }
+    if (n && ship) result.newer = newer(n);
     show(stay);
+  }
+
+  /* ---------------- newer shipments for the network on screen ---------------- */
+  const sample = () => [...SAMPLES.list.map(s => s.name), 'Example distributor'].includes(net().name);
+  // the network on screen with the volumes of this file, or null if the file is about something else
+  function newer(fresh) {
+    if (!APP.ready() || (sample() && !settings.newer)) return null;
+    if (net().unit && fresh.unit !== net().unit) return { unit: true };
+    const { facts } = ship.made;
+    const m = UPDATE.merge(net(), fresh, facts, !!(fresh.current && fresh.current.length));
+    if (!settings.newer && m.share < 0.5) return null;
+    const by = UPDATE.dearer(net().paid, m.net.paid);
+    return by ? { ...m, net: BOOKS.dearer(m.net, { freight: by }), freight: by } : m;
+  }
+  // what the file says about the network on screen
+  function renewed(m, seen, adjusted) {
+    const f = ship.made.facts;
+    if (m.unit)
+      return `<div class="outcome bad"><h3>One thing to fix</h3>${issues([{ text: `The network on screen counts ${net().unit}, and this file counts ${unit}.`, fix: `Pick the column that holds ${net().unit} below, or start a new network with this file.` }], 'issues')}${columns(true)}
+        <div class="actions go"><span class="hint">${seen}</span><button class="btn" data-again>Start over</button><button class="btn" data-fresh>Start a new network with it</button></div></div>`;
+    const c = UPDATE.compare(net(), m.net);
+    const moved = c.total[1] / Math.max(1, c.total[0]) - 1;
+    const signed = v => `${v > 0 ? '+' : v < 0 ? '−' : ''}${percent(Math.abs(v))}`;
+    const tiles = [
+      [number(f.used), `shipments${f.last ? `, ${day(f.first)} to ${day(f.last)}` : ''}`],
+      [percent(m.share), 'of the volume to known customers'],
+      [signed(moved), `volume a year, now ${number(c.total[1])}`],
+      ...(m.freight ? [[signed(m.freight - 1), 'freight prices, on the same lanes']] : []),
+      ...(m.added.length ? [[number(m.added.length), m.added.length === 1 ? 'new customer' : 'new customers']] : []),
+    ];
+    const list = ids => escape(APP.list(ids));
+    const notes = [
+      Math.abs(m.covered - 1) > 0.02 && `The file covers a ${m.covered > 1 ? 'busy' : 'quiet'} part of the year (${percent(m.covered)} of an average month), which is taken into account.`, // prettier-ignore
+      m.opened.length &&
+        `${list(m.opened)} now ${m.opened.length > 1 ? 'ship, so they count' : 'ships, so it counts'} as running.`,
+      m.closed.length &&
+        `Nothing left from ${list(m.closed)}, so ${m.closed.length > 1 ? 'they count' : 'it counts'} as closed.`,
+      m.grown.length &&
+        `${list(m.grown)} shipped more than ${m.grown.length > 1 ? 'they were' : 'it was'} taken to hold, so the capacity goes up.`,
+    ].filter(Boolean);
+    return `<div class="outcome good"><h3>Newer shipments for ${escape(net().name || 'the network on screen')}</h3>
+      <div class="tiles">${tiles.map(([v, t]) => `<div class="tile"><span class="value">${v}</span><span class="sub">${t}</span></div>`).join('')}</div>
+      ${
+        m.share < 0.5
+          ? `<p class="warn">${m.share < 0.01 ? 'None' : `Only ${percent(m.share)}`} of this volume goes to customers you have. Is it the right file?</p>`
+          : Math.abs(moved) > 0.5
+            ? '<p class="warn">That is far from the volume before. Check that the file has every shipment, in the same unit.</p>'
+            : ''
+      }
+      <p>Your sites, costs and settings stay as they are, and the plan on screen is saved. Then you see what changed and whether that plan is still the right one.</p>
+      ${notes.length ? `<ul class="issues soft">${notes.map(t => `<li>${t}</li>`).join('')}</ul>` : ''}${ship.made.facts.unplaced.length ? `<div class="asks">${codes()}</div>` : ''}${columns()}${adjusted}
+      <div class="actions go"><span class="hint">${seen}</span><button class="btn" data-again>Start over</button><button class="btn${m.share < 0.5 ? ' primary' : ''}" data-fresh>Start a new network with it</button><button class="btn${m.share < 0.5 ? '' : ' primary large'}" data-renew>Does the plan still hold?</button></div></div>`;
   }
   function show(stay) {
     const at = box.scrollTop;
@@ -347,6 +412,14 @@ APP.data = (() => {
     }
     understand(name);
   }
+  // the warehouses of the network on screen, for a file that does not say where they are
+  const running = () =>
+    net()
+      .facilities.filter(f => +f.existing && APP.node(f.id))
+      .map(f => {
+        const n = APP.node(f.id);
+        return { name: f.id, lat: n.lat, lon: n.lon, nation: n.country };
+      });
   // a table that arrives again replaces the earlier one of the same kind
   function keepTable(name, table, file = '') {
     if (!table || !table.headers || !table.headers.some(h => String(h ?? '').trim())) return;
@@ -355,7 +428,7 @@ APP.data = (() => {
     if (is === 'duties' && table.rows.some(r => APP.node(r[table.headers[0]]))) is = 'rates';
     if (is === 'offers' || is === 'rates') table = signed(table, is, file);
     else if (SHIPMENTS.looks(table.headers)) {
-      ship = { table, options: {} };
+      ship = { table, options: settings.newer ? { sites: running() } : {} };
       bills = {};
       return;
     }
@@ -426,6 +499,14 @@ APP.data = (() => {
       const at = box.scrollTop;
       render();
       box.scrollTop = at;
+    }
+    if (b.dataset.fresh != null) {
+      anew = true;
+      render();
+    }
+    if (b.dataset.renew != null && result && result.newer) {
+      box.close();
+      APP.hold.bring(result.newer.net, 'Newer shipments');
     }
     if (get === 'blank') workbook('network-data.xlsx', TEMPLATE.blank());
     if (get === 'map') workbook('network-data.xlsx', TEMPLATE.sheets(net()));

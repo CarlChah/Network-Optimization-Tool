@@ -12,6 +12,7 @@ APP.questions = (() => {
       ['best', 'Which network is best?', 'Sites to open, close and keep'],
       ['decide', 'Is it worth doing?', 'Options, payback, the cost of waiting'],
       ['when', 'When should we make each move?', 'A yearly plan with growth and budget'],
+      ['hold', 'Does the plan still hold?', 'Newer numbers, and what to watch'],
     ],
     'The network': [
       ['count', 'How many sites do we need?', 'Cost of running one more or one fewer'],
@@ -220,6 +221,7 @@ APP.questions = (() => {
     /* ---- is it worth it ---- */
     decide: body => APP.decision.draw(body),
     offer: body => APP.offer.draw(body),
+    hold: body => APP.hold.draw(body),
 
     /* ---- when ---- */
     when(body) {

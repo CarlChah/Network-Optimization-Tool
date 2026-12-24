@@ -1590,6 +1590,9 @@ h2 + .event {
 .net[aria-pressed='true'] > span {
   color: var(--ink-2);
 }
+.outcome .tiles + p {
+  margin-top: 12px;
+}
 .sheet .knobs {
   margin-top: 10px;
 }
@@ -1598,6 +1601,9 @@ h2 + .event {
   grid-template-columns: 1fr 1fr 1fr;
   gap: 22px;
   color: var(--ink-2);
+}
+.steps.two {
+  grid-template-columns: 1fr 1.6fr;
 }
 .steps > div {
   display: flex;
@@ -2045,6 +2051,7 @@ h2 + .event {
   }
   .cards.three,
   .steps,
+  .steps.two,
   .look {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -5569,6 +5576,79 @@ const ANALYSIS = (() => {
     return { base: base.cost, by, rows: rows.sort((a, b) => b.swing - a.swing) };
   }
 
+  /* ---------------- does the plan still hold? ---------------- */
+  const DRIFT = [5, 10, 15, 20, 30, 40, 50]; // %
+  const WATCH = [FACTORS[0], FACTORS[1]];
+  // "before" is an earlier plan, { sites, cost, demand, scenario }, held against what is true now. Then, for that plan if
+  // it holds and otherwise for the one on screen, how far volume and freight prices may move until other sites would save
+  // "enough" percent a year.
+  function hold(scenario, plan, { before = null, enough = 1 } = {}, each = () => {}) {
+    const known = new Set(scenario.net.facilities.map(f => f.id));
+    // the same places; how large each is and how it is run may follow the volume
+    const tied = sites => ({ sites: Object.fromEntries(sites.filter(id => known.has(id)).map(id => [id, null])) });
+    const brief = p => p.lanes && { cost: p.cost, steered: p.steered, open: p.open, unmet: p.unmet, served: p.served };
+    const broken = (stay, best) =>
+      !stay.lanes || stay.unmet > best.unmet + 1e-3 * best.demand || stay.steered - best.steered > (enough / 100) * best.steered; // prettier-ignore
+    const out = { rows: [], enough, now: brief(plan), then: null };
+    const rows = WATCH.length * 2;
+    if (before) {
+      const kept = tied(before.sites);
+      const stay = M.solve(scenario, { fixed: kept });
+      const { net, goals, events } = before.scenario;
+      // the same with the prices of then, to tell volume from prices
+      const old = M.solve({ ...scenario, goals, events, net: { ...scenario.net, modes: net.modes, rates: net.rates } }, { fixed: kept }); // prettier-ignore
+      out.then = {
+        cost: before.cost,
+        demand: before.demand,
+        lost: before.sites.filter(id => !known.has(id)),
+        stay: brief(stay),
+        old: brief(old),
+        holds: !broken(stay, plan),
+        extra: stay.lanes ? Math.max(0, stay.steered - plan.steered) : null,
+      };
+      each({ ...out, n: 0, of: rows });
+    }
+    const mine = tied(out.then && out.then.holds ? before.sites : plan.open);
+    const sites = Object.keys(mine.sites);
+    for (const [label, change] of WATCH) {
+      const side = sign => {
+        const seen = {};
+        const at = i => {
+          if (seen[i]) return seen[i];
+          const s = change(scenario, 1 + (sign * DRIFT[i]) / 100);
+          const best = M.solve(s, quick);
+          const stay = M.solve(s, { fixed: mine, rounds: 1 });
+          return (seen[i] = {
+            to: sign * DRIFT[i],
+            breaks: !!best.lanes && broken(stay, best),
+            full: !stay.lanes || stay.unmet > best.unmet + 1e-3 * best.demand,
+            opens: best.lanes ? best.open.filter(id => !sites.includes(id)) : [],
+            closes: best.lanes ? sites.filter(id => !best.open.includes(id)) : [],
+            saves: best.lanes && stay.lanes ? stay.steered - best.steered : null,
+          });
+        };
+        // the first step at which it breaks, by halving
+        let [low, high] = [0, DRIFT.length];
+        while (low < high) {
+          const mid = (low + high) >> 1;
+          if (at(mid).breaks) high = mid;
+          else low = mid + 1;
+        }
+        return { until: low ? sign * DRIFT[low - 1] : 0, then: low < DRIFT.length ? at(low) : null };
+      };
+      const row = { label, low: null, high: null };
+      out.rows.push(row);
+      for (const [k, sign] of [
+        ['high', 1],
+        ['low', -1],
+      ]) {
+        row[k] = side(sign);
+        each({ ...out, rows: out.rows.filter(r => r.high && r.low), n: out.rows.length * 2 - (k === 'high' ? 1 : 0), of: rows }); // prettier-ignore
+      }
+    }
+    return out;
+  }
+
   /* ---------------- what do speed and carbon cost? ---------------- */
   function frontier(scenario, kind, each) {
     const points = [];
@@ -5997,6 +6077,7 @@ const ANALYSIS = (() => {
     rounds,
     ways,
     offer,
+    hold,
     why,
     costToServe,
     random,
@@ -9905,7 +9986,10 @@ const SHIPMENTS = (() => {
   // options: map (field -> header, where the guess was corrected), from (cities, if the file does not say where
   //   shipments leave), inbound (places the goods come from), full (how full today's sites are, %), most (markets)
   // -> { report, map, unit, perVehicle, parcel, facts, assumed: [text], tables } with the tables of template.js
-  function read(table, { map: fixed = {}, from = '', where = {}, inbound = '', full = 85, most = 80, extra = 7 } = {}) {
+  function read(
+    table,
+    { map: fixed = {}, from = '', where = {}, inbound = '', full = 85, most = 80, extra = 7, sites: known = [] } = {},
+  ) {
     const R = CHECK.report('shipments');
     const map = { ...match(table.headers), ...fixed };
     for (const k of Object.keys(map)) if (!map[k]) delete map[k];
@@ -9962,7 +10046,10 @@ const SHIPMENTS = (() => {
         const told = names === FROM && Object.hasOwn(where, calledIn(row)) && String(where[calledIn(row)]).trim();
         let q = told ? WHERE.line(told) : { city, state, zip, country };
         let p = q.city || q.zip ? WHERE.find(q) : null;
-        if (!p && names === FROM) p = WHERE.warehouse(line);
+        // a warehouse the network on screen has already
+        const mine = names === FROM && !p && known.find(s => [line, named(line)].some(v => v.toLowerCase() === s.name.toLowerCase())); // prettier-ignore
+        if (mine) p = { ...mine, name: '' };
+        else if (!p && names === FROM) p = WHERE.warehouse(line);
         else if (!p && line) {
           q = { ...WHERE.line(line), ...(country && { country }), ...(state && { state }) };
           p = WHERE.find(q);
@@ -10062,7 +10149,8 @@ const SHIPMENTS = (() => {
       }
       if (Object.keys(nowhere).length)
         R.warn('origins', `Shipments from ${Object.keys(nowhere).slice(0, 4).map(n => `“${n || 'an empty cell'}”`).join(', ')} have no place on the map. They are taken for shipments of the nearest warehouse.`, 'Add the city or ZIP code of the origin.'); // prettier-ignore
-    } else
+    } else if (!asked.length && known.length) for (const s of known) homes.set(s.name, { ...s, units: 0 });
+    else
       for (const text of asked) {
         const p = WHERE.find(WHERE.line(text)) || WHERE.find({ city: text });
         if (p) homes.set(text, { ...p, units: 0, name: '', label: proper(WHERE.line(text).city) });
@@ -10209,6 +10297,21 @@ const SHIPMENTS = (() => {
     const priced = kept.filter(g => g.cost > 0);
     const paidShare = sum(priced, g => g.units) / Math.max(1e-9, volume);
     const bill = paidShare > 0.3 ? (sum(priced, g => g.cost) / paidShare) * yearly : 0;
+    // what a unit cost between a warehouse and a market, to tell later whether prices moved
+    const within = new Map(markets.flatMap(m => m.parts.map(p => [`${p.lat},${p.lon}`, m])));
+    const paid = new Map();
+    for (const g of priced) {
+      const [from, to] = [g.home.id, within.get(`${g.to.lat},${g.to.lon}`).name];
+      const id = `${from}|${to}`;
+      const l = paid.get(id) || paid.set(id, { from, to, units: 0, cost: 0 }).get(id);
+      l.units += g.units;
+      l.cost += g.cost;
+    }
+    facts.paid = [...paid.values()].map(l => ({
+      ...l,
+      units: Math.round(l.units * 10) / 10,
+      cost: Math.round(l.cost),
+    }));
     if (map.cost && !bill) R.warn('cost', 'Too few rows have a freight cost to go by, so typical rates are used.', '');
     const weighed = kind ? kept.filter(g => g.weight > 0) : [];
     const each = weighed.length > kept.length * 0.5 ? sum(weighed, g => g.weight) / sum(weighed, g => g.units) : 0;
@@ -10228,6 +10331,7 @@ const SHIPMENTS = (() => {
       spread: sum(markets, m => sum(m.parts, p => p.units * km(p, m))) / volume, // km from an address to its market
       origins: sites.length,
       candidates: fresh.map(c => c.name),
+      busy,
       bill,
       season: !!rows.months,
       guess,
@@ -10348,7 +10452,189 @@ const BOOKS = (() => {
     }
     return { net: out, before, after, by };
   }
-  return { today, fit };
+  return { today, fit, dearer };
+})();
+
+// Newer shipments for a network that is already there: the sites, costs and sources stay, and what customers order and
+// where it leaves from is brought up to date. Also says what changed between two versions of a network.
+const UPDATE = (() => {
+  const M = typeof MODEL !== 'undefined' ? MODEL : require('./model.js');
+  const sum = (list, f = x => x) => list.reduce((t, x) => t + f(x), 0);
+  const NEAR = 120; // km: a market this close to a customer of the network is that customer
+  const DAY = 864e5;
+  const ordered = net => {
+    const by = {};
+    for (const d of net.demand) by[d.customer] = (by[d.customer] || 0) + (+d.qty || 0);
+    return by;
+  };
+  const closest = (list, p) =>
+    list.map(n => ({ n, d: M.straight(n, p) })).reduce((a, b) => (a && a.d <= b.d ? a : b), null);
+
+  // A file of a few months is scaled to a year by its days. This corrects for the season: the same volume in a quiet
+  // quarter stands for a larger year.
+  function covered(net, { first, last, span }) {
+    if (!first || !last || span > 330) return 1;
+    const season = net.season || M.SEASON;
+    let total = 0;
+    let days = 0;
+    for (let t = first; t <= last; t += DAY, days++) total += season[new Date(t).getUTCMonth()];
+    return days ? total / days : 1;
+  }
+
+  // fresh: the network read from the new file; facts: what is known about the file; leaves: it says where goods left from
+  // -> { net, share: how much of the volume went to customers that were known, added, opened, closed, covered, grown:
+  //      sites that shipped more than they were taken to hold }
+  function merge(net, fresh, facts = {}, leaves = false) {
+    const out = JSON.parse(JSON.stringify(net));
+    const part = covered(net, facts);
+    const of = (n, type) => n.nodes.filter(x => x.type === type && x.lat != null);
+    const customers = of(net, 'C');
+    const old = ordered(net);
+    const whole = Math.max(1, sum(Object.values(old)));
+    // which products each customer buys, and everybody together
+    const mix = {};
+    const usual = {};
+    for (const d of net.demand) {
+      const share = old[d.customer] > 0 ? d.qty / old[d.customer] : 0;
+      (mix[d.customer] ||= {})[d.product] = ((mix[d.customer] || {})[d.product] || 0) + share;
+      usual[d.product] = (usual[d.product] || 0) + d.qty / whole;
+    }
+    const taken = new Set(net.nodes.map(n => n.id));
+    const wants = ordered(fresh);
+    const now = {};
+    const drops = {};
+    const is = {}; // customer of the file -> customer of the network
+    const added = [];
+    let known = 0;
+    for (const c of of(fresh, 'C')) {
+      const qty = (wants[c.id] || 0) / part;
+      const near = closest(customers, c);
+      const same = customers.find(n => n.id === c.id && M.straight(n, c) < 3 * NEAR);
+      let id = (same || (near && near.d <= NEAR && near.n) || {}).id;
+      if (id) known += qty;
+      else {
+        id = c.id;
+        for (let i = 2; taken.has(id); i++) id = `${c.id} ${i}`;
+        taken.add(id);
+        added.push(id);
+        mix[id] = usual;
+        out.nodes.push({ ...c, id });
+      }
+      is[c.id] = id;
+      now[id] = (now[id] || 0) + qty;
+      drops[id] = (drops[id] || 0) + (+c.orders_per_week || 0);
+    }
+    const total = sum(Object.values(now));
+    out.demand = Object.keys({ ...old, ...now }).flatMap(id =>
+      Object.entries(mix[id] || usual).map(([product, share]) => ({
+        customer: id,
+        product,
+        qty: Math.round((now[id] || 0) * share),
+      })),
+    );
+    for (const n of out.nodes)
+      if (n.type === 'C' && drops[n.id] && (n.orders_per_week || added.includes(n.id)))
+        n.orders_per_week = Math.round(drops[n.id] * 100) / 100;
+
+    // the warehouses goods left from are the ones that run today
+    const opened = [];
+    const closed = [];
+    const grown = [];
+    if (fresh.season && facts.span > 330) out.season = fresh.season;
+    if (leaves) {
+      const sites = of(net, 'W');
+      const place = {};
+      for (const f of fresh.facilities.filter(f => +f.existing)) {
+        const n = fresh.nodes.find(x => x.id === f.id);
+        const near = closest(sites, n);
+        if (near && near.d <= 60) place[f.id] = near.n.id;
+        else {
+          let id = f.id;
+          for (let i = 2; taken.has(id); i++) id = `${f.id} ${i}`;
+          taken.add(id);
+          place[f.id] = id;
+          out.nodes.push({ ...n, id });
+          out.facilities.push({ ...f, id, existing: 0 });
+        }
+      }
+      const running = new Set(Object.values(place));
+      for (const f of out.facilities) {
+        if (running.has(f.id) && !+f.existing) opened.push(f.id);
+        if (!running.has(f.id) && +f.existing) closed.push(f.id);
+        f.existing = running.has(f.id) ? 1 : 0;
+      }
+      out.current = (fresh.current || [])
+        .map(c => ({ customer: is[c.customer], site: place[c.site] }))
+        .filter(c => c.customer && c.site);
+      const seen = new Set();
+      out.current = out.current.filter(c => !seen.has(c.customer + '|' + c.site) && seen.add(c.customer + '|' + c.site)); // prettier-ignore
+      if (facts.paid)
+        out.paid = facts.paid.map(l => ({ ...l, from: place[l.from], to: is[l.to] })).filter(l => l.from && l.to);
+      // a site that shipped more than it was taken to hold does hold it
+      for (const f of out.facilities) {
+        const through = sum(fresh.facilities.filter(x => place[x.id] === f.id), x => (x.capacity * (facts.busy || 0.85)) / part); // prettier-ignore
+        if (!f.existing || through <= +f.capacity) continue;
+        const step = 10 ** Math.max(0, Math.floor(Math.log10(through)) - 1);
+        f.capacity = Math.ceil(through / step) * step;
+        grown.push(f.id);
+      }
+    }
+    return { net: out, share: total ? known / total : 0, added, opened, closed, covered: part, grown };
+  }
+
+  // How freight prices moved between two lists of { from, to, units, cost }: what the new shipments would have cost at
+  // the old prices of the same lanes. null if too few lanes are in both.
+  function dearer(before = [], after = []) {
+    const old = Object.fromEntries(before.filter(l => l.units > 0 && l.cost > 0).map(l => [`${l.from}|${l.to}`, l.cost / l.units])); // prettier-ignore
+    const both = after.filter(l => l.cost > 0 && old[`${l.from}|${l.to}`]);
+    const share =
+      sum(both, l => l.units) /
+      Math.max(
+        1e-9,
+        sum(after, l => l.units),
+      );
+    return share > 0.3 ? sum(both, l => l.cost) / sum(both, l => l.units * old[`${l.from}|${l.to}`]) : null;
+  }
+
+  // what is different in b: { total: [a, b], customers: [{ id, from, to }], sites: { opened, closed }, freight }
+  function compare(a, b) {
+    const [x, y] = [ordered(a), ordered(b)];
+    const customers = Object.keys({ ...x, ...y })
+      .map(id => ({ id, from: x[id] || 0, to: y[id] || 0 }))
+      .filter(c => Math.abs(c.to - c.from) >= 0.5)
+      .sort((p, q) => Math.abs(q.to - q.from) - Math.abs(p.to - p.from));
+    const runs = n => n.facilities.filter(f => +f.existing).map(f => f.id);
+    const [was, is] = [runs(a), runs(b)];
+    // how freight prices moved: the price of the same trip, on average over the ways of transport both have
+    const price = m => (+m.cost_per_trip || 0) + 800 * (+m.cost_per_km || 0) + 800 * (+m.cost_per_unit_km || 0) + (+m.cost_per_unit || 0); // prettier-ignore
+    const pairs = b.modes.map(m => [a.modes.find(o => o.id === m.id), m]).filter(([o, m]) => o && price(o) > 0 && price(m) > 0); // prettier-ignore
+    return {
+      total: [sum(Object.values(x)), sum(Object.values(y))],
+      customers,
+      added: customers.filter(c => !c.from).map(c => c.id),
+      gone: customers.filter(c => !c.to).map(c => c.id),
+      opened: is.filter(id => !was.includes(id)),
+      closed: was.filter(id => !is.includes(id)),
+      freight: pairs.length ? sum(pairs, ([o, m]) => price(m) / price(o)) / pairs.length : 1,
+    };
+  }
+
+  // a made-up next year to try it with: one half of the map grows, the other does not
+  function drift(net, random) {
+    const out = JSON.parse(JSON.stringify(net));
+    const at = Object.fromEntries(net.nodes.map(n => [n.id, n]));
+    const lons = net.demand.map(d => at[d.customer].lon);
+    const [west, east] = [Math.min(...lons), Math.max(...lons)];
+    const by = {};
+    for (const n of net.nodes)
+      if (n.type === 'C') {
+        const t = east > west ? (east - n.lon) / (east - west) : 0.5; // 1 in the west, 0 in the east
+        by[n.id] = (0.9 + 0.5 * t) * (0.94 + 0.12 * random());
+      }
+    for (const d of out.demand) d.qty = Math.round(d.qty * by[d.customer]);
+    return out;
+  }
+  return { merge, compare, dearer, drift, covered };
 })();
 
 // The way from a plan to real prices: a workbook that asks warehouse providers and carriers for quotes, and reading back
@@ -11262,6 +11548,7 @@ const STUDY = (() => {
     rates: ['from to mode carrier', 'cost_per_unit days'],
     sizes: ['site size', 'capacity fixed_cost open_cost handling_cost'],
     offers: ['site name', 'price fee once capacity'],
+    paid: ['from to', 'units cost'],
   };
   const NEEDED = ['nodes', 'facilities', 'demand', 'supply', 'products', 'modes'];
   const words = s => s.split(/\s+/).filter(Boolean);
@@ -12815,6 +13102,56 @@ const CHARTS = (() => {
     refocus();
   }
 
+  /* ---------------- how far things may move ---------------- */
+  // rows: { label, low, high, ends: [low, high] }: from and until how many percent nothing changes, and whether
+  // something does beyond that
+  function holds(root, rows, most = 50) {
+    const W = Math.max(240, root.clientWidth);
+    const [L, R, T] = [16, 16, 8];
+    const row = Math.min(64, Math.max(48, ((root.clientHeight || 170) - T - 22) / rows.length));
+    const H = T + rows.length * row + 22;
+    const x = v => L + ((W - L - R) * (v + most)) / (2 * most);
+    const sign = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v) + '%';
+    const text = r =>
+      `${r.label}: nothing changes from ${sign(r.low)} to ${sign(r.high)}${r.ends.every(Boolean) ? '' : r.ends[0] || r.ends[1] ? `, or further ${r.ends[0] ? 'up' : 'down'}` : ', or further'}`;
+    const refocus = draw(
+      root,
+      svg(
+        W,
+        H,
+        'How far volume and freight prices may move before other sites are better',
+        [-most, -most / 2, 0, most / 2, most]
+          .map(
+            v =>
+              `<line x1="${x(v)}" x2="${x(v)}" y1="${T}" y2="${H - 20}" stroke="${v ? GRID : INK}" ${v ? '' : 'stroke-opacity=".6"'}/><text x="${x(v)}" y="${H - 5}" text-anchor="${v === -most ? 'start' : v === most ? 'end' : 'middle'}"${v === -most ? ` dx="${-L + 2}"` : v === most ? ` dx="${R - 2}"` : ''}>${v ? sign(v) : 'now'}</text>`,
+          )
+          .join('') +
+          rows
+            .map((r, i) => {
+              const y = T + row * i;
+              const [a, b] = [x(r.low), x(r.high)];
+              const bar = y + row / 2 + 2;
+              // the numbers stand inside the bar's ends where there is room, and just outside where there is not
+              const inside = b - a > 110;
+              const end = (v, at, left) =>
+                `<text class="strong" x="${at + (left === inside ? 8 : -8)}" y="${bar + 4.5}" text-anchor="${left === inside ? 'start' : 'end'}"${inside ? ' style="fill:#fff"' : ''}>${sign(v)}</text>`;
+              return (
+                `<text class="strong" x="${L}" y="${y + 13}">${escape(r.label)}</text>` +
+                `<rect x="${L}" y="${bar - 9}" width="${W - L - R}" height="18" rx="4" fill="${GRID}"/>` +
+                `<rect x="${a}" y="${bar - 9}" width="${Math.max(3, b - a)}" height="18" rx="4" fill="${BLUE}"/>` +
+                `<line x1="${x(0)}" x2="${x(0)}" y1="${bar - 12}" y2="${bar + 12}" stroke="${INK}" stroke-width="2"/>` +
+                (r.low < 0 ? end(r.low, a, true) : '') +
+                (r.high > 0 ? end(r.high, b, false) : '') +
+                hot(i, text(r), 0, y, W, row)
+              );
+            })
+            .join(''),
+      ),
+    );
+    hover(root, i => escape(text(rows[i])));
+    refocus();
+  }
+
   /* ---------------- which assumption moves the cost most ---------------- */
   // rows: { label, low, high, note, tip }: change in cost when the assumption is lower and higher
   function tornado(root, rows, by) {
@@ -12947,6 +13284,7 @@ const CHARTS = (() => {
     tradeoff,
     breakEven,
     offer,
+    holds,
     ranges,
     tornado,
     changes,
@@ -14134,6 +14472,7 @@ const APP = (() => {
     if (kind === 'rounds') return ANALYSIS.rounds(scenario, plan, options.stops, (r, n, of) => post({ ...r, n, of }));
     if (kind === 'ways') return ANALYSIS.ways(scenario, plan);
     if (kind === 'offer') return ANALYSIS.offer(scenario, plan, options, post);
+    if (kind === 'hold') return ANALYSIS.hold(scenario, plan, options, post);
     if (kind === 'why') return ANALYSIS.why(scenario, plan, job.id, (r, n, of) => post({ ...r, n, of }));
     if (kind === 'simulate') return SIMULATE.many(scenario, plan, options.runs, (n, of) => post({ n, of }));
     throw new Error('Unknown job ' + kind);
@@ -16592,20 +16931,22 @@ APP.dashboard = (() => {
     invest: investment(p),
     keep: MODEL.keep(p),
   });
-  function savePlan() {
-    if (!ready()) return;
+  function savePlan(given = '') {
+    if (!ready()) return null;
     const events = [
       ...new Set(S.scenario.events.filter(e => e.on).map(e => APP.panels.EVENTS[e.kind].name.toLowerCase())),
     ];
     const name = `${S.saved.length + 1}. ${APP.panels.styleName()}${events.length ? ', ' + events.join(', ') : ''}`;
-    S.saved.push({
+    const plan = {
       id: 'p' + Date.now().toString(36),
-      name,
+      name: given || name,
       scenario: APP.clone(S.scenario),
       summary: summary(S.plan),
-    });
+    };
+    S.saved.push(plan);
     APP.keep();
-    show('plans');
+    if (!given) show('plans');
+    return plan;
   }
 
   /* ---------------- the sentence above the map ---------------- */
@@ -16694,7 +17035,7 @@ APP.dashboard = (() => {
     S.compare = e.target.value;
     render();
   });
-  $('#savePlan').addEventListener('click', savePlan);
+  $('#savePlan').addEventListener('click', () => savePlan());
   $('#grow').addEventListener('click', e => {
     const big = e.target.getAttribute('aria-pressed') !== 'true';
     e.target.setAttribute('aria-pressed', big);
@@ -16921,6 +17262,7 @@ APP.decision = (() => {
     all: ['All four together', 'The worst case of the ones above'],
   };
   const ASK = 'Ask for quotes';
+  const CHECK = 'Check that the plan still holds';
   // what has to happen, in order: [when, what, detail]
   function next(r) {
     const p = best(r);
@@ -16931,7 +17273,7 @@ APP.decision = (() => {
     const first = p.steps.find(s => s.moves.length);
     if (!first)
       return [
-        [month(0), 'Look again in a year', 'or as soon as freight, duties or demand change by more than a few percent'],
+        [month(12), CHECK, 'with the shipments of the year, or sooner if freight, duties or demand change a lot'],
       ];
     const closing = p.steps
       .flatMap(s => s.moves)
@@ -16976,6 +17318,7 @@ APP.decision = (() => {
           o.overlap ? `after ${count(o.overlap, 'month')} side by side` : 'as soon as the others have taken over',
         );
     }
+    add(3, CHECK, 'with the newest shipments, and every quarter from then on');
     return list.sort((a, b) => a[0] - b[0]).map(([at, ...what]) => [month(at), ...what]);
   }
 
@@ -17234,7 +17577,7 @@ APP.decision = (() => {
       el.innerHTML = `<ol class="agenda">${next(r)
         .map(
           ([when, what, more]) =>
-            `<li><span>${escape(when)}</span><div><b>${escape(what)}</b> ${escape(more)}${what === ASK ? ` ${quotes}` : ''}</div></li>`,
+            `<li><span>${escape(when)}</span><div><b>${escape(what)}</b> ${escape(more)}${what === ASK ? ` ${quotes}` : what === CHECK ? ' <button class="btn small" data-watch>When to look again</button>' : ''}</div></li>`,
         )
         .join('')}</ol>`;
     },
@@ -17248,6 +17591,7 @@ APP.decision = (() => {
     }
     if (b.dataset.memo !== undefined) APP.brief.open();
     if (b.dataset.finance !== undefined) excel();
+    if (b.dataset.watch !== undefined) return APP.questions.ask('hold');
     if (b.dataset.inbound !== undefined) return APP.data.again('inbound');
     if (b.dataset.ask !== undefined) APP.data.askForQuotes({ plan: best(ask().result).plan });
     if (b.dataset.allowRent !== undefined)
@@ -17480,6 +17824,206 @@ APP.offer = (() => {
   return { draw, show };
 })();
 
+// "Does the plan still hold?": an earlier plan against newer numbers, what changed in between, and how far volume and
+// freight prices may move until it is time to look again.
+APP.hold = (() => {
+  const { $, S, change, net, unit, short, ready } = APP;
+  const { escape, number, money, percent } = CHARTS;
+  const { count } = APP.dashboard;
+  let base = null; // id of the plan to hold against; null: the latest one made with other numbers
+  let last = '';
+  const FREIGHT = 'Freight prices';
+
+  const numbers = n => JSON.stringify([n.demand, n.modes, n.facilities.map(f => [f.id, +f.existing || 0])]);
+  // plans of this network: at least half of their sites are still on the map
+  const here = s => s.summary.open.filter(id => APP.facility(id)).length * 2 >= s.summary.open.length;
+  function earlier() {
+    const list = S.saved.filter(here);
+    if (base !== null) return list.find(s => s.id === base) || null;
+    const now = numbers(net());
+    return [...list].reverse().find(s => numbers(s.scenario.net) !== now) || null;
+  }
+  // the plan on screen, saved so that it can be held against later numbers; one that is saved already is used again
+  function remember() {
+    const now = JSON.stringify(S.scenario);
+    const same = S.saved.find(s => JSON.stringify(s.scenario) === now);
+    if (same) return same.id;
+    const day = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    return APP.dashboard.savePlan(`Plan of ${day}`).id;
+  }
+  // newer numbers for the network on screen, and straight on to what they change
+  function bring(fresh, what) {
+    base = ready() ? remember() : '';
+    change(what, s => (s.net = fresh), { panels: true });
+    APP.place.map.fit();
+    APP.questions.ask('hold');
+  }
+  const nextYear = () => bring(UPDATE.drift(net(), ANALYSIS.random(S.saved.length + 5).uniform), 'A made-up next year');
+
+  /* ---------------- the answer in words ---------------- */
+  const names = ids => escape(APP.list(ids));
+  const by = v => `${number(Math.abs(v))}%`;
+  // what another plan does that this one does not; sites that run today are kept or closed, the others opened or not
+  function moves(opens, closes, s = 's') {
+    const runs = id => +(APP.facility(id) || {}).existing;
+    const said = [
+      [`open${s}`, opens.filter(id => !runs(id))],
+      [`keep${s}`, opens.filter(runs)],
+      [`close${s}`, closes.filter(runs)],
+      [s ? 'does without' : 'do without', closes.filter(id => !runs(id))],
+    ]
+      .filter(([, ids]) => ids.length)
+      .map(([verb, ids]) => `${verb} ${names(ids)}`);
+    return said.length > 1 ? `${said.slice(0, -1).join(', ')} and ${said[said.length - 1]}` : said.join('');
+  }
+  function volume(a, b) {
+    const v = b / a - 1;
+    return Math.abs(v) < 0.005 ? 'the same volume' : `${percent(Math.abs(v))} ${v > 0 ? 'more' : 'less'} volume`;
+  }
+  function verdict(r, b) {
+    const { then, now } = r;
+    if (!then) return '';
+    const sites = `the sites of “${escape(b.name)}”`;
+    const opens = now.open.filter(id => !b.summary.open.includes(id));
+    const closes = b.summary.open.filter(id => !now.open.includes(id));
+    const better = moves(opens, closes);
+    const lead = `With ${volume(then.demand, now.served + now.unmet)}`;
+    const gain = then.extra > 1e3 ? `, and saves ${money(then.extra)} a year` : '';
+    if (!then.stay || (!then.holds && then.stay.unmet > now.unmet + 1))
+      return `<b>No, its sites are too full now.</b> ${lead}, ${then.stay ? `${number(then.stay.unmet - now.unmet)} ${escape(unit())} a year would not be delivered from ${sites}` : `${sites} cannot do the job`}. The best plan now ${better || 'runs them in another way'}.`;
+    if (!then.holds)
+      return `<b>No, it is time to change it.</b> ${lead}, keeping ${sites} costs ${money(then.extra)} a year more than the best plan now${better ? `, which ${better}` : ''}.`;
+    return `<b>Yes, the plan still holds.</b> ${lead}, ${sites} are still ${better && gain ? `within ${number(r.enough)}% of the best. Another plan ${better}${gain}: too little to act on yet` : 'the best ones'}.`;
+  }
+  // rows of the watch list: [when, what then]
+  function triggers(r) {
+    const out = [];
+    for (const row of r.rows)
+      for (const k of ['high', 'low']) {
+        const t = row[k].then;
+        if (!t) continue;
+        const what = row.label === FREIGHT ? 'Freight prices' : 'Volume';
+        const then = moves(t.opens, t.closes, '');
+        out.push([
+          `${what} ${k === 'high' ? 'up' : 'down'} ${by(t.to)}`,
+          `${then ? then[0].toUpperCase() + then.slice(1) : 'Look at it again'}${t.full ? ', the sites are full' : t.saves > 1e3 ? `, saves ${money(t.saves)} a year` : ''}`,
+        ]);
+      }
+    return out;
+  }
+  function watch(r) {
+    const at = (label, k) => (r.rows.find(x => x.label === label) || {})[k];
+    const say = (what, high, low) => {
+      const [h, l] = [high && high.then, low && low.then];
+      if (h && l) return `${what} is up ${by(h.to)} or down ${by(l.to)}`;
+      return h ? `${what} is up ${by(h.to)}` : l ? `${what} is down ${by(l.to)}` : '';
+    };
+    const vol = say('volume', at('Demand', 'high'), at('Demand', 'low'));
+    const fr = say('freight', at(FREIGHT, 'high'), at(FREIGHT, 'low'));
+    if (!vol && !fr)
+      return 'Volume and freight prices may each move by 50%, up or down, before other sites are worth it.';
+    return `Look at ${r.then && !r.then.holds ? 'the plan now on screen' : 'it'} again when ${[vol, fr].filter(Boolean).join(', or when ')}.`;
+  }
+
+  /* ---------------- what changed ---------------- */
+  function changed(r, b) {
+    const { then, now } = r;
+    const diff = UPDATE.compare(b.scenario.net, net());
+    const each = (cost, units) => `$${number(cost / Math.max(1, units), 2)}`;
+    const served = b.summary.served || b.summary.demand;
+    const line = (name, was, is, note = '') =>
+      `<tr><td>${name}</td><td class="num">${was}</td><td class="num">${is}</td><td class="num hint">${note}</td></tr>`;
+    const signed = v => `${v > 0 ? '+' : v < 0 ? '−' : ''}${percent(Math.abs(v))}`;
+    const big = (diff.total[1] || 1) * 0.002;
+    const movers = diff.customers.filter(c => c.from && c.to && Math.abs(c.to - c.from) > big);
+    const top = (list, n = 3) => list.slice(0, n).map(c => `${escape(short(c.id))} (${signed(c.to / c.from - 1)})`);
+    const told = [
+      ['Grew most', top(movers.filter(c => c.to > c.from))],
+      ['Shrank most', top(movers.filter(c => c.to < c.from))],
+      ['New', diff.added.slice(0, 4).map(id => escape(short(id)))],
+      ['Gone', diff.gone.slice(0, 4).map(id => escape(short(id)))],
+    ].filter(([, list]) => list.length);
+    const planned = new Set(b.summary.open);
+    const steps = [
+      ...diff.opened.map(id => `${escape(short(id))} opened${planned.has(id) ? ', as planned' : ', which was not planned'}`),
+      ...diff.closed.map(id => `${escape(short(id))} closed${planned.has(id) ? ', which was not planned' : ', as planned'}`),
+    ]; // prettier-ignore
+    const { stay } = then;
+    const full = stay && stay.unmet > now.unmet + 1; // what a lost sale costs would drown the comparison
+    return `<table><thead><tr><th></th><th class="num">Then</th><th class="num">Now</th><th></th></tr></thead><tbody>
+      ${line('Volume a year', number(diff.total[0]), number(diff.total[1]), signed(diff.total[1] / Math.max(1, diff.total[0]) - 1))}
+      ${Math.abs(diff.freight - 1) > 0.004 ? line(FREIGHT, '', '', signed(diff.freight - 1)) : ''}
+      ${full ? line('Not delivered, same sites', number(b.summary.unmet), number(stay.unmet)) : ''}
+      ${stay && !full ? line('Cost a year, same sites', money(then.cost), money(stay.cost), signed(stay.cost / then.cost - 1)) : ''}
+      ${stay && !full ? line(`Cost a ${escape(unit().replace(/s$/, ''))}`, each(then.cost, served), each(stay.cost, stay.served)) : ''}
+      ${line('Cost a year, best plan now', '', money(now.cost))}</tbody></table>
+      ${told.length || steps.length ? `<p class="hint">${[...told.map(([k, list]) => `${k}: ${list.join(', ')}`), ...steps].join('. ')}.</p>` : ''}`;
+  }
+
+  function draw(body) {
+    if (!ready())
+      return (body.innerHTML = '<p class="wait">This needs a plan with a source, a site and a customer.</p>');
+    const b = earlier();
+    const options = b
+      ? {
+          before: {
+            sites: b.summary.open,
+            cost: b.summary.cost,
+            demand: b.summary.demand,
+            scenario: { net: b.scenario.net, goals: b.scenario.goals, events: b.scenario.events },
+          },
+        }
+      : {};
+    const a = APP.ask('hold', { kind: 'hold', options }, { again: last !== (b ? b.id : '') });
+    last = b ? b.id : '';
+    const r = a.result;
+    const list = S.saved.filter(here);
+    const knobs = `<div class="knobs">${
+      list.length
+        ? `<label>Hold against <select data-hold-base><option value="">no earlier plan</option>${list
+            .map(s => `<option value="${escape(s.id)}"${b && s.id === b.id ? ' selected' : ''}>${escape(s.name)}</option>`)
+            .join('')}</select></label>`
+        : ''
+    }<button class="btn small${b ? '' : ' primary'}" data-hold="newer">Load newer shipments</button><button class="btn small" data-hold="next" title="Keeps this plan and gives you a next year with other volumes, to see how this works">Try a made-up next year</button></div>`; // prettier-ignore
+    if (!r || (b && !r.then))
+      return (body.innerHTML =
+        a.state === 'error'
+          ? `<p class="wait">This one stopped: ${escape(a.error)}</p>`
+          : `<p class="say"><b>${b ? `Holding “${escape(b.name)}” against the numbers of now…` : 'Moving volume and freight prices until the plan changes…'}</b></p>${knobs}`);
+    const done = a.state === 'done';
+    const all = triggers(r);
+    body.innerHTML = `<p class="say">${b ? verdict(r, b) : '<b>This is what to keep an eye on.</b>'} ${done ? watch(r) : 'Finding out when to look again…'}</p>${knobs}
+      <div class="finding right"><div class="plot stack"><h3>How far things may move before other sites are better</h3><div class="plot"></div></div>
+      <div class="facts">${b ? changed(r, b) : ''}
+      ${all.length ? `<table class="limits"><thead><tr><th>When</th><th>Then the best plan is to</th></tr></thead><tbody>${all.map(([when, what]) => `<tr><td>${when}</td><td>${what}</td></tr>`).join('')}</tbody></table>` : ''}
+      <p class="hint">“Better” means that other sites would save at least ${number(r.enough)}% a year, one-off costs included, or that these cannot serve everybody. Steps of 5 to 10%, up to 50%. ${b ? '' : 'Every quarter, load the newest shipments here to see whether the plan still holds.'}</p></div></div>`;
+    if (r.rows.length)
+      CHARTS.holds(
+        body.querySelector('.plot .plot'),
+        r.rows.map(row => ({
+          label: row.label === FREIGHT ? FREIGHT : 'Volume',
+          low: row.low.until,
+          high: row.high.until,
+          ends: [!!row.low.then, !!row.high.then],
+        })),
+      );
+  }
+
+  $('#dock').addEventListener('change', e => {
+    if (e.target.dataset.holdBase === undefined) return;
+    base = e.target.value;
+    APP.dashboard.render();
+  });
+  $('#dock').addEventListener('click', e => {
+    const b = e.target.closest('[data-hold]');
+    if (!b) return;
+    if (b.dataset.hold === 'newer') APP.data.open({ newer: true });
+    else nextYear();
+  });
+  APP.on('load', () => (base = null));
+  return { draw, bring };
+})();
+
 // Questions a network study has to answer. Each one is a button in plain words; the answer takes over the dashboard with
 // one sentence, the evidence, and what to do with it.
 APP.questions = (() => {
@@ -17494,6 +18038,7 @@ APP.questions = (() => {
       ['best', 'Which network is best?', 'Sites to open, close and keep'],
       ['decide', 'Is it worth doing?', 'Options, payback, the cost of waiting'],
       ['when', 'When should we make each move?', 'A yearly plan with growth and budget'],
+      ['hold', 'Does the plan still hold?', 'Newer numbers, and what to watch'],
     ],
     'The network': [
       ['count', 'How many sites do we need?', 'Cost of running one more or one fewer'],
@@ -17702,6 +18247,7 @@ APP.questions = (() => {
     /* ---- is it worth it ---- */
     decide: body => APP.decision.draw(body),
     offer: body => APP.offer.draw(body),
+    hold: body => APP.hold.draw(body),
 
     /* ---- when ---- */
     when(body) {
@@ -18687,7 +19233,8 @@ APP.data = (() => {
   const CHECK = UPLOAD_CHECK;
   const box = $('#data');
   let tab = 'shipments';
-  let settings = {}; // the choices from the start screen, for the network that comes in
+  let settings = {}; // the choices from the start screen, for the network that comes in; newer: it is about the one on screen
+  let anew = false; // newer shipments, but the person wants a new network from them
   let given = null; // the tables read so far, by name, and what came out of them
   let result = null;
   let ship = null; // a list of shipments: { table, options, made: what came out of it }
@@ -18795,6 +19342,7 @@ APP.data = (() => {
       ${row('warehouses', 'Warehouses', 'Rent, labor and overhead of the sites that run today')}</tbody></table>
       ${far.length ? `<p class="warn">That is far from typical. Check what one unit is and how many fill a truck.</p>` : ''}${b.before.unmet > 0.001 ? `<p class="warn">Today’s sites cannot carry ${percent(b.before.unmet, 1)} of the demand, so the figures are too low. Check their capacity.</p>` : ''}`;
   }
+  const day = t => new Date(t).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' }); // prettier-ignore
   // what was filled in because the data did not say
   const assumed = () => [...((ship && ship.made.assumed) || []), ...result.defaults];
   function report() {
@@ -18813,9 +19361,9 @@ APP.data = (() => {
         : '';
     if (!n)
       return `<div class="outcome bad"><h3>${R.errors.length === 1 ? 'One thing' : R.errors.length + ' things'} to fix</h3><p class="hint">${seen} ${ship ? 'Correct it here, or fix the file and drop it again.' : 'Fix the file and drop it again; tables that were fine are kept.'}</p>${issues(R.errors, 'issues')}${ship && ship.made.needsFrom ? `<div class="asks">${field('from', 'Which warehouses run today?', 'Cities, separated by semicolons. Every shipment is taken to come from the nearest one.', 'placeholder="Chicago, IL; Atlanta, GA"')}</div>` : ''}${ship && ship.made.facts.unplaced && ship.made.facts.unplaced.length ? `<div class="asks">${codes()}</div>` : ''}${columns(true)}${adjusted}</div>`;
+    if (result.newer && !anew) return renewed(result.newer, seen, adjusted);
     const of = type => n.nodes.filter(x => x.type === type).length;
     const f = ship && ship.made.facts;
-    const day = t => new Date(t).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' }); // prettier-ignore
     const facts = [
       ...(f ? [[number(f.used), `shipments${f.last ? `, ${day(f.first)} to ${day(f.last)}` : ''}`]] : []),
       [
@@ -18891,15 +19439,23 @@ APP.data = (() => {
   }
   function render() {
     box.innerHTML = `<div class="sheet-in">
-      <header><div><h2 class="big">Your own data</h2><p>Last year’s shipments are enough. Files are read in your browser and stay on your computer.</p></div><button class="x" data-close aria-label="Close">×</button></header>
-      <div class="steps">
-        <div><h3>A list of shipments</h3><p>As your transport or order system exports it: where from, where to, how much. Customers, today’s sites, seasons and freight prices come out of it.</p><div class="actions"><button class="btn" data-try>See it with an example</button><button class="btn" data-get="shipments">Get the example file</button></div></div>
-        <div><h3>Or the workbook</h3><p>Customers, sites and sources in three short tables, and every cost you know.</p><div class="actions"><button class="btn" data-get="blank">Empty, one example row each</button><button class="btn" data-get="map"${net().nodes.length ? '' : ' disabled'}>Filled with the map on screen</button></div></div>
+      <header><div><h2 class="big">${settings.newer ? 'Newer shipments' : 'Your own data'}</h2><p>${settings.newer ? 'See what changed since you made the plan, and whether it is still the right one.' : 'Last year’s shipments are enough.'} Files are read in your browser and stay on your computer.</p></div><button class="x" data-close aria-label="Close">×</button></header>
+      <div class="steps${settings.newer ? ' two' : ''}">
+        ${
+          settings.newer
+            ? `<div><h3>The latest list of shipments</h3><p>As your transport or order system exports it: where from, where to, how much, and what was paid. The last twelve months are best. A few months will do: they are scaled to a year, and the season is taken into account.</p></div>`
+            : `<div><h3>A list of shipments</h3><p>As your transport or order system exports it: where from, where to, how much. Customers, today’s sites, seasons and freight prices come out of it.</p><div class="actions"><button class="btn" data-try>See it with an example</button><button class="btn" data-get="shipments">Get the example file</button></div></div>
+        <div><h3>Or the workbook</h3><p>Customers, sites and sources in three short tables, and every cost you know.</p><div class="actions"><button class="btn" data-get="blank">Empty, one example row each</button><button class="btn" data-get="map"${net().nodes.length ? '' : ' disabled'}>Filled with the map on screen</button></div></div>`
+        }
         <label class="drop" id="drop"><input type="file" id="file" multiple accept=".xlsx,.csv,.tsv,.txt,.json" class="hidden-input"><b>Drop an Excel file or CSVs here</b><span>or click to choose. You can also copy cells in Excel and paste them here with Ctrl+V.</span></label>
       </div>
       <div id="outcome">${report()}</div>
-      <h3>What is needed</h3>${requirements()}
-      <footer><span class="hint">A saved study (.json) opens here as well.</span><button class="btn" data-get="project"${net().nodes.length ? '' : ' disabled'}>Save this study as a file</button></footer></div>`;
+      ${
+        settings.newer
+          ? ''
+          : `<h3>What is needed</h3>${requirements()}
+      <footer><span class="hint">A saved study (.json) opens here as well.</span><button class="btn" data-get="project"${net().nodes.length ? '' : ' disabled'}>Save this study as a file</button></footer>`
+      }</div>`;
     const c = box.querySelector('[data-preview]');
     if (c) NetworkMap.preview(c, APP.BASEMAP, result.net);
   }
@@ -18922,6 +19478,7 @@ APP.data = (() => {
 
   function startOver() {
     given = result = ship = null;
+    anew = false;
     bills = {};
     unit = 'pallets';
     perVehicle = 26;
@@ -18972,6 +19529,7 @@ APP.data = (() => {
       result.report.notes.unshift(...ship.made.report.notes);
     }
     const n = result.net;
+    if (n && ship) n.paid = ship.made.facts.paid;
     // pricing today takes a moment on very large networks, and there it is left out
     if (n && n.demand.length * n.facilities.length < 3e4) {
       result.books = BOOKS.fit(n, bills);
@@ -18981,7 +19539,60 @@ APP.data = (() => {
         if (Object.keys(paid).length) result.net.books = paid;
       }
     }
+    if (n && ship) result.newer = newer(n);
     show(stay);
+  }
+
+  /* ---------------- newer shipments for the network on screen ---------------- */
+  const sample = () => [...SAMPLES.list.map(s => s.name), 'Example distributor'].includes(net().name);
+  // the network on screen with the volumes of this file, or null if the file is about something else
+  function newer(fresh) {
+    if (!APP.ready() || (sample() && !settings.newer)) return null;
+    if (net().unit && fresh.unit !== net().unit) return { unit: true };
+    const { facts } = ship.made;
+    const m = UPDATE.merge(net(), fresh, facts, !!(fresh.current && fresh.current.length));
+    if (!settings.newer && m.share < 0.5) return null;
+    const by = UPDATE.dearer(net().paid, m.net.paid);
+    return by ? { ...m, net: BOOKS.dearer(m.net, { freight: by }), freight: by } : m;
+  }
+  // what the file says about the network on screen
+  function renewed(m, seen, adjusted) {
+    const f = ship.made.facts;
+    if (m.unit)
+      return `<div class="outcome bad"><h3>One thing to fix</h3>${issues([{ text: `The network on screen counts ${net().unit}, and this file counts ${unit}.`, fix: `Pick the column that holds ${net().unit} below, or start a new network with this file.` }], 'issues')}${columns(true)}
+        <div class="actions go"><span class="hint">${seen}</span><button class="btn" data-again>Start over</button><button class="btn" data-fresh>Start a new network with it</button></div></div>`;
+    const c = UPDATE.compare(net(), m.net);
+    const moved = c.total[1] / Math.max(1, c.total[0]) - 1;
+    const signed = v => `${v > 0 ? '+' : v < 0 ? '−' : ''}${percent(Math.abs(v))}`;
+    const tiles = [
+      [number(f.used), `shipments${f.last ? `, ${day(f.first)} to ${day(f.last)}` : ''}`],
+      [percent(m.share), 'of the volume to known customers'],
+      [signed(moved), `volume a year, now ${number(c.total[1])}`],
+      ...(m.freight ? [[signed(m.freight - 1), 'freight prices, on the same lanes']] : []),
+      ...(m.added.length ? [[number(m.added.length), m.added.length === 1 ? 'new customer' : 'new customers']] : []),
+    ];
+    const list = ids => escape(APP.list(ids));
+    const notes = [
+      Math.abs(m.covered - 1) > 0.02 && `The file covers a ${m.covered > 1 ? 'busy' : 'quiet'} part of the year (${percent(m.covered)} of an average month), which is taken into account.`, // prettier-ignore
+      m.opened.length &&
+        `${list(m.opened)} now ${m.opened.length > 1 ? 'ship, so they count' : 'ships, so it counts'} as running.`,
+      m.closed.length &&
+        `Nothing left from ${list(m.closed)}, so ${m.closed.length > 1 ? 'they count' : 'it counts'} as closed.`,
+      m.grown.length &&
+        `${list(m.grown)} shipped more than ${m.grown.length > 1 ? 'they were' : 'it was'} taken to hold, so the capacity goes up.`,
+    ].filter(Boolean);
+    return `<div class="outcome good"><h3>Newer shipments for ${escape(net().name || 'the network on screen')}</h3>
+      <div class="tiles">${tiles.map(([v, t]) => `<div class="tile"><span class="value">${v}</span><span class="sub">${t}</span></div>`).join('')}</div>
+      ${
+        m.share < 0.5
+          ? `<p class="warn">${m.share < 0.01 ? 'None' : `Only ${percent(m.share)}`} of this volume goes to customers you have. Is it the right file?</p>`
+          : Math.abs(moved) > 0.5
+            ? '<p class="warn">That is far from the volume before. Check that the file has every shipment, in the same unit.</p>'
+            : ''
+      }
+      <p>Your sites, costs and settings stay as they are, and the plan on screen is saved. Then you see what changed and whether that plan is still the right one.</p>
+      ${notes.length ? `<ul class="issues soft">${notes.map(t => `<li>${t}</li>`).join('')}</ul>` : ''}${ship.made.facts.unplaced.length ? `<div class="asks">${codes()}</div>` : ''}${columns()}${adjusted}
+      <div class="actions go"><span class="hint">${seen}</span><button class="btn" data-again>Start over</button><button class="btn${m.share < 0.5 ? ' primary' : ''}" data-fresh>Start a new network with it</button><button class="btn${m.share < 0.5 ? '' : ' primary large'}" data-renew>Does the plan still hold?</button></div></div>`;
   }
   function show(stay) {
     const at = box.scrollTop;
@@ -19027,6 +19638,14 @@ APP.data = (() => {
     }
     understand(name);
   }
+  // the warehouses of the network on screen, for a file that does not say where they are
+  const running = () =>
+    net()
+      .facilities.filter(f => +f.existing && APP.node(f.id))
+      .map(f => {
+        const n = APP.node(f.id);
+        return { name: f.id, lat: n.lat, lon: n.lon, nation: n.country };
+      });
   // a table that arrives again replaces the earlier one of the same kind
   function keepTable(name, table, file = '') {
     if (!table || !table.headers || !table.headers.some(h => String(h ?? '').trim())) return;
@@ -19035,7 +19654,7 @@ APP.data = (() => {
     if (is === 'duties' && table.rows.some(r => APP.node(r[table.headers[0]]))) is = 'rates';
     if (is === 'offers' || is === 'rates') table = signed(table, is, file);
     else if (SHIPMENTS.looks(table.headers)) {
-      ship = { table, options: {} };
+      ship = { table, options: settings.newer ? { sites: running() } : {} };
       bills = {};
       return;
     }
@@ -19106,6 +19725,14 @@ APP.data = (() => {
       const at = box.scrollTop;
       render();
       box.scrollTop = at;
+    }
+    if (b.dataset.fresh != null) {
+      anew = true;
+      render();
+    }
+    if (b.dataset.renew != null && result && result.newer) {
+      box.close();
+      APP.hold.bring(result.newer.net, 'Newer shipments');
     }
     if (get === 'blank') workbook('network-data.xlsx', TEMPLATE.blank());
     if (get === 'map') workbook('network-data.xlsx', TEMPLATE.sheets(net()));
@@ -20207,6 +20834,10 @@ APP.tour = (() => {
       out.push({ text: 'Is it worth doing?', run: () => APP.questions.ask('decide') });
     if (/\b(offers?|quotes?|rfq|bids?|3pl|outsourc\w*|provider)\b/.test(s))
       out.push({ text: 'Is this offer any good?', run: () => APP.questions.ask('offer') });
+    if (/\b(hold|holds|newer|update|updated|latest|next year|still|look again|changed)\b/.test(s)) {
+      out.push({ text: 'Does the plan still hold?', run: () => APP.questions.ask('hold') });
+      out.push({ text: 'Load newer shipments', run: () => APP.data.open({ newer: true }) });
+    }
     if (/^(rent|contract|3pl|outsource)\b/.test(s))
       out.push(goal('rent', 1, 'Let the plan rent contract space where it pays'));
     if (/\b(tariff|duty|duties)\b/.test(s)) {
@@ -20299,7 +20930,7 @@ APP.tour = (() => {
         run: () => APP.data.askForQuotes(),
       },
       { text: 'Export the business case', extra: 'Excel, for finance', run: APP.decision.excel },
-      { text: 'Save this plan', run: APP.dashboard.savePlan },
+      { text: 'Save this plan', run: () => APP.dashboard.savePlan() },
       { text: 'Use your own data', run: () => APP.data.open() },
       { text: 'Pick another network', run: APP.start.open },
     ];

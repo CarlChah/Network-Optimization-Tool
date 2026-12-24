@@ -38,6 +38,10 @@ The plan itself is also available as a workbook, down to every lane.
 
 ![Four quotes in one table: what each one saves and the most it may ask](docs/offer.jpg)
 
+**6. Keep it right.** A network plan is usually made once and then ages. Drop in the newest shipments, and the tool says whether the plan still holds: how volume, customers and freight prices on the same lanes have moved, which sites opened or closed since, and what sticking to the plan costs against the best one now. Three months are enough, since the season is taken into account. It also says when to look again, such as when volume grows by 20% or freight by 40%, and what to do then.
+
+![Newer shipments against the plan made before: it still holds, and when to look again](docs/hold.jpg)
+
 ![The first page of the decision brief, and two of the slides](docs/brief.jpg)
 
 New to it? Press **Show me around**. Nine short stops let you try each part on a sample network, and put everything back afterwards.
@@ -54,6 +58,7 @@ New to it? Press **Show me around**. Nine short stops let you try each part on a
 | When should we make each move? | A yearly plan with demand growth, inflation, investment and a limit on moves per year |
 | What do speed and carbon cost? | The price of each step towards faster or greener delivery |
 | Own, automate or rent? | How to run each site, and from what volume each way pays |
+| Does the plan still hold? | An earlier plan against newer shipments: what changed, what sticking to it costs, and how far volume and freight may move before other sites are better |
 | Is this offer any good? | Type in what a warehouse provider asks: take it or not, the most it may ask before the plan is better off without it, and several quotes next to each other. Works for a site you run today too |
 | Which orders share a truck? | The actual delivery rounds on the map, stop by stop, what they save, and the network planned with them |
 | Does it work day to day? | A live run with random orders, late trucks and stock. Take a warehouse down and watch |
@@ -141,6 +146,7 @@ npm test         # Node 20 or newer, no packages to install
 | `src/shipments.js`, `src/books.js` | A shipment file turned into a network, and the check against last year's bills |
 | `src/case.js` | The business case as a workbook with formulas |
 | `src/quotes.js` | The request for quotes, and reading the answers |
+| `src/update.js` | Newer shipments for a network that is already there, and what changed |
 | `src/template.js`, `src/validate.js`, `src/xlsx.js` | Your own data in tables: columns, checks, Excel and CSV |
 | `src/study.js` | Opening a saved study: rebuilt field by field, so a file from someone else can only bring text and numbers |
 | `src/map.js`, `src/charts.js` | The map and the charts |

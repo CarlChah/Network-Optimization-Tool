@@ -131,6 +131,7 @@ APP.decision = (() => {
     all: ['All four together', 'The worst case of the ones above'],
   };
   const ASK = 'Ask for quotes';
+  const CHECK = 'Check that the plan still holds';
   // what has to happen, in order: [when, what, detail]
   function next(r) {
     const p = best(r);
@@ -141,7 +142,7 @@ APP.decision = (() => {
     const first = p.steps.find(s => s.moves.length);
     if (!first)
       return [
-        [month(0), 'Look again in a year', 'or as soon as freight, duties or demand change by more than a few percent'],
+        [month(12), CHECK, 'with the shipments of the year, or sooner if freight, duties or demand change a lot'],
       ];
     const closing = p.steps
       .flatMap(s => s.moves)
@@ -186,6 +187,7 @@ APP.decision = (() => {
           o.overlap ? `after ${count(o.overlap, 'month')} side by side` : 'as soon as the others have taken over',
         );
     }
+    add(3, CHECK, 'with the newest shipments, and every quarter from then on');
     return list.sort((a, b) => a[0] - b[0]).map(([at, ...what]) => [month(at), ...what]);
   }
 
@@ -444,7 +446,7 @@ APP.decision = (() => {
       el.innerHTML = `<ol class="agenda">${next(r)
         .map(
           ([when, what, more]) =>
-            `<li><span>${escape(when)}</span><div><b>${escape(what)}</b> ${escape(more)}${what === ASK ? ` ${quotes}` : ''}</div></li>`,
+            `<li><span>${escape(when)}</span><div><b>${escape(what)}</b> ${escape(more)}${what === ASK ? ` ${quotes}` : what === CHECK ? ' <button class="btn small" data-watch>When to look again</button>' : ''}</div></li>`,
         )
         .join('')}</ol>`;
     },
@@ -458,6 +460,7 @@ APP.decision = (() => {
     }
     if (b.dataset.memo !== undefined) APP.brief.open();
     if (b.dataset.finance !== undefined) excel();
+    if (b.dataset.watch !== undefined) return APP.questions.ask('hold');
     if (b.dataset.inbound !== undefined) return APP.data.again('inbound');
     if (b.dataset.ask !== undefined) APP.data.askForQuotes({ plan: best(ask().result).plan });
     if (b.dataset.allowRent !== undefined)

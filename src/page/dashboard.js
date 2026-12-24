@@ -540,20 +540,22 @@ APP.dashboard = (() => {
     invest: investment(p),
     keep: MODEL.keep(p),
   });
-  function savePlan() {
-    if (!ready()) return;
+  function savePlan(given = '') {
+    if (!ready()) return null;
     const events = [
       ...new Set(S.scenario.events.filter(e => e.on).map(e => APP.panels.EVENTS[e.kind].name.toLowerCase())),
     ];
     const name = `${S.saved.length + 1}. ${APP.panels.styleName()}${events.length ? ', ' + events.join(', ') : ''}`;
-    S.saved.push({
+    const plan = {
       id: 'p' + Date.now().toString(36),
-      name,
+      name: given || name,
       scenario: APP.clone(S.scenario),
       summary: summary(S.plan),
-    });
+    };
+    S.saved.push(plan);
     APP.keep();
-    show('plans');
+    if (!given) show('plans');
+    return plan;
   }
 
   /* ---------------- the sentence above the map ---------------- */
@@ -642,7 +644,7 @@ APP.dashboard = (() => {
     S.compare = e.target.value;
     render();
   });
-  $('#savePlan').addEventListener('click', savePlan);
+  $('#savePlan').addEventListener('click', () => savePlan());
   $('#grow').addEventListener('click', e => {
     const big = e.target.getAttribute('aria-pressed') !== 'true';
     e.target.setAttribute('aria-pressed', big);

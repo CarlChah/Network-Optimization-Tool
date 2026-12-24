@@ -428,6 +428,79 @@ const ANALYSIS = (() => {
     return { base: base.cost, by, rows: rows.sort((a, b) => b.swing - a.swing) };
   }
 
+  /* ---------------- does the plan still hold? ---------------- */
+  const DRIFT = [5, 10, 15, 20, 30, 40, 50]; // %
+  const WATCH = [FACTORS[0], FACTORS[1]];
+  // "before" is an earlier plan, { sites, cost, demand, scenario }, held against what is true now. Then, for that plan if
+  // it holds and otherwise for the one on screen, how far volume and freight prices may move until other sites would save
+  // "enough" percent a year.
+  function hold(scenario, plan, { before = null, enough = 1 } = {}, each = () => {}) {
+    const known = new Set(scenario.net.facilities.map(f => f.id));
+    // the same places; how large each is and how it is run may follow the volume
+    const tied = sites => ({ sites: Object.fromEntries(sites.filter(id => known.has(id)).map(id => [id, null])) });
+    const brief = p => p.lanes && { cost: p.cost, steered: p.steered, open: p.open, unmet: p.unmet, served: p.served };
+    const broken = (stay, best) =>
+      !stay.lanes || stay.unmet > best.unmet + 1e-3 * best.demand || stay.steered - best.steered > (enough / 100) * best.steered; // prettier-ignore
+    const out = { rows: [], enough, now: brief(plan), then: null };
+    const rows = WATCH.length * 2;
+    if (before) {
+      const kept = tied(before.sites);
+      const stay = M.solve(scenario, { fixed: kept });
+      const { net, goals, events } = before.scenario;
+      // the same with the prices of then, to tell volume from prices
+      const old = M.solve({ ...scenario, goals, events, net: { ...scenario.net, modes: net.modes, rates: net.rates } }, { fixed: kept }); // prettier-ignore
+      out.then = {
+        cost: before.cost,
+        demand: before.demand,
+        lost: before.sites.filter(id => !known.has(id)),
+        stay: brief(stay),
+        old: brief(old),
+        holds: !broken(stay, plan),
+        extra: stay.lanes ? Math.max(0, stay.steered - plan.steered) : null,
+      };
+      each({ ...out, n: 0, of: rows });
+    }
+    const mine = tied(out.then && out.then.holds ? before.sites : plan.open);
+    const sites = Object.keys(mine.sites);
+    for (const [label, change] of WATCH) {
+      const side = sign => {
+        const seen = {};
+        const at = i => {
+          if (seen[i]) return seen[i];
+          const s = change(scenario, 1 + (sign * DRIFT[i]) / 100);
+          const best = M.solve(s, quick);
+          const stay = M.solve(s, { fixed: mine, rounds: 1 });
+          return (seen[i] = {
+            to: sign * DRIFT[i],
+            breaks: !!best.lanes && broken(stay, best),
+            full: !stay.lanes || stay.unmet > best.unmet + 1e-3 * best.demand,
+            opens: best.lanes ? best.open.filter(id => !sites.includes(id)) : [],
+            closes: best.lanes ? sites.filter(id => !best.open.includes(id)) : [],
+            saves: best.lanes && stay.lanes ? stay.steered - best.steered : null,
+          });
+        };
+        // the first step at which it breaks, by halving
+        let [low, high] = [0, DRIFT.length];
+        while (low < high) {
+          const mid = (low + high) >> 1;
+          if (at(mid).breaks) high = mid;
+          else low = mid + 1;
+        }
+        return { until: low ? sign * DRIFT[low - 1] : 0, then: low < DRIFT.length ? at(low) : null };
+      };
+      const row = { label, low: null, high: null };
+      out.rows.push(row);
+      for (const [k, sign] of [
+        ['high', 1],
+        ['low', -1],
+      ]) {
+        row[k] = side(sign);
+        each({ ...out, rows: out.rows.filter(r => r.high && r.low), n: out.rows.length * 2 - (k === 'high' ? 1 : 0), of: rows }); // prettier-ignore
+      }
+    }
+    return out;
+  }
+
   /* ---------------- what do speed and carbon cost? ---------------- */
   function frontier(scenario, kind, each) {
     const points = [];
@@ -856,6 +929,7 @@ const ANALYSIS = (() => {
     rounds,
     ways,
     offer,
+    hold,
     why,
     costToServe,
     random,

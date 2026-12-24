@@ -261,7 +261,10 @@ const SHIPMENTS = (() => {
   // options: map (field -> header, where the guess was corrected), from (cities, if the file does not say where
   //   shipments leave), inbound (places the goods come from), full (how full today's sites are, %), most (markets)
   // -> { report, map, unit, perVehicle, parcel, facts, assumed: [text], tables } with the tables of template.js
-  function read(table, { map: fixed = {}, from = '', where = {}, inbound = '', full = 85, most = 80, extra = 7 } = {}) {
+  function read(
+    table,
+    { map: fixed = {}, from = '', where = {}, inbound = '', full = 85, most = 80, extra = 7, sites: known = [] } = {},
+  ) {
     const R = CHECK.report('shipments');
     const map = { ...match(table.headers), ...fixed };
     for (const k of Object.keys(map)) if (!map[k]) delete map[k];
@@ -318,7 +321,10 @@ const SHIPMENTS = (() => {
         const told = names === FROM && Object.hasOwn(where, calledIn(row)) && String(where[calledIn(row)]).trim();
         let q = told ? WHERE.line(told) : { city, state, zip, country };
         let p = q.city || q.zip ? WHERE.find(q) : null;
-        if (!p && names === FROM) p = WHERE.warehouse(line);
+        // a warehouse the network on screen has already
+        const mine = names === FROM && !p && known.find(s => [line, named(line)].some(v => v.toLowerCase() === s.name.toLowerCase())); // prettier-ignore
+        if (mine) p = { ...mine, name: '' };
+        else if (!p && names === FROM) p = WHERE.warehouse(line);
         else if (!p && line) {
           q = { ...WHERE.line(line), ...(country && { country }), ...(state && { state }) };
           p = WHERE.find(q);
@@ -418,7 +424,8 @@ const SHIPMENTS = (() => {
       }
       if (Object.keys(nowhere).length)
         R.warn('origins', `Shipments from ${Object.keys(nowhere).slice(0, 4).map(n => `“${n || 'an empty cell'}”`).join(', ')} have no place on the map. They are taken for shipments of the nearest warehouse.`, 'Add the city or ZIP code of the origin.'); // prettier-ignore
-    } else
+    } else if (!asked.length && known.length) for (const s of known) homes.set(s.name, { ...s, units: 0 });
+    else
       for (const text of asked) {
         const p = WHERE.find(WHERE.line(text)) || WHERE.find({ city: text });
         if (p) homes.set(text, { ...p, units: 0, name: '', label: proper(WHERE.line(text).city) });
@@ -565,6 +572,21 @@ const SHIPMENTS = (() => {
     const priced = kept.filter(g => g.cost > 0);
     const paidShare = sum(priced, g => g.units) / Math.max(1e-9, volume);
     const bill = paidShare > 0.3 ? (sum(priced, g => g.cost) / paidShare) * yearly : 0;
+    // what a unit cost between a warehouse and a market, to tell later whether prices moved
+    const within = new Map(markets.flatMap(m => m.parts.map(p => [`${p.lat},${p.lon}`, m])));
+    const paid = new Map();
+    for (const g of priced) {
+      const [from, to] = [g.home.id, within.get(`${g.to.lat},${g.to.lon}`).name];
+      const id = `${from}|${to}`;
+      const l = paid.get(id) || paid.set(id, { from, to, units: 0, cost: 0 }).get(id);
+      l.units += g.units;
+      l.cost += g.cost;
+    }
+    facts.paid = [...paid.values()].map(l => ({
+      ...l,
+      units: Math.round(l.units * 10) / 10,
+      cost: Math.round(l.cost),
+    }));
     if (map.cost && !bill) R.warn('cost', 'Too few rows have a freight cost to go by, so typical rates are used.', '');
     const weighed = kind ? kept.filter(g => g.weight > 0) : [];
     const each = weighed.length > kept.length * 0.5 ? sum(weighed, g => g.weight) / sum(weighed, g => g.units) : 0;
@@ -584,6 +606,7 @@ const SHIPMENTS = (() => {
       spread: sum(markets, m => sum(m.parts, p => p.units * km(p, m))) / volume, // km from an address to its market
       origins: sites.length,
       candidates: fresh.map(c => c.name),
+      busy,
       bill,
       season: !!rows.months,
       guess,
