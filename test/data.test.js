@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const LOCAL = require('../src/local.js');
 const MODEL = require('../src/model.js');
 const SAMPLES = require('../src/samples.js');
 const TEMPLATE = require('../src/template.js');
@@ -59,7 +60,8 @@ test('names and a few numbers are enough, and what was filled in is listed', () 
   const { report, net, defaults } = read();
   assert.deepEqual(report.errors, []);
   assert.equal(net.nodes.find(n => n.id === 'Montréal, QC').country, 'CA');
-  assert.equal(net.facilities[0].fixed_cost, 350000 + 7 * 20000);
+  assert.equal(net.facilities[1].fixed_cost, 350000 + 7 * 15000);
+  assert.equal(net.facilities[1].handling_cost, 7);
   assert.ok(defaults.some(d => /Running cost: \$350,000 a year and \$7 per unit/.test(d)));
   assert.equal(MODEL.solve({ net }).unmet, 0);
 });
@@ -70,7 +72,22 @@ test('a building size may bring its own cost to handle a unit', () => {
   const same = MODEL.solve({ net: sizes('DC Memphis,With robots,30000,400000,0,') });
   assert.equal(cheap.sites['DC Memphis'].size, 'With robots');
   assert.equal(cheap.sites['DC Memphis'].labor, 1);
-  assert.equal(same.sites['DC Memphis'].labor, 7);
+  assert.equal(same.sites['DC Memphis'].labor, 6.64);
+});
+
+test('in the US a site costs what space and people cost there, and nowhere else is made up', () => {
+  const at = (site, more = '') => read({ sites: `site,capacity,runs_today\n${site},100000,yes${more}` });
+  const cost = site => at(site).net.facilities[0].fixed_cost;
+  assert.ok(cost('Memphis') < 0.7 * cost('Los Angeles'));
+  assert.equal(cost('Toronto'), cost('Lyon'));
+  assert.ok(at('Memphis', '\nRiverside,100000,no').defaults.some(d => /\$4\.13 in Memphis to \$12\.43 in Riverside a square/.test(d))); // prettier-ignore
+  const here = LOCAL.at({ lat: 35.15, lon: -90.05, country: 'US' });
+  assert.deepEqual([here.market, here.state], ['Memphis', 'TN']);
+  // away from every market the ones of the state count, and across a border nothing is known
+  const away = LOCAL.at({ lat: 31.99, lon: -102.08, country: 'US' });
+  assert.ok(!away.market && away.state === 'TX' && away.perFoot > 7 && away.perFoot < 11);
+  assert.equal(LOCAL.at({ lat: 43.65, lon: -79.38, country: 'CA' }), null);
+  assert.equal(LOCAL.running({ lat: 43.65, lon: -79.38, country: 'CA' }), 1);
 });
 
 test('default costs follow how many units fit on a truck', () => {

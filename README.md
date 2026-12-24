@@ -70,7 +70,7 @@ You can also type a change: `close Chicago`, `why not Memphis`, `demand +20% in 
 | Where it went: a city, a ZIP or postal code, or an address in one line | What the carrier charged, to set freight prices to yours |
 | How much: pallets, cartons, units, or the weight | The city of the warehouse, when its name does not say it |
 
-Customers, today's sites and how the year runs come out of the file. The tool adds places worth looking at for a new site, lists everything it assumed, and asks what a shipment file cannot say, such as where the goods come from. 120,000 rows are read in about a second.
+Customers, today's sites and how the year runs come out of the file. The tool adds the warehouse markets worth looking at for a new site, at the rents and wages of each place, lists everything it assumed, and asks what a shipment file cannot say, such as where the goods come from. 120,000 rows are read in about a second.
 
 **Then it checks itself against last year's bills.** It works out what today's network should cost and puts that next to what you paid for freight and for warehouses. Where the two differ, prices are set so that today's network costs what it really did, and every saving is measured from there.
 
@@ -103,6 +103,7 @@ It is one mixed-integer program that picks the sites, their size, how each one i
 - The live run is a separate day-by-day simulation with random orders and delays, so it checks the plan instead of repeating it. On the sample networks 90 to 96% of units arrive on time, with stock within 4% of what the plan expects.
 - Over several years, a site that is full rents space next door at 50% more per unit, and a new site takes six months to work. Both are planning assumptions, not measured values, and can be changed in Setup.
 - What you leave out of your own data gets a planning value, listed before you use it. Unless you say otherwise, a site costs $350,000 a year plus $7 per pallet of capacity to run and $400,000 plus $9 to open, and handling a pallet costs $7. Smaller units cost less in proportion. These are assumptions, not quotes, so put your own in before you sign anything.
+- In the US those running and handling costs follow the place, because space in Memphis costs a third of what it does in Miami. Rents are the asking rents of 83 warehouse markets in [Cushman & Wakefield's report for the second quarter of 2026](https://assets.cushmanwakefield.com/-/media/cw/marketbeat-pdfs/2026/q2/us-reports/national/q22026usindustrialmarketbeat.pdf), wages the median for hand movers by state from the [US Bureau of Labor Statistics](https://www.bls.gov/oes/), May 2025. Outside the US the average stands.
 - Distances are straight lines times 1.2, not road routes.
 - The sample networks are made up. Truck costs start from the American Transportation Research Institute's cost per mile, and emissions from the US EPA's SmartWay factors. All of it can be edited.
 - It suits networks of up to roughly 100 customers and 20 candidate sites.
@@ -133,5 +134,6 @@ npm test         # Node 20 or newer, no packages to install
 | `src/page/` | The page: start screen, guided tour, questions, controls, dashboards, tables, command line |
 | `src/samples.js` | The sample networks |
 | `src/cities.js`, `src/states.js`, `src/places.js` | The cities, states and ZIP codes the tool knows, and how an address is read |
+| `src/local.js`, `data/site-costs.json` | Warehouse rents by market and wages by state, with their sources |
 | `data/basemap.json` | Outlines from Natural Earth and the US Census Bureau (public domain), built by `scripts/make-basemap.js` |
 | `data/places.json` | US ZIP code areas from the US Census Bureau (public domain) and 5,000 cities from [GeoNames](https://www.geonames.org) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), built by `scripts/make-places.js` |

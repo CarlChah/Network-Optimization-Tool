@@ -170,7 +170,13 @@ APP.questions = (() => {
 
     /* ---- where ---- */
     where(body) {
-      const a = APP.ask('greenfield', { kind: 'greenfield', options: { cities: SAMPLES.CITIES } });
+      const a = APP.ask('greenfield', {
+        kind: 'greenfield',
+        options: {
+          cities: SAMPLES.CITIES.map(c => ({ ...c, local: LOCAL.running(c) })),
+          local: Object.fromEntries(APP.ofType('W').map(n => [n.id, LOCAL.running(n)])),
+        },
+      });
       if (a.state !== 'done') return (body.innerHTML = progress(a, 'Searching the whole map…'));
       const r = a.result;
       if (!r) return (body.innerHTML = '<p class="wait">Add customers and a source first.</p>');
@@ -200,7 +206,7 @@ APP.questions = (() => {
             : '',
         ),
         '',
-        `<table><thead><tr><th>Best spots</th><th class="num">Would carry</th><th></th><th>Full model</th><th></th></tr></thead><tbody>${rows.join('')}</tbody></table><p class="hint">Costs, capacity and handling of a new site follow your typical site, scaled to its volume. Dashed buildings on the map are suggestions.</p>`,
+        `<table><thead><tr><th>Best spots</th><th class="num">Would carry</th><th></th><th>Full model</th><th></th></tr></thead><tbody>${rows.join('')}</tbody></table><p class="hint">Costs and capacity of a new site follow your typical site, scaled to its volume and, in the US, to the rents and wages of the place. Dashed buildings on the map are suggestions.</p>`,
       );
       const best = r.byCount.reduce((x, y) => (y.cost < x.cost ? y : x));
       CHARTS.curve(

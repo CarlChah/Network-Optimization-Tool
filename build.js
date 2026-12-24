@@ -10,6 +10,7 @@ const PAGE = [
     'cities.js',
     'states.js',
     'places.js',
+    'local.js',
     'samples.js',
     'xlsx.js',
     'validate.js',
@@ -53,5 +54,6 @@ page = put(page, '/*@@ENGINE@@*/', code(ENGINE));
 page = put(page, '/*@@APP@@*/', code(PAGE));
 page = put(page, '/*@@BASEMAP@@*/ null', read('data/basemap.json').trim());
 page = put(page, '/*@@PLACES@@*/ null', read('data/places.json').trim());
+page = put(page, '/*@@SITECOSTS@@*/ null', read('data/site-costs.json').trim());
 fs.writeFileSync(path.join(__dirname, 'index.html'), page);
 console.log(`index.html: ${Math.round(page.length / 1024)} KB`);

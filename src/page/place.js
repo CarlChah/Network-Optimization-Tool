@@ -17,6 +17,11 @@ APP.place = (() => {
     const name = near.d < 90 ? near.c.name : near.d < 420 ? 'near ' + near.c.name : at;
     return { id: uniqueName({ W: 'DC ', S: 'Plant ', C: '' }[type] + name), city: near.d < 90 ? near.c : null };
   }
+  // a new site costs what the usual one costs, in the US at the rents and wages of its own place
+  const newCost = (sites, at) => {
+    const usual = middle(sites.map(f => +f.fixed_cost / LOCAL.running(node(f.id) || at)));
+    return usual ? Math.round((usual * LOCAL.running(at)) / 1000) * 1000 : undefined;
+  };
   function add(type, lat, lon) {
     const { id, city } = nameFor(type, lat, lon);
     const nearest = [...net().nodes].sort(
@@ -29,7 +34,7 @@ APP.place = (() => {
       if (type === 'W') {
         const sites = net.facilities;
         net.facilities.push(
-          SAMPLES.newSite(id, 0, middle(sites.map(f => +f.capacity)), middle(sites.map(f => +f.fixed_cost))),
+          SAMPLES.newSite(id, 0, middle(sites.map(f => +f.capacity)), newCost(sites, { lat, lon, country })),
         );
       }
       if (type === 'C') {
@@ -333,6 +338,14 @@ APP.place = (() => {
     `<div class="seg" role="group" aria-label="Status">${Object.entries(names)
       .map(([v, t]) => `<button data-mode="${v}" aria-pressed="${modeOf(id) === v}">${t}</button>`)
       .join('')}</div>`;
+  // what space and people cost around a site, to hold its running cost against
+  function going(n) {
+    const here = LOCAL.at(n);
+    if (!here) return '';
+    const off = v => `${v < 0.995 ? '−' : '+'}${percent(Math.abs(v - 1))}`;
+    const more = `Warehouse rent ${here.market ? 'here' : 'in the markets of this state'}: about $${number(here.perFoot, 2)} a square foot a year (Cushman & Wakefield, 2nd quarter 2026, asking rent). Wages in the state: $${number(here.perHour, 2)} an hour (US Bureau of Labor Statistics, May 2025, median for hand movers).`;
+    return `<p class="hint going" title="${escape(more)}">Rent ${off(here.rent)}, wages ${off(here.wage)} against the US</p>`;
+  }
   function renderInspector() {
     const box = $('#inspector');
     const id = S.selected;
@@ -356,7 +369,7 @@ APP.place = (() => {
         head +
         choice(id, { auto: 'Model decides', open: 'Keep open', closed: 'Close' }) +
         `<div class="grid2">${field('capacity', f.capacity, 'Capacity a year', 5000)}${field('fixed_cost', f.fixed_cost, 'Running cost a year ($)', 50000)}${oneOff}${field('handling_cost', f.handling_cost, 'Handling per unit ($)', 0.1)}
-        <label for="i-existing">Runs today</label><input type="checkbox" id="i-existing" data-field="existing" ${+f.existing ? 'checked' : ''}></div>` +
+        <label for="i-existing">Runs today</label><input type="checkbox" id="i-existing" data-field="existing" ${+f.existing ? 'checked' : ''}></div>${going(n)}` +
         foot(
           '<button class="btn small" data-do="why"></button><button class="btn small" data-do="outage">Take it down</button>',
         );

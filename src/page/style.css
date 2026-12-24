@@ -666,6 +666,13 @@ input[type='range']:hover::-webkit-slider-thumb {
   font-size: 12.5px;
   margin: 2px 0 9px;
 }
+.inspector .grid2 {
+  row-gap: 3px;
+}
+.inspector .going {
+  margin: 7px 0 0;
+  font-size: 12px;
+}
 .inspector .seg {
   display: flex;
   margin-bottom: 10px;

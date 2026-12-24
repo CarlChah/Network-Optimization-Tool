@@ -676,6 +676,13 @@ input[type='range']:hover::-webkit-slider-thumb {
   font-size: 12.5px;
   margin: 2px 0 9px;
 }
+.inspector .grid2 {
+  row-gap: 3px;
+}
+.inspector .going {
+  margin: 7px 0 0;
+  font-size: 12px;
+}
 .inspector .seg {
   display: flex;
   margin-bottom: 10px;
@@ -5062,8 +5069,9 @@ const ANALYSIS = (() => {
   /* ---------------- where could new sites go? ---------------- */
   // Starts from nothing but customers and sources: places n sites anywhere so that freight in and out is lowest, for
   // n = 1, 2, ... and keeps the n with the lowest total cost. Suggestions are then moved to a nearby city and offered to
-  // the full model as candidates, which decides whether they earn their place.
-  function greenfield(scenario, { most = 8, cities = [], restarts = 10 } = {}, each) {
+  // the full model as candidates, which decides whether they earn their place. "local" says how dear the place of each
+  // site is against the average, and so does the "local" of a city, so that a new site costs what its place costs.
+  function greenfield(scenario, { most = 8, cities = [], local = {}, restarts = 10 } = {}, each) {
     const D = M.prepare(scenario);
     const { net } = scenario;
     const N = D.N;
@@ -5093,7 +5101,7 @@ const ANALYSIS = (() => {
     const typical = facilities.length
       ? {
           capacity: middle(facilities.map(f => +f.capacity)),
-          fixed_cost: middle(facilities.map(f => +f.fixed_cost)),
+          fixed_cost: middle(facilities.map(f => +f.fixed_cost / (local[f.id] || 1))),
           open_cost: middle(facilities.map(f => +f.open_cost || 0).filter(Boolean)) || 0,
           handling_cost: middle(facilities.map(f => +f.handling_cost || 0)),
         }
@@ -5184,6 +5192,7 @@ const ANALYSIS = (() => {
       if (proposals.some(x => x.name === name)) continue;
       const by = Math.max(0.3, p.volume / 0.85 / typical.capacity);
       const round = (v, to) => Math.round(v / to) * to;
+      const yearly = typical.fixed_cost * by ** 0.7 * (at.local || 1);
       proposals.push({
         name,
         lat: at.lat,
@@ -5196,7 +5205,7 @@ const ANALYSIS = (() => {
         standing: standing ? standing.id : taken.has(name) ? 'DC ' + name : null,
         facility: {
           capacity: round(typical.capacity * by, 1000) || 1000,
-          fixed_cost: round(typical.fixed_cost * by ** 0.7, 10000) || Math.round(typical.fixed_cost * by ** 0.7),
+          fixed_cost: round(yearly, 10000) || Math.round(yearly),
           open_cost: round(typical.open_cost * by ** 0.7, 10000),
           close_cost: round(typical.open_cost * by ** 0.7 * 0.5, 10000),
           handling_cost: typical.handling_cost,
@@ -7033,6 +7042,64 @@ const PLACES = (() => {
   return { use, find, line, near, nation, region, count: () => ready().list.length };
 })();
 
+// What a warehouse costs in one place against the US average: rents by market and wages by state, from
+// data/site-costs.json. Outside the US nothing is known, and the average stands.
+const LOCAL = (() => {
+  const WHERE = typeof PLACES !== 'undefined' ? PLACES : require('./places.js');
+  const REACH = 100; // km around a market in which its rent is taken
+  let data = null;
+  let list = null;
+  const use = raw => {
+    data = raw;
+    list = null;
+  };
+  const km = (a, b) =>
+    Math.hypot(a.lat - b.lat, (a.lon - b.lon) * Math.cos((((a.lat + b.lat) / 2) * Math.PI) / 180)) * 111.2;
+  function markets() {
+    if (list || !data) return list || [];
+    list = data.rent.markets.map(row => {
+      const [name, city, rent, size] = row.split('|');
+      const { lat, lon, state } = WHERE.find(WHERE.line(city));
+      return { name, lat, lon, state, rent: +rent, size: +size };
+    });
+    return list;
+  }
+  const wages = () => Object.fromEntries(data.wage.states.split(';').map(x => x.split(' ')));
+  const average = values => values.reduce((a, b) => a + b, 0) / values.length;
+
+  // -> { rent, wage: 1.2 is a fifth above the US average, perFoot, perHour ($), market, state }, or null outside the US
+  function at({ lat, lon, country = 'US' }) {
+    if (!data || country !== 'US') return null;
+    const city = WHERE.near(lat, lon);
+    if (!city || city.nation !== 'US') return null;
+    const { state } = city;
+    const near = markets()
+      .map(m => ({ m, d: km(m, { lat, lon }) }))
+      .sort((a, b) => a.d - b.d)[0];
+    const market = near.d <= REACH ? near.m : null;
+    // away from the markets: what the ones in the same state ask on average
+    const same = markets().filter(m => m.state === state);
+    const perFoot = market ? market.rent : same.length ? average(same.map(m => m.rent)) : data.rent.us;
+    const perHour = +wages()[state] || data.wage.us;
+    return {
+      rent: perFoot / data.rent.us,
+      wage: perHour / data.wage.us,
+      perFoot,
+      perHour,
+      market: market ? market.name : '',
+      state,
+    };
+  }
+  // What running a typical building costs there against the average: of $350,000 for people and $7 a pallet for space,
+  // space is about 70% at the size of the usual site.
+  const SPACE = 0.7;
+  const running = place => {
+    const here = at(place);
+    return here ? SPACE * here.rent + (1 - SPACE) * here.wage : 1;
+  };
+  return { use, at, markets, running, km };
+})();
+
 // Starting networks, and what a new place starts with.
 // All figures are illustrative planning assumptions, not quotes. Every one of them can be edited in the tool.
 const SAMPLES = (() => {
@@ -8071,6 +8138,7 @@ const TEMPLATE = (() => {
   const CHECK = typeof UPLOAD_CHECK !== 'undefined' ? UPLOAD_CHECK : require('./validate.js');
   const STATES = typeof US_STATES !== 'undefined' ? US_STATES : require('./states.js');
   const WHERE = typeof PLACES !== 'undefined' ? PLACES : require('./places.js');
+  const HERE = typeof LOCAL !== 'undefined' ? LOCAL : require('./local.js');
   const DEFAULTS = typeof SAMPLES !== 'undefined' ? SAMPLES : require('./samples.js');
   const YEAR = (typeof MODEL !== 'undefined' ? MODEL : require('./model.js')).SEASON;
 
@@ -8169,10 +8237,18 @@ const TEMPLATE = (() => {
           0,
           'Rent, labor and overhead a year ($)',
           1200000,
-          '$350,000 and $7 per unit of capacity',
+          '$350,000 and $7 per unit of capacity, at the wages and rents of the place',
           ['fixed cost', 'annual cost'],
         ],
-        ['handling_cost', 'number', 0, 'Cost to handle one unit ($)', 7, '$7', ['variable cost', 'cost per unit']],
+        [
+          'handling_cost',
+          'number',
+          0,
+          'Cost to handle one unit ($)',
+          7,
+          '$7, at the wages of the place',
+          ['variable cost', 'cost per unit'],
+        ],
         [
           'opening_cost',
           'number',
@@ -8354,11 +8430,16 @@ const TEMPLATE = (() => {
       ],
     },
   };
-  // what a site costs where the file does not say: a part that comes with any building, and one that grows with its size
+  // What a site costs where the file does not say: a part that comes with any building, and one that grows with its
+  // size. In the US the first part of the yearly cost follows the wages of the place, the second its rents: $7 is about
+  // 0.7 square feet for every pallet a year, at the average rent.
   const COSTS = Object.fromEntries(
     Object.entries({ run: [350000, 7], open: [400000, 9], close: [200000, 5] }).map(([k, [base, each]]) => [
       k,
-      (capacity, scale) => Math.round(base + capacity * each * scale),
+      (capacity, scale, here = null) => {
+        const { wage, rent } = (k === 'run' && here) || { wage: 1, rent: 1 };
+        return Math.round(base * wage + capacity * each * scale * rent);
+      },
     ]),
   );
   const REQUIRED = Object.keys(TABLES).filter(t => TABLES[t].required);
@@ -8819,14 +8900,17 @@ const TEMPLATE = (() => {
 
     /* customers and sites */
     const demand = t.customers.map(r => ({ customer: r.customer, product: r.product || only, qty: r.demand }));
+    const local = Object.fromEntries(
+      t.sites.map(r => [r.site, known[r.site] && known[r.site].lat != null ? HERE.at(known[r.site]) : null]),
+    );
     const facilities = t.sites.map(r => ({
       id: r.site,
       capacity: r.capacity,
-      fixed_cost: r.running_cost ?? COSTS.run(r.capacity, scale),
+      fixed_cost: r.running_cost ?? COSTS.run(r.capacity, scale, local[r.site]),
       open_cost: r.opening_cost ?? (r.runs_today ? 0 : COSTS.open(r.capacity, scale)),
       close_cost: r.closing_cost ?? COSTS.close(r.capacity, scale),
       existing: r.runs_today ? 1 : 0,
-      handling_cost: r.handling_cost ?? cents(7),
+      handling_cost: r.handling_cost ?? +(7 * scale * (local[r.site] ? local[r.site].wage : 1)).toPrecision(3),
       ...(r.min_load ? { min_load: r.min_load } : {}),
       ...(r.products ? { products: r.products } : {}),
     }));
@@ -8839,6 +8923,19 @@ const TEMPLATE = (() => {
       ['closing_cost', `Closing a site: $200,000 and ${dollars(5)} per unit of capacity`],
     ])
       if (lacking(key)) defaults.push(text + some(lacking(key), t.sites.length));
+    // which places are dear and which are cheap, where that was used
+    const priced = t.sites.filter(r => local[r.site] && (r.running_cost == null || r.handling_cost == null));
+    if (priced.length) {
+      const by = (k, r) => local[r.site][k];
+      const say = (k, unit) => {
+        const list = [...priced].sort((a, b) => by(k, a) - by(k, b));
+        const ends = [...new Set([list[0], list[list.length - 1]])];
+        return `${ends.map(r => `$${by(k, r).toFixed(2)} in ${r.site.replace(/^DC /, '')}`).join(' to ')} ${unit}`;
+      };
+      defaults.push(
+        `Those are for the US average. Rents and wages follow the place: ${say('perFoot', 'a square foot')}, ${say('perHour', 'an hour')}`,
+      );
+    }
     if (!t.sites.some(r => r.runs_today)) defaults.push('No site runs today, so there is no “today” to compare with');
     const total = demand.reduce((s, d) => s + d.qty, 0);
     if (!(total > 0)) R.error('demand-zero', 'All demand is zero.', 'Enter units a year in the demand column.');
@@ -9023,6 +9120,7 @@ const SHIPMENTS = (() => {
   const CHECK = typeof UPLOAD_CHECK !== 'undefined' ? UPLOAD_CHECK : require('./validate.js');
   const METROS = typeof CITIES !== 'undefined' ? CITIES : require('./cities.js');
   const WHERE = typeof PLACES !== 'undefined' ? PLACES : require('./places.js');
+  const HERE = typeof LOCAL !== 'undefined' ? LOCAL : require('./local.js');
   const { norm, num, blank } = CHECK;
   const sum = (list, f = x => x) => list.reduce((t, x) => t + f(x), 0);
   const DAY = 864e5;
@@ -9234,7 +9332,8 @@ const SHIPMENTS = (() => {
   }
 
   // Places worth a look for a new warehouse: the cities that would shorten the way to all customers the most, one after
-  // the other, next to the sites that run today.
+  // the other, next to the sites that run today. In the US each stands for the cheapest large warehouse market within an
+  // hour or two: goods for New York are not stored in Brooklyn.
   function candidates(markets, today, count) {
     const nations = new Set(markets.map(m => m.nation));
     const cities = METROS.filter(c => c.pop >= 0.4 && nations.has(c.country) && !today.some(s => km(s, c) < 90));
@@ -9244,7 +9343,12 @@ const SHIPMENTS = (() => {
       const gain = c => sum(markets, (m, i) => m.units * Math.max(0, least[i] - km(c, m)));
       const best = cities.map(c => ({ c, gain: gain(c) })).sort((a, b) => b.gain - a.gain)[0];
       if (best.gain < sum(markets, (m, i) => m.units * least[i]) * 0.02) break;
-      out.push(best.c);
+      const cheaper = HERE.at(best.c)
+        ? HERE.markets()
+            .filter(m => m.size >= 75 && km(m, best.c) < 130 && !today.some(s => km(s, m) < 50))
+            .sort((a, b) => a.rent + km(a, best.c) / 50 - (b.rent + km(b, best.c) / 50))[0]
+        : null;
+      out.push(cheaper ? { ...best.c, name: cheaper.name, lat: cheaper.lat, lon: cheaper.lon } : best.c);
       cities.splice(cities.indexOf(best.c), 1);
       markets.forEach((m, i) => (least[i] = Math.min(least[i], km(best.c, m))));
       for (let i = cities.length - 1; i >= 0; i--) if (km(cities[i], best.c) < 150) cities.splice(i, 1);
@@ -12215,6 +12319,102 @@ const APP = (() => {
   "US-WY": "Cheyenne,4114,-10482;Casper,4287,-10631;Gillette,4429,-10550;Laramie,4131,-10559;Rock Springs,4159,-10920;Sheridan,4480,-10696"
  }
 });
+  LOCAL.use({
+ "about": "What a warehouse costs where, US only. rent: average asking rent for warehouse and distribution space, $ per square foot a year without taxes, insurance and upkeep, 2nd quarter of 2026 (preliminary), from the U.S. Industrial MarketBeat of Cushman & Wakefield; name, city it is placed at, rent, space in million square feet. The Pennsylvania I-81/I-78 corridor is placed at Harrisburg and at Allentown. wage: median hourly wage of laborers and hand movers of freight, stock and material (53-7062), May 2025, from the Occupational Employment and Wage Statistics of the US Bureau of Labor Statistics, by state.",
+ "rent": {
+  "us": 10.03,
+  "markets": [
+   "Atlanta|Atlanta, GA|7.31|782",
+   "Austin|Austin, TX|11.48|103",
+   "Baltimore|Baltimore, MD|10.97|169",
+   "Birmingham|Birmingham, AL|7.37|18",
+   "Boise|Boise, ID|10.25|59",
+   "Boston|Boston, MA|15.37|184",
+   "Buffalo|Buffalo, NY|7.25|116",
+   "Central Valley|Stockton, CA|8.33|176",
+   "Charleston|Charleston, SC|7.93|105",
+   "Charlotte|Charlotte, NC|8.60|319",
+   "Chicago|Chicago, IL|7.16|1312",
+   "Cincinnati|Cincinnati, OH|6.44|330",
+   "Cleveland|Cleveland, OH|5.59|531",
+   "Colorado Springs|Colorado Springs, CO|12.10|40",
+   "Columbia|Columbia, SC|5.17|107",
+   "Columbus|Columbus, OH|6.16|335",
+   "Dallas|Dallas, TX|8.99|1041",
+   "Denver|Denver, CO|8.82|278",
+   "Des Moines|Des Moines, IA|6.70|78",
+   "Detroit|Detroit, MI|6.62|506",
+   "El Paso|El Paso, TX|8.50|78",
+   "Fredericksburg|Fredericksburg, VA|10.71|21",
+   "Fort Lauderdale|Fort Lauderdale, FL|17.66|94",
+   "Grand Rapids|Grand Rapids, MI|6.37|156",
+   "Greensboro|Greensboro, NC|6.15|257",
+   "Greenville|Greenville, SC|5.84|258",
+   "Norfolk|Norfolk, VA|9.18|121",
+   "Hartford|Hartford, CT|7.54|96",
+   "Houston|Houston, TX|7.67|614",
+   "Indianapolis|Indianapolis, IN|6.15|357",
+   "Inland Empire|Ontario, CA|12.43|656",
+   "Jacksonville|Jacksonville, FL|7.92|123",
+   "Kansas City|Kansas City, MO|5.23|280",
+   "Lakeland|Lakeland, FL|8.60|75",
+   "Las Vegas|Las Vegas, NV|12.26|182",
+   "Long Island|Hempstead, NY|19.49|137",
+   "Los Angeles|Los Angeles, CA|15.88|801",
+   "Louisville|Louisville, KY|7.11|210",
+   "Madison|Madison, WI|6.83|90",
+   "Memphis|Memphis, TN|4.13|312",
+   "Miami|Miami, FL|15.56|183",
+   "Milwaukee|Milwaukee, WI|6.17|221",
+   "Minneapolis|Minneapolis, MN|7.88|361",
+   "Nashville|Nashville, TN|8.99|262",
+   "New Haven|New Haven, CT|8.08|48",
+   "Central New Jersey|Edison, NJ|15.72|386",
+   "Northern New Jersey|Newark, NJ|18.08|316",
+   "Northern Virginia|Manassas, VA|16.70|61",
+   "New York|Brooklyn, NY|28.12|140",
+   "Oakland|Oakland, CA|14.55|212",
+   "Omaha|Omaha, NE|7.57|115",
+   "Orange County|Anaheim, CA|18.21|256",
+   "Orlando|Orlando, FL|9.02|129",
+   "Palm Beach|West Palm Beach, FL|13.43|44",
+   "Harrisburg|Harrisburg, PA|9.15|466",
+   "Allentown|Allentown, PA|9.15|466",
+   "Philadelphia|Philadelphia, PA|12.97|219",
+   "Phoenix|Phoenix, AZ|12.45|450",
+   "Pittsburgh|Pittsburgh, PA|7.26|165",
+   "Portland|Portland, OR|10.53|235",
+   "Providence|Providence, RI|8.50|78",
+   "Eastside|Bellevue, WA|13.00|67",
+   "Raleigh|Raleigh, NC|10.29|121",
+   "Reno|Reno, NV|9.93|130",
+   "Richmond|Richmond, VA|8.19|120",
+   "Roanoke|Roanoke, VA|5.52|41",
+   "Rochester|Rochester, NY|7.25|88",
+   "Sacramento|Sacramento, CA|9.16|150",
+   "Salt Lake City|Salt Lake City, UT|10.20|164",
+   "San Antonio|San Antonio, TX|8.29|141",
+   "San Diego|San Diego, CA|15.47|164",
+   "North Bay|Santa Rosa, CA|15.91|33",
+   "San Francisco|San Mateo, CA|19.16|40",
+   "San Jose|San Jose, CA|18.02|88",
+   "Savannah|Savannah, GA|6.83|169",
+   "Seattle|Seattle, WA|12.08|270",
+   "Southern New Hampshire|Manchester, NH|12.51|57",
+   "St. Louis|St. Louis, MO|5.31|232",
+   "Clearwater|Clearwater, FL|12.15|37",
+   "Suburban Maryland|Rockville, MD|14.54|54",
+   "Syracuse|Syracuse, NY|6.46|47",
+   "Tampa|Tampa, FL|9.89|89",
+   "Tucson|Tucson, AZ|10.88|53",
+   "Tulsa|Tulsa, OK|7.64|85"
+  ]
+ },
+ "wage": {
+  "us": 19.35,
+  "states": "MN 22.25;WA 22.21;DC 21.99;ND 21.97;CO 21.81;MA 21.60;OR 21.52;CA 21.50;NY 21.46;WI 21.45;AK 21.40;AZ 21.29;HI 21.21;MT 21.08;CT 20.98;IA 20.91;NE 20.63;KY 20.56;ME 20.50;PA 20.43;UT 20.37;NH 20.25;RI 20.05;MD 20.00;IN 19.87;IL 19.50;KS 19.35;ID 19.18;NJ 19.01;OH 18.97;VT 18.94;VA 18.94;NV 18.92;MO 18.79;SD 18.74;MI 18.68;GA 18.50;WY 18.43;NC 18.38;FL 18.35;TN 18.35;TX 18.05;SC 18.04;DE 17.94;NM 17.90;OK 17.78;WV 17.79;AL 17.63;MS 17.50;AR 17.27;LA 16.99"
+ }
+});
   const STORE = 'network-optimization/v3';
   const $ = selector => document.querySelector(selector);
   const clone = x => structuredClone(x);
@@ -12729,6 +12929,11 @@ APP.place = (() => {
     const name = near.d < 90 ? near.c.name : near.d < 420 ? 'near ' + near.c.name : at;
     return { id: uniqueName({ W: 'DC ', S: 'Plant ', C: '' }[type] + name), city: near.d < 90 ? near.c : null };
   }
+  // a new site costs what the usual one costs, in the US at the rents and wages of its own place
+  const newCost = (sites, at) => {
+    const usual = middle(sites.map(f => +f.fixed_cost / LOCAL.running(node(f.id) || at)));
+    return usual ? Math.round((usual * LOCAL.running(at)) / 1000) * 1000 : undefined;
+  };
   function add(type, lat, lon) {
     const { id, city } = nameFor(type, lat, lon);
     const nearest = [...net().nodes].sort(
@@ -12741,7 +12946,7 @@ APP.place = (() => {
       if (type === 'W') {
         const sites = net.facilities;
         net.facilities.push(
-          SAMPLES.newSite(id, 0, middle(sites.map(f => +f.capacity)), middle(sites.map(f => +f.fixed_cost))),
+          SAMPLES.newSite(id, 0, middle(sites.map(f => +f.capacity)), newCost(sites, { lat, lon, country })),
         );
       }
       if (type === 'C') {
@@ -13045,6 +13250,14 @@ APP.place = (() => {
     `<div class="seg" role="group" aria-label="Status">${Object.entries(names)
       .map(([v, t]) => `<button data-mode="${v}" aria-pressed="${modeOf(id) === v}">${t}</button>`)
       .join('')}</div>`;
+  // what space and people cost around a site, to hold its running cost against
+  function going(n) {
+    const here = LOCAL.at(n);
+    if (!here) return '';
+    const off = v => `${v < 0.995 ? '−' : '+'}${percent(Math.abs(v - 1))}`;
+    const more = `Warehouse rent ${here.market ? 'here' : 'in the markets of this state'}: about $${number(here.perFoot, 2)} a square foot a year (Cushman & Wakefield, 2nd quarter 2026, asking rent). Wages in the state: $${number(here.perHour, 2)} an hour (US Bureau of Labor Statistics, May 2025, median for hand movers).`;
+    return `<p class="hint going" title="${escape(more)}">Rent ${off(here.rent)}, wages ${off(here.wage)} against the US</p>`;
+  }
   function renderInspector() {
     const box = $('#inspector');
     const id = S.selected;
@@ -13068,7 +13281,7 @@ APP.place = (() => {
         head +
         choice(id, { auto: 'Model decides', open: 'Keep open', closed: 'Close' }) +
         `<div class="grid2">${field('capacity', f.capacity, 'Capacity a year', 5000)}${field('fixed_cost', f.fixed_cost, 'Running cost a year ($)', 50000)}${oneOff}${field('handling_cost', f.handling_cost, 'Handling per unit ($)', 0.1)}
-        <label for="i-existing">Runs today</label><input type="checkbox" id="i-existing" data-field="existing" ${+f.existing ? 'checked' : ''}></div>` +
+        <label for="i-existing">Runs today</label><input type="checkbox" id="i-existing" data-field="existing" ${+f.existing ? 'checked' : ''}></div>${going(n)}` +
         foot(
           '<button class="btn small" data-do="why"></button><button class="btn small" data-do="outage">Take it down</button>',
         );
@@ -15556,7 +15769,13 @@ APP.questions = (() => {
 
     /* ---- where ---- */
     where(body) {
-      const a = APP.ask('greenfield', { kind: 'greenfield', options: { cities: SAMPLES.CITIES } });
+      const a = APP.ask('greenfield', {
+        kind: 'greenfield',
+        options: {
+          cities: SAMPLES.CITIES.map(c => ({ ...c, local: LOCAL.running(c) })),
+          local: Object.fromEntries(APP.ofType('W').map(n => [n.id, LOCAL.running(n)])),
+        },
+      });
       if (a.state !== 'done') return (body.innerHTML = progress(a, 'Searching the whole map…'));
       const r = a.result;
       if (!r) return (body.innerHTML = '<p class="wait">Add customers and a source first.</p>');
@@ -15586,7 +15805,7 @@ APP.questions = (() => {
             : '',
         ),
         '',
-        `<table><thead><tr><th>Best spots</th><th class="num">Would carry</th><th></th><th>Full model</th><th></th></tr></thead><tbody>${rows.join('')}</tbody></table><p class="hint">Costs, capacity and handling of a new site follow your typical site, scaled to its volume. Dashed buildings on the map are suggestions.</p>`,
+        `<table><thead><tr><th>Best spots</th><th class="num">Would carry</th><th></th><th>Full model</th><th></th></tr></thead><tbody>${rows.join('')}</tbody></table><p class="hint">Costs and capacity of a new site follow your typical site, scaled to its volume and, in the US, to the rents and wages of the place. Dashed buildings on the map are suggestions.</p>`,
       );
       const best = r.byCount.reduce((x, y) => (y.cost < x.cost ? y : x));
       CHARTS.curve(

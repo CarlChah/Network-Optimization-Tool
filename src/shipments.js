@@ -5,6 +5,7 @@ const SHIPMENTS = (() => {
   const CHECK = typeof UPLOAD_CHECK !== 'undefined' ? UPLOAD_CHECK : require('./validate.js');
   const METROS = typeof CITIES !== 'undefined' ? CITIES : require('./cities.js');
   const WHERE = typeof PLACES !== 'undefined' ? PLACES : require('./places.js');
+  const HERE = typeof LOCAL !== 'undefined' ? LOCAL : require('./local.js');
   const { norm, num, blank } = CHECK;
   const sum = (list, f = x => x) => list.reduce((t, x) => t + f(x), 0);
   const DAY = 864e5;
@@ -216,7 +217,8 @@ const SHIPMENTS = (() => {
   }
 
   // Places worth a look for a new warehouse: the cities that would shorten the way to all customers the most, one after
-  // the other, next to the sites that run today.
+  // the other, next to the sites that run today. In the US each stands for the cheapest large warehouse market within an
+  // hour or two: goods for New York are not stored in Brooklyn.
   function candidates(markets, today, count) {
     const nations = new Set(markets.map(m => m.nation));
     const cities = METROS.filter(c => c.pop >= 0.4 && nations.has(c.country) && !today.some(s => km(s, c) < 90));
@@ -226,7 +228,12 @@ const SHIPMENTS = (() => {
       const gain = c => sum(markets, (m, i) => m.units * Math.max(0, least[i] - km(c, m)));
       const best = cities.map(c => ({ c, gain: gain(c) })).sort((a, b) => b.gain - a.gain)[0];
       if (best.gain < sum(markets, (m, i) => m.units * least[i]) * 0.02) break;
-      out.push(best.c);
+      const cheaper = HERE.at(best.c)
+        ? HERE.markets()
+            .filter(m => m.size >= 75 && km(m, best.c) < 130 && !today.some(s => km(s, m) < 50))
+            .sort((a, b) => a.rent + km(a, best.c) / 50 - (b.rent + km(b, best.c) / 50))[0]
+        : null;
+      out.push(cheaper ? { ...best.c, name: cheaper.name, lat: cheaper.lat, lon: cheaper.lon } : best.c);
       cities.splice(cities.indexOf(best.c), 1);
       markets.forEach((m, i) => (least[i] = Math.min(least[i], km(best.c, m))));
       for (let i = cities.length - 1; i >= 0; i--) if (km(cities[i], best.c) < 150) cities.splice(i, 1);

@@ -4,6 +4,7 @@ const TEMPLATE = (() => {
   const CHECK = typeof UPLOAD_CHECK !== 'undefined' ? UPLOAD_CHECK : require('./validate.js');
   const STATES = typeof US_STATES !== 'undefined' ? US_STATES : require('./states.js');
   const WHERE = typeof PLACES !== 'undefined' ? PLACES : require('./places.js');
+  const HERE = typeof LOCAL !== 'undefined' ? LOCAL : require('./local.js');
   const DEFAULTS = typeof SAMPLES !== 'undefined' ? SAMPLES : require('./samples.js');
   const YEAR = (typeof MODEL !== 'undefined' ? MODEL : require('./model.js')).SEASON;
 
@@ -102,10 +103,18 @@ const TEMPLATE = (() => {
           0,
           'Rent, labor and overhead a year ($)',
           1200000,
-          '$350,000 and $7 per unit of capacity',
+          '$350,000 and $7 per unit of capacity, at the wages and rents of the place',
           ['fixed cost', 'annual cost'],
         ],
-        ['handling_cost', 'number', 0, 'Cost to handle one unit ($)', 7, '$7', ['variable cost', 'cost per unit']],
+        [
+          'handling_cost',
+          'number',
+          0,
+          'Cost to handle one unit ($)',
+          7,
+          '$7, at the wages of the place',
+          ['variable cost', 'cost per unit'],
+        ],
         [
           'opening_cost',
           'number',
@@ -287,11 +296,16 @@ const TEMPLATE = (() => {
       ],
     },
   };
-  // what a site costs where the file does not say: a part that comes with any building, and one that grows with its size
+  // What a site costs where the file does not say: a part that comes with any building, and one that grows with its
+  // size. In the US the first part of the yearly cost follows the wages of the place, the second its rents: $7 is about
+  // 0.7 square feet for every pallet a year, at the average rent.
   const COSTS = Object.fromEntries(
     Object.entries({ run: [350000, 7], open: [400000, 9], close: [200000, 5] }).map(([k, [base, each]]) => [
       k,
-      (capacity, scale) => Math.round(base + capacity * each * scale),
+      (capacity, scale, here = null) => {
+        const { wage, rent } = (k === 'run' && here) || { wage: 1, rent: 1 };
+        return Math.round(base * wage + capacity * each * scale * rent);
+      },
     ]),
   );
   const REQUIRED = Object.keys(TABLES).filter(t => TABLES[t].required);
@@ -752,14 +766,17 @@ const TEMPLATE = (() => {
 
     /* customers and sites */
     const demand = t.customers.map(r => ({ customer: r.customer, product: r.product || only, qty: r.demand }));
+    const local = Object.fromEntries(
+      t.sites.map(r => [r.site, known[r.site] && known[r.site].lat != null ? HERE.at(known[r.site]) : null]),
+    );
     const facilities = t.sites.map(r => ({
       id: r.site,
       capacity: r.capacity,
-      fixed_cost: r.running_cost ?? COSTS.run(r.capacity, scale),
+      fixed_cost: r.running_cost ?? COSTS.run(r.capacity, scale, local[r.site]),
       open_cost: r.opening_cost ?? (r.runs_today ? 0 : COSTS.open(r.capacity, scale)),
       close_cost: r.closing_cost ?? COSTS.close(r.capacity, scale),
       existing: r.runs_today ? 1 : 0,
-      handling_cost: r.handling_cost ?? cents(7),
+      handling_cost: r.handling_cost ?? +(7 * scale * (local[r.site] ? local[r.site].wage : 1)).toPrecision(3),
       ...(r.min_load ? { min_load: r.min_load } : {}),
       ...(r.products ? { products: r.products } : {}),
     }));
@@ -772,6 +789,19 @@ const TEMPLATE = (() => {
       ['closing_cost', `Closing a site: $200,000 and ${dollars(5)} per unit of capacity`],
     ])
       if (lacking(key)) defaults.push(text + some(lacking(key), t.sites.length));
+    // which places are dear and which are cheap, where that was used
+    const priced = t.sites.filter(r => local[r.site] && (r.running_cost == null || r.handling_cost == null));
+    if (priced.length) {
+      const by = (k, r) => local[r.site][k];
+      const say = (k, unit) => {
+        const list = [...priced].sort((a, b) => by(k, a) - by(k, b));
+        const ends = [...new Set([list[0], list[list.length - 1]])];
+        return `${ends.map(r => `$${by(k, r).toFixed(2)} in ${r.site.replace(/^DC /, '')}`).join(' to ')} ${unit}`;
+      };
+      defaults.push(
+        `Those are for the US average. Rents and wages follow the place: ${say('perFoot', 'a square foot')}, ${say('perHour', 'an hour')}`,
+      );
+    }
     if (!t.sites.some(r => r.runs_today)) defaults.push('No site runs today, so there is no “today” to compare with');
     const total = demand.reduce((s, d) => s + d.qty, 0);
     if (!(total > 0)) R.error('demand-zero', 'All demand is zero.', 'Enter units a year in the demand column.');

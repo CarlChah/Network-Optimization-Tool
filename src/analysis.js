@@ -33,8 +33,9 @@ const ANALYSIS = (() => {
   /* ---------------- where could new sites go? ---------------- */
   // Starts from nothing but customers and sources: places n sites anywhere so that freight in and out is lowest, for
   // n = 1, 2, ... and keeps the n with the lowest total cost. Suggestions are then moved to a nearby city and offered to
-  // the full model as candidates, which decides whether they earn their place.
-  function greenfield(scenario, { most = 8, cities = [], restarts = 10 } = {}, each) {
+  // the full model as candidates, which decides whether they earn their place. "local" says how dear the place of each
+  // site is against the average, and so does the "local" of a city, so that a new site costs what its place costs.
+  function greenfield(scenario, { most = 8, cities = [], local = {}, restarts = 10 } = {}, each) {
     const D = M.prepare(scenario);
     const { net } = scenario;
     const N = D.N;
@@ -64,7 +65,7 @@ const ANALYSIS = (() => {
     const typical = facilities.length
       ? {
           capacity: middle(facilities.map(f => +f.capacity)),
-          fixed_cost: middle(facilities.map(f => +f.fixed_cost)),
+          fixed_cost: middle(facilities.map(f => +f.fixed_cost / (local[f.id] || 1))),
           open_cost: middle(facilities.map(f => +f.open_cost || 0).filter(Boolean)) || 0,
           handling_cost: middle(facilities.map(f => +f.handling_cost || 0)),
         }
@@ -155,6 +156,7 @@ const ANALYSIS = (() => {
       if (proposals.some(x => x.name === name)) continue;
       const by = Math.max(0.3, p.volume / 0.85 / typical.capacity);
       const round = (v, to) => Math.round(v / to) * to;
+      const yearly = typical.fixed_cost * by ** 0.7 * (at.local || 1);
       proposals.push({
         name,
         lat: at.lat,
@@ -167,7 +169,7 @@ const ANALYSIS = (() => {
         standing: standing ? standing.id : taken.has(name) ? 'DC ' + name : null,
         facility: {
           capacity: round(typical.capacity * by, 1000) || 1000,
-          fixed_cost: round(typical.fixed_cost * by ** 0.7, 10000) || Math.round(typical.fixed_cost * by ** 0.7),
+          fixed_cost: round(yearly, 10000) || Math.round(yearly),
           open_cost: round(typical.open_cost * by ** 0.7, 10000),
           close_cost: round(typical.open_cost * by ** 0.7 * 0.5, 10000),
           handling_cost: typical.handling_cost,
