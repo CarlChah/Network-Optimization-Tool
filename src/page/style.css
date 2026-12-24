@@ -413,6 +413,7 @@ input[type='range']:hover::-webkit-slider-thumb {
   min-height: 0;
 }
 .answer {
+  overflow-wrap: anywhere;
   flex: none;
   padding: 10px 16px 9px;
   border-bottom: 1px solid var(--line);
@@ -1029,6 +1030,7 @@ input[type='range']:hover::-webkit-slider-thumb {
   align-self: flex-start;
 }
 .say {
+  overflow-wrap: anywhere;
   font-size: 14px;
   color: var(--ink-2);
   max-width: 1000px;

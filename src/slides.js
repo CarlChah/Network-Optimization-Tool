@@ -30,6 +30,15 @@ const SLIDES = (() => {
     return `<a:p><a:pPr algn="${align}"${bullet ? ' marL="171450" indent="-171450"' : ''}><a:spcBef><a:spcPts val="0"/></a:spcBef><a:spcAft><a:spcPts val="${after * 100}"/></a:spcAft>${bullet ? '<a:buFont typeface="Arial"/><a:buChar char="•"/>' : '<a:buNone/>'}</a:pPr>${inside.join('')}</a:p>`;
   };
 
+  // words that take at most so many lines in a column of this width: only a very long name is cut
+  function fit(words, wide, size, lines = 1, heavy = false) {
+    const room = lines > 1 ? wide * lines * 0.85 : wide;
+    if (PAPER.width(words, size, heavy) <= room) return words;
+    const letters = [...words];
+    while (letters.length && PAPER.width(letters.join('') + '…', size, heavy) > room) letters.pop();
+    return letters.join('').trimEnd() + '…';
+  }
+
   /* ---------------- one slide ---------------- */
   function slide(title, foot) {
     const shapes = [];
@@ -99,9 +108,9 @@ const SLIDES = (() => {
         if (m.t === 'clip') clip = { ...m, w: raw.w * by, h: raw.h * by };
         else if (m.t === 'end') clip = null;
         else if (m.t === 'text') {
-          const wide = m.s.length * m.size * 0.62 + 4;
+          const wide = m.said.length * m.size * 0.62 + 4;
           inside.push(
-            `<p:sp><p:nvSpPr>${next(m.s)}<p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm>${box(m.x, m.y - m.size * 0.95, wide, m.size * 1.25)}</a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0"><a:noAutofit/></a:bodyPr><a:lstStyle/>${paragraph([[m.s, { heavy: m.heavy, color: m.color.slice(1).toUpperCase() }]], { size: m.size })}</p:txBody></p:sp>`,
+            `<p:sp><p:nvSpPr>${next(m.said)}<p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm>${box(m.x, m.y - m.size * 0.95, wide, m.size * 1.25)}</a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0"><a:noAutofit/></a:bodyPr><a:lstStyle/>${paragraph([[m.said, { heavy: m.heavy, color: m.color.slice(1).toUpperCase() }]], { size: m.size })}</p:txBody></p:sp>`,
           );
         } else {
           const d = clip ? cut(m.d, clip, !!m.fill) : m.d;
@@ -182,7 +191,7 @@ const SLIDES = (() => {
     const list = [];
     const add = title => (list.push(slide(title, foot)), list[list.length - 1]);
 
-    let s = add(D.title);
+    let s = add(fit(D.title, WIDE, 21, 3, true));
     s.text('Why', LEFT, 118, WIDE, 60, [paragraph([D.problem, D.text].filter(Boolean).join(' '), { size: 15, color: '2C3138' })]); // prettier-ignore
     D.figures.forEach(([value, label], i) =>
       s.text(`Figure ${i + 1}`, LEFT, 196 + i * 74, 250, 62, [
@@ -225,7 +234,7 @@ const SLIDES = (() => {
         LEFT,
         108,
         [['Against changing nothing', 340], ['One-off', 100, 'r'], ['Pays back', 110, 'r'], [`Worth over ${D.years} years`, 140, 'r'], [`Cost in year ${D.years}`, 110, 'r'], ['On time', 72, 'r']], // prettier-ignore
-        D.options.map(o => ({ strong: o.mine, cells: [o.name + (o.note ? `, ${o.note}` : ''), o.invest, o.pays, o.value, o.cost, o.fast] })), // prettier-ignore
+        D.options.map(o => ({ strong: o.mine, cells: [fit(o.name + (o.note ? `, ${o.note}` : ''), 330, 13, 1, o.mine), o.invest, o.pays, o.value, o.cost, o.fast] })), // prettier-ignore
         { size: 13, high: 25 },
       );
       let top = 108 + 25 * (D.options.length + 1) + 14;
@@ -263,7 +272,7 @@ const SLIDES = (() => {
             ['A week costs', 110, 'r'],
             ['Cannot be served', 130, 'r'],
           ],
-          d.knock.rows.slice(0, 6).map(r => ({ cells: [r.id.replace(/^(DC|Source|Market) /, ''), money(r.week), r.lost > 0.005 ? [percent(r.lost), { color: BAD }] : ['nothing', { color: SOFT }]] })), // prettier-ignore
+          d.knock.rows.slice(0, 6).map(r => ({ cells: [fit(NetworkMap.short(r.id), 170, 13), money(r.week), r.lost > 0.005 ? [percent(r.lost), { color: BAD }] : ['nothing', { color: SOFT }]] })), // prettier-ignore
         );
       const f = d.futures && d.futures[0];
       const old = f && d.futures.find(x => x.name === 'Today' && x !== f);
@@ -294,7 +303,7 @@ const SLIDES = (() => {
             ['What', 300],
             ['', 462],
           ],
-          D.agenda.slice(i, i + each).map(([when, what, more]) => ({ cells: [[when, { color: SOFT }], [what, { heavy: true }], more] })), // prettier-ignore
+          D.agenda.slice(i, i + each).map(([when, what, more]) => ({ cells: [[when, { color: SOFT }], [fit(what, 290, 13, 2, true), { heavy: true }], fit(more, 450, 13, 2)] })), // prettier-ignore
           { size: 13, high: Math.min(36, 372 / (each + 1)) },
         );
       }
@@ -330,7 +339,7 @@ const SLIDES = (() => {
     const ends = lines.map(l => ({ l, y: Y(l.values[months]) })).sort((a, b) => a.y - b.y);
     for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 15);
     for (const { l, y } of ends)
-      s.text(l.name, X(months) + 8, y - 7, W - LEFT - X(months) - 8, 14, [paragraph(l.name, { size: 11, heavy: l.mine, color: l.mine ? INK : SOFT })]); // prettier-ignore
+      s.text(l.name, X(months) + 8, y - 7, W - LEFT - X(months) - 8, 14, [paragraph(fit(l.name, W - LEFT - X(months) - 10, 11, 1, l.mine), { size: 11, heavy: l.mine, color: l.mine ? INK : SOFT })]); // prettier-ignore
   }
 
   /* ---------------- as a file ---------------- */

@@ -1,7 +1,8 @@
 // The decision brief: printed pages with what to do, what it is worth, how to do it and what could go wrong.
 // It gets finished numbers and only lays them out, so the same pages serve the screen and the PDF.
 const BRIEF = (() => {
-  const { money, number, percent, short } = CHARTS;
+  const { money, number, percent } = CHARTS;
+  const short = id => NetworkMap.short(id);
   const INK = '#15181d';
   const SOFT = '#5d636d';
   const RULE = '#d5d9df';

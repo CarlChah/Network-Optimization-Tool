@@ -174,8 +174,8 @@ const SHIPMENTS = (() => {
   };
   const tidy = s =>
     String(s ?? '')
-      .trim()
-      .replace(/\s+/g, ' ');
+      .replace(/[\s\p{Cc}]+/gu, ' ')
+      .trim();
   const proper = s => (s === s.toUpperCase() ? s.toLowerCase().replace(/(^|[\s-])\p{L}/gu, c => c.toUpperCase()) : s);
 
   // the name of a warehouse: “RENO DC” is easier to read as “Reno DC”, but “ATL1” is a code

@@ -52,6 +52,7 @@ const PAPER = (() => {
         x: align === 'right' ? x - w : align === 'center' ? x - w / 2 : x,
         y,
         s: t,
+        said: String(s), // as it was given, for files that can write any letter
         size,
         heavy,
         color,

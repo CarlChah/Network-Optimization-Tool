@@ -168,3 +168,20 @@ test('the slides are a sound file: all parts are there, well formed, and say wha
     assert.equal(book.Sheet1.rows.length, years);
   }
 });
+
+test('names are written as they were given, on paper and on slides', async () => {
+  const { data } = brief({}, { decision: decision(5, 6) });
+  const name = data.plan.open[0];
+  const other = 'DC Smith & Søns <東京>';
+  // the same plan with one site called something else
+  const renamed = JSON.parse(JSON.stringify(data).replaceAll(JSON.stringify(name), JSON.stringify(other)));
+  const drawn = PAPER.page(600, 400);
+  BRIEF.map(drawn, { ...data, ...renamed }, 0, 0, 600, 400);
+  const label = drawn.marks.find(m => m.said && m.said.startsWith('Smith'));
+  assert.equal(label.said, 'Smith & Søns <東京>');
+  assert.equal(label.s, 'Smith & Søns <??>'); // the letters every PDF reader has
+  const file = SLIDES.file({ ...renamed, map: (page, ...at) => BRIEF.map(page, { ...data, ...renamed }, ...at) });
+  const parts = await XLSX.unzip(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength));
+  const first = new TextDecoder().decode(parts['ppt/slides/slide1.xml'].data);
+  assert.ok(first.includes('<a:t>Smith &amp; Søns &lt;東京&gt;</a:t>'));
+});

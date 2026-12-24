@@ -583,7 +583,8 @@ const TEMPLATE = (() => {
           if (must) note('empty', key, i + 2);
           continue;
         }
-        if (type === 'text') o[key] = String(raw).trim();
+        if (type === 'text')
+          o[key] = String(raw).replace(key === 'zones' ? /[^\P{Cc}\n]+/gu : /\p{Cc}+/gu, ' ').trim(); // prettier-ignore
         else if (type === 'yes') {
           const v = plain(raw);
           if (/^(yes|y|true|1|x|open|existing|active|current|today|ja|oui|si)$/.test(v)) o[key] = 1;
