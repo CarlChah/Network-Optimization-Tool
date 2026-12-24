@@ -18419,15 +18419,10 @@ APP.decision = (() => {
         `No change pays for itself within ${years} years at the pace you set.`,
       ];
     const gains = aims(r);
-    const late = hurry(r);
-    const alone =
-      late && late.more > -p.value * 0.25
-        ? ` The limit of ${count(r.options.pace, 'move')} a year alone costs ${money(late.more)}.`
-        : '';
     if (p.value < 0)
       return [
         `${moves(p)}.`,
-        `It takes ${money(p.invest)} and costs ${money(-p.value)} more than changing nothing over ${years} years in today’s money.${gains ? ` For that, ${gains}. It pays if that is worth ${CHARTS.price(each(r), each(r) < 10 ? 2 : 0)} on every one of the ${unit()} you deliver.` : ''}${alone}`,
+        `It takes ${money(p.invest)} and costs ${money(-p.value)} more than changing nothing over ${years} years in today’s money.${gains ? ` For that, ${gains}. It pays if that is worth ${CHARTS.price(each(r), each(r) < 10 ? 2 : 0)} on every one of the ${unit()} you deliver.` : ''}${alone(r)}`,
       ];
     const more = aims(r, { fast: false });
     return [
@@ -18800,12 +18795,19 @@ APP.decision = (() => {
     const [first, last] = r.way && r.way[0] && quickest && p.id !== 'stay' ? [share(r.way[0]), share(p.plan)] : [0, 0];
     const meanwhile =
       +S.scenario.goals.fastShare > 0 && first - last > 0.02
-        ? ` Until the new sites run, ${percent(first)} of the volume goes by ${quickest.id} to keep the promise; later it is ${percent(last)}.`
+        ? ` At first ${percent(first)} of the volume goes by ${quickest.id} to keep the promise; once all new sites run, ${percent(last)}.`
         : '';
     return {
       more,
       text: `The limit of ${count(pace, 'move')} a year costs ${money(more)}: ${all}, if your people can handle that.${meanwhile}`,
     };
+  }
+  // the same in one sentence, for a plan that costs money largely because of that limit
+  function alone(r) {
+    const late = best(r).value < 0 && hurry(r);
+    return late && late.more > -best(r).value * 0.25
+      ? ` The limit of ${count(r.options.pace, 'move')} a year alone costs ${money(late.more)}.`
+      : '';
   }
   // contract space in the same places, where that is as good for much less money up front
   function renting(r) {
@@ -18986,6 +18988,7 @@ APP.decision = (() => {
     unpriced,
     guessed,
     goods,
+    alone,
     forBrief,
     name,
     best,
@@ -22092,11 +22095,12 @@ APP.present = (() => {
         text: [
           `${money(p.invest)} spent${p.payback == null ? '' : p.payback ? `, back after ${count(p.payback, 'month')}` : ''}.`, // prettier-ignore
           Math.abs(p.end.fast - end.fast) > 0.005 && `${percent(p.end.fast)} of demand arrives ${inTime()}, against ${percent(end.fast)} if nothing changes.`, // prettier-ignore
+          D.alone(r).trim(),
         ]
           .filter(Boolean)
           .join(' '),
         plan: r.way[r.way.length - 1],
-        draw: el => CHARTS.cash(el, [{ name: 'Better off', values: p.cash, strong: true, back: p.payback }], { start: D.later(0) }), // prettier-ignore
+        draw: el => CHARTS.cash(el, [{ name: p.value >= 0 ? 'Better off' : 'Against today', values: p.cash, strong: true, back: p.payback }], { start: D.later(0) }), // prettier-ignore
       });
     if (r.wrong && p.value > 0) {
       const bad = r.wrong.filter(w => w.value < 0);

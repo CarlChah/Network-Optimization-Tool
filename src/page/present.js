@@ -106,11 +106,12 @@ APP.present = (() => {
         text: [
           `${money(p.invest)} spent${p.payback == null ? '' : p.payback ? `, back after ${count(p.payback, 'month')}` : ''}.`, // prettier-ignore
           Math.abs(p.end.fast - end.fast) > 0.005 && `${percent(p.end.fast)} of demand arrives ${inTime()}, against ${percent(end.fast)} if nothing changes.`, // prettier-ignore
+          D.alone(r).trim(),
         ]
           .filter(Boolean)
           .join(' '),
         plan: r.way[r.way.length - 1],
-        draw: el => CHARTS.cash(el, [{ name: 'Better off', values: p.cash, strong: true, back: p.payback }], { start: D.later(0) }), // prettier-ignore
+        draw: el => CHARTS.cash(el, [{ name: p.value >= 0 ? 'Better off' : 'Against today', values: p.cash, strong: true, back: p.payback }], { start: D.later(0) }), // prettier-ignore
       });
     if (r.wrong && p.value > 0) {
       const bad = r.wrong.filter(w => w.value < 0);
