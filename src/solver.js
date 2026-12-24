@@ -21,8 +21,11 @@ const NET_MILP = (() => {
       this.int = [];
       this.names = [];
       this.rows = [];
+      this.row = []; // the row a variable was seen in last, and its place there
+      this.place = [];
       this.sense = 'min';
       this.objConst = 0;
+      this.count = 0;
     }
     addVar(o = {}) {
       const j = this.n++;
@@ -30,23 +33,36 @@ const NET_MILP = (() => {
       this.ub.push(o.ub ?? (o.bin ? 1 : INF));
       this.c.push(o.obj || 0);
       this.int.push(!!(o.int || o.bin));
-      this.names.push(o.name || 'x' + j);
+      this.names.push(o.name || 'x' + j); // or a function that gives the name, for whoever wants to read it
+      this.row.push(-1);
+      this.place.push(0);
       return j;
     }
     // terms: array of [index, coef]; repeated indices are summed
     addRow(terms, sense, rhs, name = '') {
-      const m = new Map();
-      for (const [j, a] of terms) if (a) m.set(j, (m.get(j) || 0) + a);
-      const idx = [],
-        val = [];
-      for (const [j, a] of m)
-        if (Math.abs(a) > 1e-13) {
+      const { row, place } = this;
+      const at = this.count++;
+      let idx = [];
+      let val = [];
+      let tiny = false;
+      for (const [j, a] of terms) {
+        if (!a) continue;
+        if (row[j] === at) val[place[j]] += a;
+        else {
+          row[j] = at;
+          place[j] = idx.length;
           idx.push(j);
           val.push(a);
         }
+        if (Math.abs(val[place[j]]) <= 1e-13) tiny = true;
+      }
+      if (tiny) {
+        idx = idx.filter((_, i) => Math.abs(val[i]) > 1e-13);
+        val = val.filter(a => Math.abs(a) > 1e-13);
+      }
       if (!idx.length) {
         const ok = sense === '<' ? 0 <= rhs + 1e-9 : sense === '>' ? 0 >= rhs - 1e-9 : Math.abs(rhs) < 1e-9;
-        if (!ok) this.trivialInfeasible = name || 'an empty constraint';
+        if (!ok) this.trivialInfeasible = (typeof name === 'function' ? name() : name) || 'an empty constraint';
         return -1;
       }
       this.rows.push({ idx, val, sense, rhs, name });

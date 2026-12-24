@@ -15,8 +15,13 @@
 const MODEL = (() => {
   const TRUCKS = typeof ROUNDS !== 'undefined' ? ROUNDS : require('./rounds.js');
   const MILP = typeof NET_MILP !== 'undefined' ? NET_MILP : require('./solver.js');
-  const key = (...parts) => parts.join('|');
+  const key = (a, b, c) => (c === undefined ? a + '|' + b : a + '|' + b + '|' + c);
   const sum = (list, f = x => x) => list.reduce((total, x) => total + f(x), 0);
+  const group = (list, f) => {
+    const g = {};
+    for (const a of list) (g[f(a)] ||= []).push(a);
+    return g;
+  };
   const WEEKS = 52;
   const MISSED_TARGET = 4 / 15; // steering cost per unit short of the delivery target, as a share of a lost sale
   const AUTO_ROOM = 1.25; // automated storage fits a quarter more into the same building
@@ -592,11 +597,17 @@ const MODEL = (() => {
     const total = sum(Object.values(demand));
     const running = sites.filter(s => s.state !== 'closed');
     P.prio = [];
-    const group = (list, f) => {
-      const g = {};
-      for (const a of list) (g[f(a)] ||= []).push(a);
-      return g;
-    };
+    // the lanes sorted in every way the rows below ask for; a problem that is built again finds them here
+    const straight = outbound.filter(a => a.kind === 'direct');
+    const viaSite = outbound.filter(a => a.kind === 'out');
+    const lanesOf = (D.lanesOf ||= {
+      customer: group(outbound, a => key(a.to, a.product)),
+      source: group([...inbound, ...straight], a => key(a.from, a.product)),
+      site: group(viaSite, a => a.from),
+      into: group(inbound, a => a.to),
+      each: Object.values(group(outbound, a => key(a.from, a.to, a.product))),
+      spread: new Map(viaSite.map(a => [a, { at: key(a.from, a.product), of: stock.variance(a.to, a.product) }])),
+    });
 
     const slope = {};
     const base = {};
@@ -614,7 +625,7 @@ const MODEL = (() => {
         lb: s.state === 'open' ? 1 : 0,
         ub: s.state === 'closed' ? 0 : 1,
         obj: base[s.id] + (s.sizes.length === 1 ? s.sizes[0].fixed + s.sizes[0].change : 0),
-        name: `run[${s.id}]`,
+        name: () => `run[${s.id}]`,
       });
       P.prio[s.y] = 2;
       if (s.sizes.length === 1) s.sizes[0].z = s.y;
@@ -624,7 +635,7 @@ const MODEL = (() => {
             int: true,
             ub: s.state === 'closed' ? 0 : 1,
             obj: o.fixed + o.change,
-            name: `size[${s.id},${o.name}]`,
+            name: () => `size[${s.id},${o.name}]`,
           });
           P.prio[o.z] = 1;
         }
@@ -636,96 +647,89 @@ const MODEL = (() => {
     for (const a of inbound)
       a.x = P.addVar({
         obj: a.freight + a.transit + a.duty + a.premium + a.co2 * D.carbon,
-        name: `in[${a.from},${a.to},${a.product}]`,
+        name: () => `in[${a.from},${a.to},${a.product}]`,
       });
     for (const a of outbound) {
-      const viaSite = a.kind === 'out';
-      const atSite = viaSite
+      const spread = lanesOf.spread.get(a);
+      const atSite = spread
         ? (bySite[a.from].handling ?? 0) +
           (stock.on ? stock.hold(a.product) * stock.cycle : 0) +
-          slope[key(a.from, a.product)] * stock.variance(a.to, a.product)
+          slope[spread.at] * spread.of
         : 0;
       a.x = P.addVar({
         obj: a.freight + a.transit + a.duty + a.premium + a.co2 * D.carbon + goals.dayValue * a.days + atSite,
-        name: `${a.kind}[${a.from},${a.to},${a.product},${a.mode}]`,
+        name: () => `${a.kind}[${a.from},${a.to},${a.product},${a.mode}]`,
       });
     }
     const unmet = Object.keys(demand)
       .filter(d => demand[d] > 0)
-      .map(d => ({ at: d, x: P.addVar({ ub: demand[d], obj: goals.lostSale, name: `unmet[${d}]` }) }));
+      .map(d => ({ at: d, x: P.addVar({ ub: demand[d], obj: goals.lostSale, name: () => `unmet[${d}]` }) }));
 
     /* everyone gets what they ask for, or it is counted as lost */
-    const toCustomer = group(outbound, a => key(a.to, a.product));
     for (const u of unmet) {
-      const lanes = toCustomer[u.at] || [];
-      P.addRow([...lanes.map(a => [a.x, 1]), [u.x, 1]], '=', demand[u.at], `demand[${u.at}]`);
-      const straight = lanes.filter(a => a.kind === 'direct');
-      if (straight.length && goals.direct < 100)
+      const lanes = lanesOf.customer[u.at] || [];
+      P.addRow([...lanes.map(a => [a.x, 1]), [u.x, 1]], '=', demand[u.at], () => `demand[${u.at}]`);
+      const past = goals.direct < 100 ? lanes.filter(a => a.kind === 'direct') : [];
+      if (past.length)
         P.addRow(
-          straight.map(a => [a.x, 1]),
+          past.map(a => [a.x, 1]),
           '<',
           (demand[u.at] * goals.direct) / 100,
-          `direct[${u.at}]`,
+          () => `direct[${u.at}]`,
         );
     }
 
     /* sources: what they can make, their yearly commitment, and the least they accept */
-    const fromSource = group([...inbound, ...outbound.filter(a => a.kind === 'direct')], a => key(a.from, a.product));
     for (const s of D.sources) {
       const committed = s.state === 'auto' && (s.fixed > 0 || s.least > 0);
       s.u =
         committed || s.fixed > 0
-          ? P.addVar({ int: true, lb: committed ? 0 : 1, ub: 1, obj: s.fixed, name: `buy[${s.id}]` })
+          ? P.addVar({ int: true, lb: committed ? 0 : 1, ub: 1, obj: s.fixed, name: () => `buy[${s.id}]` })
           : -1;
       if (s.u >= 0) P.prio[s.u] = 2;
-      const mine = products.filter(k => fromSource[key(s.id, k)]);
+      const mine = products.filter(k => lanesOf.source[key(s.id, k)]);
       for (const k of mine) {
         const can = supply[key(s.id, k)];
-        const row = fromSource[key(s.id, k)].map(a => [a.x, 1]);
-        if (committed) P.addRow([...row, [s.u, -can]], '<', 0, `supply[${s.id},${k}]`);
-        else P.addRow(row, '<', can, `supply[${s.id},${k}]`);
+        const row = lanesOf.source[key(s.id, k)].map(a => [a.x, 1]);
+        if (committed) P.addRow([...row, [s.u, -can]], '<', 0, () => `supply[${s.id},${k}]`);
+        else P.addRow(row, '<', can, () => `supply[${s.id},${k}]`);
       }
       if (committed && s.least > 0 && mine.length)
         P.addRow(
           [
-            ...mine.flatMap(k => fromSource[key(s.id, k)].map(a => [a.x, 1])),
+            ...mine.flatMap(k => lanesOf.source[key(s.id, k)].map(a => [a.x, 1])),
             [s.u, -s.least * sum(mine, k => supply[key(s.id, k)])],
           ],
           '>',
           0,
-          `least[${s.id}]`,
+          () => `least[${s.id}]`,
         );
     }
 
     /* sites: what goes in comes out, within the capacity of the size chosen */
-    const fromSite = group(
-      outbound.filter(a => a.kind === 'out'),
-      a => a.from,
-    );
-    const intoSite = group(inbound, a => a.to);
     for (const s of running) {
-      const out = fromSite[s.id] || [];
-      const into = intoSite[s.id] || [];
-      if (s.sizes.length > 1) P.addRow([...s.sizes.map(o => [o.z, 1]), [s.y, -1]], '=', 0, `one_size[${s.id}]`);
+      const out = lanesOf.site[s.id] || [];
+      const into = lanesOf.into[s.id] || [];
+      if (s.sizes.length > 1) P.addRow([...s.sizes.map(o => [o.z, 1]), [s.y, -1]], '=', 0, () => `one_size[${s.id}]`);
       for (const k of products) {
         const row = [
           ...into.filter(a => a.product === k).map(a => [a.x, 1]),
           ...out.filter(a => a.product === k).map(a => [a.x, -1]),
         ];
-        if (row.length) P.addRow(row, '=', 0, `balance[${s.id},${k}]`);
+        if (row.length) P.addRow(row, '=', 0, () => `balance[${s.id},${k}]`);
       }
       if (!out.length) continue;
       const load = out.map(a => [a.x, use(a.product)]);
-      P.addRow([...load, ...s.sizes.map(o => [o.z, -o.usable])], '<', 0, `capacity[${s.id}]`);
+      P.addRow([...load, ...s.sizes.map(o => [o.z, -o.usable])], '<', 0, () => `capacity[${s.id}]`);
       if (s.handling == null) {
         // units handled in each way: all of them in the way that is chosen
         const least = Math.min(...out.map(a => use(a.product)));
         const units = s.sizes.map(o => [
-          P.addVar({ obj: o.labor + o.rent, name: `handled[${s.id},${o.name}]` }),
+          P.addVar({ obj: o.labor + o.rent, name: () => `handled[${s.id},${o.name}]` }),
           o.usable / Math.max(0.01, least),
           o.z,
         ]);
-        P.addRow([...units.map(u => [u[0], 1]), ...out.map(a => [a.x, -1])], '=', 0, `handled[${s.id}]`);
+        P.addRow([...units.map(u => [u[0], 1]), ...out.map(a => [a.x, -1])], '=', 0, () => `handled[${s.id}]`);
         for (const [u, most, z] of units)
           P.addRow(
             [
@@ -734,16 +738,16 @@ const MODEL = (() => {
             ],
             '<',
             0,
-            `way[${s.id}]`,
+            () => `way[${s.id}]`,
           );
       }
-      if (s.least > 0 && s.state === 'auto') P.addRow([...load, [s.y, -s.least]], '>', 0, `least[${s.id}]`);
+      if (s.least > 0 && s.state === 'auto') P.addRow([...load, [s.y, -s.least]], '>', 0, () => `least[${s.id}]`);
       if (goals.maxShare < 100)
         P.addRow(
           out.map(a => [a.x, 1]),
           '<',
           (total * goals.maxShare) / 100,
-          `share[${s.id}]`,
+          () => `share[${s.id}]`,
         );
     }
 
@@ -754,14 +758,14 @@ const MODEL = (() => {
     if (free && goals.maxSites) P.addRow(count, '<', Math.max(goals.maxSites, must), 'max_sites');
     if (free && goals.minSites) P.addRow(count, '>', Math.min(goals.minSites, running.length), 'min_sites');
     if (goals.maxCountry < 100) {
-      const bought = [...inbound, ...outbound.filter(a => a.kind === 'direct')];
+      const bought = [...inbound, ...straight];
       for (const [country, list] of Object.entries(group(bought, a => D.N[a.from].country || '')))
         if (country && country !== D.home)
           P.addRow(
             list.map(a => [a.x, 1]),
             '<',
             (total * goals.maxCountry) / 100,
-            `country[${country}]`,
+            () => `country[${country}]`,
           );
     }
     if (goals.fastShare > 0 && outbound.length) {
@@ -775,18 +779,18 @@ const MODEL = (() => {
     }
 
     /* one site per customer, for the customers named in "single" */
-    const byLane = Object.values(group(outbound, a => key(a.from, a.to, a.product)));
     const choice = {};
-    for (const list of byLane) {
+    for (const list of single.size ? lanesOf.each : []) {
       const { from, to, product } = list[0];
       if (!single.has(to) || list[0].kind !== 'out') continue;
       const at = key(from, to);
-      if (!(at in choice)) choice[at] = { from, to, v: P.addVar({ int: true, ub: 1, name: `assign[${from},${to}]` }) };
+      if (!(at in choice))
+        choice[at] = { from, to, v: P.addVar({ int: true, ub: 1, name: () => `assign[${from},${to}]` }) };
       P.addRow(
         [...list.map(a => [a.x, 1]), [choice[at].v, -demand[key(to, product)]]],
         '<',
         0,
-        `assign[${from},${to},${product}]`,
+        () => `assign[${from},${to},${product}]`,
       );
     }
     for (const list of Object.values(group(Object.values(choice), c => c.to)))
@@ -794,13 +798,13 @@ const MODEL = (() => {
         list.map(c => [c.v, 1]),
         '<',
         1,
-        `one_site[${list[0].to}]`,
+        () => `one_site[${list[0].to}]`,
       );
     P.groups = Object.values(group(Object.values(choice), c => c.to)).map(list => list.map(c => c.v));
 
     // "a customer can only be served by a site that runs" is implied by capacity, but stating it lane by lane makes the
     // search far quicker. There are too many to state them all, so only the ones a relaxed solution breaks are added.
-    const lanes = byLane
+    const lanes = (free ? lanesOf.each : [])
       .filter(list => list[0].kind === 'out')
       .map(list => ({ list, y: bySite[list[0].from].y, most: demand[key(list[0].to, list[0].product)], used: false }));
     const cuts = x => {
@@ -1392,7 +1396,7 @@ const MODEL = (() => {
       idx.map((j, i) => `${val[i] < 0 ? '-' : '+'} ${num(Math.abs(val[i]))} ${x(j)}`).join(' ');
     const all = [...Array(P.n).keys()];
     return [
-      '\\ ' + P.names.map((name, j) => `${x(j)} = ${name}`).join('\n\\ '),
+      '\\ ' + P.names.map((name, j) => `${x(j)} = ${typeof name === 'function' ? name() : name}`).join('\n\\ '),
       'Minimize',
       ' obj: ' + terms(all, P.c),
       'Subject To',
