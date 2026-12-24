@@ -6713,7 +6713,9 @@ const DECISION = (() => {
     // how many sites too many or too few a set has for the goals; sites that must run or may not are no fault of it
     const state = net.facilities.map(f => M.stateOf(scenario, f));
     const most = goals.maxSites ? Math.max(goals.maxSites, state.filter(s => s === 'open').length) : Infinity;
-    const least = goals.minSites ? Math.min(goals.minSites, state.filter(s => s !== 'closed').length) : 0;
+    // no site above a quarter of the volume takes at least four
+    const wanted = Math.max(goals.minSites || 0, goals.maxShare < 100 ? Math.ceil(100 / goals.maxShare - 1e-9) : 0);
+    const least = Math.min(wanted, state.filter(s => s !== 'closed').length);
     const outside = sites => {
       const n = Object.keys(sites).length;
       return Math.max(0, n - most, least - n);

@@ -188,3 +188,15 @@ test('what customers notice, and what sits in stock, follow from the two network
   close(DECISION.goods(plan, {}), (at(plan) + on(plan)) / (MODEL.GOALS.holding / 100));
   assert.equal(DECISION.goods(plan, { holding: 0 }), null);
 });
+
+test('a limit on what one site may carry is kept, also when no change pays', () => {
+  const dear = goals => {
+    const s = sample({ goals });
+    for (const f of s.net.facilities) f.open_cost *= 6;
+    return DECISION.decide(s, MODEL.solve(s), { years: 3, growth: 0 });
+  };
+  assert.equal(dear({}).pick, 'stay');
+  const r = dear({ maxShare: 25 });
+  assert.notEqual(r.pick, 'stay');
+  assert.ok(best(r).largest < 0.255 && best(r).value < 0);
+});
