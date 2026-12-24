@@ -734,15 +734,11 @@ const ANALYSIS = (() => {
         ? M.solve({ ...scenario, net: { ...scenario.net, offers: others(asked) } })
         : plan;
     const used = using(asked);
-    const own = solve(
-      asked.site,
-      all.filter(o => o.site !== asked.site),
-    );
     const out = {
       asked,
       without: brief(without),
       used: brief(used),
-      own: brief(own),
+      own: null,
       points: [],
       rows: [],
       limit: null,
@@ -750,6 +746,12 @@ const ANALYSIS = (() => {
     if (!used.lanes || !without.lanes) return out;
     out.saves = without.steered - used.steered;
     if (each) each({ ...out, n: 0, of: 1 });
+    out.own = brief(
+      solve(
+        asked.site,
+        all.filter(o => o.site !== asked.site),
+      ),
+    );
     const points = [{ price: asked.price, saves: out.saves }];
     out.limit = limit(asked, without.steered, undefined, out.saves > 0 ? used : null, points);
     out.known = true;
