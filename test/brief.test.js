@@ -101,6 +101,13 @@ test('with a decision to make, it is on the first page and the rest backs it up'
   const none = brief({}, { decision: calm }).pages;
   assert.equal(none.length, 2);
   sound(none);
+  // what a plan with many steps leaves of its last page is used
+  for (const steps of [12, 20]) {
+    const some = brief({}, { decision: decision(5, steps) }).pages;
+    assert.equal(some.length, 3);
+    sound(some);
+    assert.match(words(some[2]), /Year by year.*If we are wrong.*What this rests on/);
+  }
   // a long plan takes more pages instead of running off them
   const long = brief({}, { decision: decision(10, 24) }).pages;
   assert.ok(long.length > 3);

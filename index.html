@@ -15034,8 +15034,16 @@ const BRIEF = (() => {
           D.steps.map(s => ({ ...s, last: money(s.stay) })),
         );
       } else y -= 18;
-      p.lines(LEFT, y + 18, wide, D.nothing, { size: 9 });
-      newPage();
+      y = p.lines(LEFT, y + 18, wide, D.nothing, { size: 9 });
+      // how sure it is has a page of its own, unless a long plan left most of one empty
+      const down = d.knock ? Math.min(6, d.knock.rows.length) : 0;
+      const need =
+        45 +
+        18 * Math.max(D.wrong.length, down) +
+        (d.futures && d.futures.length ? 76 + 17 * Math.min(5, d.futures.length) : 0) +
+        (16 + 27 * d.basis.length);
+      if (list.length > 2 && y + 30 + need < H - 48) y += 30;
+      else newPage();
       const bottom = D.wrong.length ? wrong(y) : y;
       y = Math.max(bottom, knock(D.wrong.length ? mid : LEFT, y)) + 30;
       futures();
