@@ -8,6 +8,22 @@
 
 It is one page that runs entirely in the browser. No account, no server, nothing to install, and your files never leave your computer.
 
+## What an answer looks like
+
+A manufacturer serves 45 markets from three warehouses, and freight just went up 20%. This is the first sample, a made-up company, with nothing changed: open the tool and press **Show me the answer**.
+
+| The boss asks | The tool answers |
+|---|---|
+| What if we do nothing? | The network costs $102.6M a year now and $132.6M by year 5, and the warehouses are full from year 2 |
+| What can we win without building anything? | $5.1M a year, by delivering and restocking differently and sharing trucks |
+| What should we do first? | Open Harrisburg and Dallas now, and Toronto in year 2 |
+| What does it take? | $4.5M, back after 11 months, and worth $38.1M over 5 years in today's money |
+| Will customers notice? | 83% of demand arrives within two days, where today's network would manage 50% |
+| And if we are wrong? | With demand and freight 20% lower, moves at twice the cost and everything a year late, $9.6M is still left |
+| Can it wait? | Every month costs $778k |
+
+These figures are worked out again by one of the [tests](test/readme.test.js), so they stay what the tool says.
+
 ## Why a business needs this now
 
 - In a [2026 survey of 306 US manufacturing logistics leaders](https://factoryinvestigator.com/manufacturer-warehouse-network-survey-2026/), 88% expect their warehouse footprint to change within 18 months, and 75% say their network grew over time rather than being designed.
