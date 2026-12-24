@@ -56,7 +56,7 @@ APP.inplace = (() => {
     if (!(won > 2e-3 * r?.today.cost)) return null;
     const best = r.rows.filter(x => x.on).sort((a, b) => b.saves - a.saves);
     const how = best.slice(0, 3).map(x => WAYS[x.id](x)[0].replace(/^./, c => c.toLowerCase()));
-    return { won, how: how.length > 1 ? `${how.slice(0, -1).join(', ')} and ${how[how.length - 1]}` : how.join('') };
+    return { won, how: CHARTS.listed(how) };
   }
   function draw(body) {
     if (!can())

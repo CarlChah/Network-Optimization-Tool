@@ -444,9 +444,7 @@ const APP = (() => {
 
   /* ---------------- what the last change did, in a sentence or two ---------------- */
   const list = ids =>
-    (ids.length > 3 ? [...ids.slice(0, 2).map(short), `${ids.length - 2} more`] : ids.map(short))
-      .join(', ')
-      .replace(/, ([^,]*)$/, ' and $1');
+    CHARTS.listed(ids.length > 3 ? [...ids.slice(0, 2).map(short), `${ids.length - 2} more`] : ids.map(short));
   function tell(before, now) {
     if (!now || !now.lanes) return '';
     if (!before) return label ? label + '.' : '';

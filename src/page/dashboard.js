@@ -564,7 +564,7 @@ APP.dashboard = (() => {
     const p = S.plan;
     if (!p) return (el.innerHTML = '<p><b>Working out the best plan…</b></p>');
     if (p.need) {
-      const need = p.need.join(', ').replace(/, ([^,]*)$/, ' and $1');
+      const need = CHARTS.listed(p.need);
       return (el.innerHTML = `<p><b>Add ${need} to get a plan.</b> Pick a tool on the map, then click where it goes.</p>`);
     }
     if (!p.lanes)

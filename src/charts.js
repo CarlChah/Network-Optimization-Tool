@@ -34,6 +34,8 @@ const CHARTS = (() => {
             : a.toFixed(0);
     return (v < 0 && text !== '0' ? '−' : sign && text !== '0' ? '+' : '') + '$' + text;
   }
+  // “a, b and c”, also when a name has a comma of its own
+  const listed = words => (words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words.join(''));
   const percent = (v, digits = 0) => number(v * 100, digits) + '%';
   function ticks(low, high, count = 4) {
     const raw = (high - low || 1) / count;
@@ -755,6 +757,7 @@ const CHARTS = (() => {
     number,
     money,
     percent,
+    listed,
     ticks,
     axis,
     curve,

@@ -1,7 +1,7 @@
 // The decision brief: printed pages with what to do, what it is worth, how to do it and what could go wrong.
 // It gets finished numbers and only lays them out, so the same pages serve the screen and the PDF.
 const BRIEF = (() => {
-  const { money, number, percent } = CHARTS;
+  const { money, number, percent, listed } = CHARTS;
   const short = id => NetworkMap.short(id);
   const INK = '#15181d';
   const SOFT = '#5d636d';
@@ -14,9 +14,9 @@ const BRIEF = (() => {
   const LEFT = 42;
 
   const names = (ids, most = 6) =>
-    (ids.length > most ? [...ids.slice(0, most - 1).map(short), `${ids.length - most + 1} more`] : ids.map(short))
-      .join(', ')
-      .replace(/, ([^,]*)$/, ' and $1');
+    listed(
+      ids.length > most ? [...ids.slice(0, most - 1).map(short), `${ids.length - most + 1} more`] : ids.map(short),
+    );
   const count = (n, one) => `${number(n)} ${one}${n === 1 ? '' : 's'}`;
   const capital = s => s[0].toUpperCase() + s.slice(1);
   const signed = v => money(v, true);
@@ -442,7 +442,7 @@ const BRIEF = (() => {
       const turns = s.rows.filter(x => Math.max(x.low.stick, x.high.stick) > s.base * 1e-3);
       heading(LEFT, y, 'What could change the answer?');
       y = p.lines(LEFT, y + 16, wide, [
-        [turns.length ? `The choice of sites depends most on ${turns.slice(0, 3).map(x => x.label.toLowerCase()).join(', ').replace(/, ([^,]*)$/, ' and $1')}. ` : 'The choice of sites is safe. ', true], // prettier-ignore
+        [turns.length ? `The choice of sites depends most on ${listed(turns.slice(0, 3).map(x => x.label.toLowerCase()))}. ` : 'The choice of sites is safe. ', true], // prettier-ignore
         turns.length
           ? `Keeping this plan would cost up to ${money(Math.max(...turns.flatMap(x => [x.low.stick, x.high.stick])))} a year if ${turns.length === 1 ? 'that turns' : 'those turn'} out ${s.by}% different.`
           : `With any of these assumptions ${s.by}% lower or higher, keeping it stays within 0.1% of the best.`,

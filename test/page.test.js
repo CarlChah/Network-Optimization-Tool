@@ -32,3 +32,8 @@ test('an axis has round numbers, also between values that are all but equal', ()
   assert.deepEqual(said([-2e4, 0, 2e4]), ['−$20k', '$0k', '$20k']);
   assert.deepEqual(said([93.75e6, 94e6]), ['$93.75M', '$94.00M']);
 });
+
+test('names with a comma of their own are listed whole', () => {
+  assert.equal(CHARTS.listed(['Savannah, GA']), 'Savannah, GA');
+  assert.equal(CHARTS.listed(['Reno', 'Dallas, TX', 'Newark, NJ']), 'Reno, Dallas, TX and Newark, NJ');
+});

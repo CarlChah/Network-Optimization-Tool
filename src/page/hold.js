@@ -48,7 +48,7 @@ APP.hold = (() => {
     ]
       .filter(([, ids]) => ids.length)
       .map(([verb, ids]) => `${verb} ${names(ids)}`);
-    return said.length > 1 ? `${said.slice(0, -1).join(', ')} and ${said[said.length - 1]}` : said.join('');
+    return CHARTS.listed(said);
   }
   function volume(a, b) {
     const v = b / a - 1;
