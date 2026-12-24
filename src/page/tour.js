@@ -148,7 +148,7 @@ APP.tour = (() => {
       at: '#openData',
       title: 'Now your own network',
       text: () =>
-        '“Your data” lists what is needed, with an example for every column. Last year’s shipments are enough to start, and the files stay in your browser. For quick changes, type in the bar at the top, such as “demand +20%”. What you tried on this tour has been put back.',
+        '“Your data” lists what is needed, with an example for every column. Last year’s shipments are enough to start, newer ones later show whether the plan still holds, and the files stay in your browser. For quick changes, type in the bar at the top, such as “demand +20%”. What you tried on this tour has been put back.',
     },
   ];
   const stop = () => STOPS[at];
