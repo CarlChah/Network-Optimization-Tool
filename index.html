@@ -6146,13 +6146,16 @@ const DECISION = (() => {
     // Nobody turns orders away because a warehouse is full: the goods go to rented space next door, at a price. That
     // space is a second site at the same spot, without a yearly cost of its own but dearer by the unit.
     const NEXT = ' +';
+    const nextDoor = (id, name, { fixed, labor }) => {
+      const size = sizeOf(id, name);
+      const rent = size.capacity ? (size.fixed * fixed) / size.capacity / labor : 0;
+      const own = size.labor + size.rent;
+      const each = (own + (size.way === 'contract' ? 0 : rent)) * (1 + o.overflow / 100);
+      return { each, extra: (each - own) * labor }; // what it costs, and how much that is on top of your own space
+    };
     const withOverflow = (s, sites) => {
-      const more = 1 + o.overflow / 100;
       const place = Object.fromEntries(net.nodes.map(n => [n.id, n]));
       const extra = Object.entries(sites).map(([id, name]) => {
-        const size = sizeOf(id, name);
-        const { fixed, labor } = s.goals;
-        const rent = size.capacity ? (size.fixed * fixed) / size.capacity / labor : 0;
         return {
           ...F[id],
           id: id + NEXT,
@@ -6161,8 +6164,8 @@ const DECISION = (() => {
           open_cost: 0,
           close_cost: 0,
           min_load: 0,
-          capacity: size.capacity * 3,
-          handling_cost: (size.labor + size.rent + (size.way === 'contract' ? 0 : rent)) * more,
+          capacity: sizeOf(id, name).capacity * 3,
+          handling_cost: nextDoor(id, name, s.goals).each,
         };
       });
       return {
@@ -6175,14 +6178,37 @@ const DECISION = (() => {
         },
       };
     };
+    // sites that cannot hold the demand, however it is spread, need no look without that space
+    const space = Object.fromEntries(net.products.map(p => [p.id, +p.capacity_use || 1]));
+    const units = sum(net.demand, d => +d.qty || 0);
+    const load = sum(net.demand, d => (+d.qty || 0) * (space[d.product] || 1));
+    const usable = ({ way, capacity }) => capacity * (way === 'contract' ? 1 : 1 - goals.spare / 100);
+    const spill = (sites, volume) =>
+      Math.max(0, volume - (sum(Object.entries(sites), ([id, name]) => usable(sizeOf(id, name))) * units) / load);
+    const plain = !goals.direct && !(scenario.events || []).length;
+    const short = (sites, { demand }) => plain && spill(sites, units * demand) > 0.001 * units * demand + 1;
+    // what the sources cannot deliver in a year, whatever the sites
+    const lack = year => {
+      const { demand } = at(year).goals;
+      return sum(net.products, ({ id }) => {
+        const all = list => sum(list, r => (r.product === id ? +r.qty || 0 : 0));
+        const from = net.supply.filter(s => (scenario.sites || {})[s.supplier] !== 'closed');
+        return Math.max(0, all(net.demand) * demand - all(from));
+      });
+    };
     let sharing; // which customers share a truck: the rounds of the first plan stand for all years
     const price = (sites, year, change = {}) =>
       once([text(sites), year, change.demand, change.freight].join('/'), () => {
         const s = upright(at(year, change));
-        const p = M.solve(s, { fixed: { sites, sharing }, rounds: 1 });
-        if (!p.lanes || p.unmet < 1) return p;
+        if (!short(sites, s.goals)) {
+          const p = M.solve(s, { fixed: { sites, sharing }, rounds: 1 });
+          if (!p.lanes || p.unmet < 1) return p;
+        }
         const all = { ...sites, ...Object.fromEntries(Object.keys(sites).map(id => [id + NEXT, null])) };
-        return together(M.solve(withOverflow(s, sites), { fixed: { sites: all, sharing }, rounds: 1 }));
+        const p = together(M.solve(withOverflow(s, sites), { fixed: { sites: all, sharing }, rounds: 1 }));
+        // what the rented space costs on top of your own
+        p.extra = sum(Object.entries(p.spilt || {}), ([id, qty]) => qty * nextDoor(id, sites[id], s.goals).extra);
+        return p;
       });
     // today's network, with today's customers where they are known
     const today = (year, change = {}) =>
@@ -6202,7 +6228,14 @@ const DECISION = (() => {
         if (lanes.has(at)) lanes.get(at).qty += l.qty;
         else lanes.set(at, lane);
       }
-      const out = { ...p, lanes: [...lanes.values()], sites: {}, open: p.open.filter(id => home(id) === id), over: 0 };
+      const out = {
+        ...p,
+        lanes: [...lanes.values()],
+        sites: {},
+        open: p.open.filter(id => home(id) === id),
+        over: 0,
+        spilt: {},
+      };
       for (const [id, x] of Object.entries(p.sites)) if (home(id) === id) out.sites[id] = { ...x };
       for (const [id, x] of Object.entries(p.sites)) {
         if (home(id) === id) continue;
@@ -6211,6 +6244,7 @@ const DECISION = (() => {
         to.used = to.capacity ? to.load / to.capacity : 0;
         to.customers = new Set(out.lanes.filter(l => l.from === home(id)).map(l => l.to)).size;
         out.over += x.units;
+        out.spilt[home(id)] = x.units;
       }
       out.customers = Object.fromEntries(
         Object.entries(p.customers).map(([id, c]) => [id, { ...c, from: [...new Set(c.from.map(home))] }]),
@@ -6218,6 +6252,26 @@ const DECISION = (() => {
       return out;
     };
     const over = p => p.over || 0;
+    // About what a set of sites costs in another year than the one it was priced for: the same flows, with the demand
+    // and the prices of that year, rented space for what does not fit, and orders lost where the sources run out.
+    const guess = (sites, p, from, year) => {
+      const g = at(year).goals;
+      const [was, is] = [lack(from), lack(year)];
+      const volume = units * g.demand - is;
+      const [less, dear] = [volume / Math.max(1, units * at(from).goals.demand - was), rise(year) / rise(from)];
+      const unmet = Math.max(0, p.unmet - was) * less + is;
+      const by = { 'Running the sites': dear, 'Site changes': 0, 'Source commitments': 1, 'Lost sales': 0 };
+      for (const label of ['Handling', 'Contract space', 'Freight in', 'Freight out']) by[label] = less * dear;
+      const least = Math.min(...Object.entries(sites).map(([id, name]) => nextDoor(id, name, g).extra));
+      const cost =
+        sum(p.terms, t => t.cost * (by[t.label] ?? less)) +
+        spill(sites, volume) * Math.max(least, over(p) ? p.extra / p.over : 0) -
+        (p.extra || 0) * less * dear +
+        unmet * goals.lostSale;
+      const fixed = Object.fromEntries(Object.entries(p.sites).map(([id, x]) => [id, { fixed: x.fixed * dear }]));
+      const more = { sites: fixed, served: p.served * less, demand: units * g.demand, co2: p.co2 * less };
+      return { ...p, ...more, unmet, cost, guess: cost };
+    };
     const weight = p => M.weight(p, goals);
     // A site whose lease still runs cannot close before it ends: until then it stays, whatever a plan would like.
     const leased = (id, year) => id in now && (+F[id].lease || 0) >= year;
@@ -6306,6 +6360,8 @@ const DECISION = (() => {
       rise,
       worth,
       at,
+      load,
+      guess,
       price,
       priced,
       today,
@@ -6326,7 +6382,25 @@ const DECISION = (() => {
   // every mix of them is priced in every year, and the cheapest path through the years is found by dynamic programming.
   // A move that is made is not taken back later.
   function roadmap(scenario, options = {}, each, H = horizon(scenario, options)) {
-    const { o, net, sizes, now, rise, worth, at, price, priced, today, over, leased, hold, outside, step, during } = H;
+    const {
+      o,
+      net,
+      sizes,
+      now,
+      rise,
+      worth,
+      at,
+      price,
+      priced,
+      today,
+      over,
+      guess,
+      leased,
+      hold,
+      outside,
+      step,
+      during,
+    } = H;
     const first = M.solve(at(1), quick);
     H.useRounds(first);
     const last = M.solve(at(o.years), quick);
@@ -6391,9 +6465,7 @@ const DECISION = (() => {
     /* what each mix costs to run in each year */
     const room = sites =>
       sum(Object.entries(sites), ([id, size]) => (sizes(id).find(s => s.name === size) || sizes(id)[0]).capacity);
-    const load =
-      sum(net.demand, d => (+d.qty || 0) * (+(net.products.find(p => p.id === d.product) || {}).capacity_use || 1)) *
-      H.goals.demand;
+    const load = H.load * H.goals.demand;
     const building = !Object.keys(now).length; // nothing runs today, so the first year may open as many as it takes
     const ones = mask => mask.toString(2).replace(/0/g, '').length;
     const runs = Array.from({ length: o.years }, () => new Map());
@@ -6407,39 +6479,29 @@ const DECISION = (() => {
       // far too small to carry the demand: not worth pricing unless there is nothing better
       return roomy(s.sites, year) || (tight && outside(s.sites) <= outside(now));
     };
-    // Every mix is priced in the last year, and in the years before as long as it is too small for the demand. From
-    // there back it is a guess: the same flows, with the demand and the prices of the year. Whatever ends up on the
-    // cheapest path is then priced in full, until nothing on it is a guess any more.
-    const grown = (year, to) => (1 + o.growth / 100) ** (to - year);
-    const guess = (p, year, to) => {
-      const [less, dear] = [grown(year, to), rise(to) / rise(year)];
-      const by = { 'Running the sites': dear, 'Site changes': 0, 'Source commitments': 1 };
-      for (const label of ['Handling', 'Contract space', 'Freight in', 'Freight out']) by[label] = less * dear;
-      const cost = sum(p.terms, t => t.cost * (by[t.label] ?? less));
-      const sites = Object.fromEntries(Object.entries(p.sites).map(([id, x]) => [id, { fixed: x.fixed * dear }]));
-      return { ...p, cost, sites, served: p.served * less, demand: p.demand * less, co2: p.co2 * less, guess: cost };
-    };
+    // Every mix is priced in one year, the last one it can carry the demand of, and guessed for the others. Whatever ends
+    // up on the cheapest path is then priced in full, until nothing on it is a guess any more.
     let done = 0;
     let count = sets.length;
     const full = (mask, year) => {
       const p = priced(mix.get(mask), year);
       const was = runs[year - 1].get(mask);
-      if (was && was.guess) off[year - 1] = Math.min(off[year - 1], p.cost / was.guess);
+      if (was && was.guess) off[year - 1].push(p.cost / was.guess);
       runs[year - 1].set(mask, p);
       if (each && ++done % 10 === 0) each(Math.min(done, count - 1), count);
       return p;
     };
     const mix = new Map(sets.map(s => [s.mask, s.sites]));
     const years = Array.from({ length: o.years }, (_, i) => i + 1);
-    const off = Array(o.years).fill(1); // the lowest that a full price came out against its guess
+    const off = years.map(() => []); // how full prices came out against their guesses
     for (const s of sets) {
       let p = null;
       let known = o.years;
       // from the busiest year to the quietest, so that a guess never has more to carry than its year of origin
       for (const year of o.growth < 0 ? years : [...years].reverse()) {
         if (!allowed(s, year)) continue;
-        if (!p || over(p) || p.unmet >= 1 || s.mask === 0) [p, known] = [full(s.mask, year), year];
-        else runs[year - 1].set(s.mask, guess(p, known, year));
+        if (!p || s.mask === 0) [p, known] = [full(s.mask, year), year];
+        else runs[year - 1].set(s.mask, guess(s.sites, p, known, year));
       }
     }
     count = done * 1.3;
@@ -6454,8 +6516,19 @@ const DECISION = (() => {
       return steps.get(at);
     };
     // staying as you are is always possible, even where the first look found the mix too small to price
-    const running = (mask, year) => runs[year - 1].get(mask) || full(mask, year);
-    // a guess counts for a little less than the most favourable one so far, so that it is looked into when in doubt
+    const running = (mask, year) => {
+      const known = years.findLast(y => runs[y - 1].has(mask) && !runs[y - 1].get(mask).guess);
+      if (!runs[year - 1].has(mask))
+        if (known) runs[year - 1].set(mask, guess(mix.get(mask), runs[known - 1].get(mask), known, year));
+        else full(mask, year);
+      return runs[year - 1].get(mask);
+    };
+    // A guess counts for a little less than the most favourable one so far, so that it is looked into when in doubt.
+    // A handful of comparisons tells how far to trust the others.
+    const doubtOf = year => {
+      const seen = off[year - 1];
+      return o.doubt ?? (seen.length < 8 ? DOUBT - Math.min(0, ...seen.map(r => r - 1)) : 1.015 - Math.min(...seen));
+    };
     const cheapest = () => {
       let paths = new Map([[-1, { cost: 0, steps: [] }]]);
       for (let year = 1; year <= o.years; year++) {
@@ -6470,7 +6543,7 @@ const DECISION = (() => {
             if (s.moves.length > o.pace && !(building && year === 1)) continue;
             const was = !s.moves.length ? p : from === -1 ? (building ? null : today(year)) : runs[year - 1].get(from);
             const y = during(year, s, was, p);
-            const doubt = p.guess ? (1 - off[year - 1] + (o.doubt ?? DOUBT)) * p.cost : 0;
+            const doubt = p.guess ? doubtOf(year) * p.cost : 0;
             const cost = path.cost + worth(year) * (y.weight - doubt + s.cost * rise(year)) + fault.get(mask);
             if (!best || cost < best.cost) best = { cost, path, year, s, y, plan: p, mask, from };
           }
