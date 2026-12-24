@@ -582,11 +582,13 @@ APP.dashboard = (() => {
     const what = act
       ? act[0].toUpperCase() + act.slice(1)
       : `Keep ${p.open.length === 1 ? 'the site' : 'the sites'} you run today`;
-    const proof = p.sharing
-      ? `Found in ${number(Math.max(0.1, p.time / 1000), 1)} s, together with the rounds of every site.`
-      : p.status === 'optimal'
-        ? `Solved to the best plan in ${number(Math.max(0.1, p.time / 1000), 1)} s.`
-        : `Best found in ${number(p.time / 1000)} s, at most ${number(p.gap * 100, 1)}% above the best possible.`;
+    const proof = p.draft
+      ? 'The best plan so far. Checking whether there is a better one…'
+      : p.sharing
+        ? `Found in ${number(Math.max(0.1, p.time / 1000), 1)} s, together with the rounds of every site.`
+        : p.status === 'optimal'
+          ? `Solved to the best plan in ${number(Math.max(0.1, p.time / 1000), 1)} s.`
+          : `Best found in ${number(p.time / 1000)} s, at most ${number(p.gap * 100, 1)}% above the best possible.`;
     el.innerHTML =
       `<p class="main"><b>${escape(what)}: ${count(p.open.length, 'site')} in all.</b>${worth}</p>` +
       `<p class="last">${S.told ? escape(S.told) + ' ' : ''}<span class="hint">${proof}</span></p>` +
@@ -673,14 +675,14 @@ APP.dashboard = (() => {
     }
   });
   let later = 0;
-  APP.on('plan', ({ quick, complete }) => {
+  APP.on('plan', ({ quick, complete, draft }) => {
     clearTimeout(later);
     const draw = () => {
       headline();
       if (!APP.live.on()) render();
     };
-    // the plan comes first and the comparison with today right after: draw them together unless that takes a while
-    if (complete || quick || !S.today) draw();
+    // the plan comes first and its months right after: draw them together unless that takes a while
+    if (complete || quick || draft || !S.today) draw();
     else later = setTimeout(draw, 500);
   });
   APP.on('curve', () => !APP.live.on() && drawCharts(['curve']));

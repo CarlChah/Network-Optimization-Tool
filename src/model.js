@@ -7,6 +7,7 @@
 //   scope says what may change: 'all' (anything), 'add' (keep today's sites, add new ones), 'fewer' (only close sites)
 //   MODEL.solve(scenario)            the best network for a year
 //   MODEL.solve(scenario, { fixed }) the best flows for a given set of sites: a plan, or a list of site ids
+//   MODEL.solve(scenario, { onDraft }) hears once about the best plan so far, if the search takes more than a second
 //   MODEL.today(scenario)            the sites that run now, and the customers they serve now if that is known
 //   MODEL.year(scenario, plan)       twelve monthly flow plans with those sites, season and events included
 //   MODEL.curve(scenario)            the best plan for each number of sites
@@ -19,6 +20,7 @@ const MODEL = (() => {
   const WEEKS = 52;
   const MISSED_TARGET = 4 / 15; // steering cost per unit short of the delivery target, as a share of a lost sale
   const AUTO_ROOM = 1.25; // automated storage fits a quarter more into the same building
+  const PATIENCE = 1000; // ms after which a search shows what it has so far
   const STOP_DAYS = 0.05; // what every stop on a round adds before the next one is reached: a bit over an hour
   const RENT_FEE = 0.2; // a contract warehouse's yearly fee, as a share of what running your own would cost
   const SCALE = 0.7; // a building twice the size costs 2^0.7 = 1.6 times as much
@@ -852,24 +854,40 @@ const MODEL = (() => {
             timeLimit: Math.max(200, left()),
             gap: opt.gap ?? (single.size ? 5e-4 : 1e-4),
             rootCuts: model.cuts,
-            onProgress: opt.onProgress,
+            patience: PATIENCE - (Date.now() - started),
             ...more,
           })
         : { status: 'optimal', x: [], nodes: 0, gap: 0, obj: 0 };
     const single = new Set();
+    // a search that takes long shows its best answer so far, once
+    let told = !opt.onDraft;
+    const draft = plan => {
+      if (told || Date.now() - started < PATIENCE) return;
+      told = true;
+      opt.onDraft({
+        ...plan,
+        status: 'feasible',
+        notes: explain(D, plan),
+        time: Date.now() - started,
+        redo: undefined,
+      });
+    };
     let guess = firstGuess(D);
     let best = null;
     let relaxed = null; // a plan that still splits customers: a good place to start looking for one that does not
     let nodes = 0;
+    let found = null; // the variables of the last answer
     let last = null; // the model solved last, to try other sites on
     const rounds = opt.rounds ?? (D.stock.on ? 3 : 1);
     for (let round = 0; round < rounds;) {
       if (best && left() < 200) break;
       const model = build(D, guess, single);
-      const start = relaxed ? withoutSplits(model, relaxed, D.sites, run) : null;
+      // the last round's answer still fits, only its costs moved a little
+      const start = found || (relaxed ? withoutSplits(model, relaxed, D.sites, run) : null);
       // while finding out whether customers come out split, keep most of the time for the harder problem that follows
       const scout = D.goals.single && !D.month && !single.size && !opt.fixed;
-      const R = run(model, scout ? { timeLimit: limit * 0.3, gap: 5e-4 } : { start });
+      const onBest = told ? null : R => draft(report(D, model, R));
+      const R = run(model, scout ? { timeLimit: limit * 0.3, gap: 5e-4 } : { start, onBest });
       nodes += R.nodes || 0;
       if (!R.x) {
         if (!best && !relaxed) return { status: R.status === 'time' ? 'time' : 'error', time: Date.now() - started };
@@ -888,10 +906,13 @@ const MODEL = (() => {
         }
       }
       round++;
+      found = R.x;
       const change = best ? Math.abs(best.steered - plan.steered) / Math.max(1, Math.abs(plan.steered)) : 1;
       if (!best || plan.steered < best.steered) best = plan;
+      draft(best);
       if (D.stock.on && !single.size && R.root) last = { model, root: R.root };
-      if (change < 1e-5) break;
+      // a hard search is not repeated for small change: the plan is improved further below
+      if (change < 1e-5 || Date.now() - started > limit * 0.3) break;
       guess = nextGuess(D, plan);
     }
     if (last && best.lanes) best = challenge(D, last, best, run, left, rounds > 1);
@@ -906,14 +927,21 @@ const MODEL = (() => {
   // one site less, one more, and every site against its nearest alternatives, each at the true cost of its stock.
   function challenge(D, { model, root }, best, run, left, swap) {
     const free = D.sites.filter(s => s.state === 'auto');
+    const choices = D.sites.some(s => s.sizes.length > 1);
     const tried = new Set();
     const name = open => [...open].sort().join('|');
-    // the plan with just these sites, starting from the solved relaxation of a similar one
-    const only = (m, open, near, above) => {
+    // The plan with just these sites, starting from the solved relaxation of a similar one. Sites that "like" runs too
+    // keep their size and way of running, which leaves next to nothing to search.
+    const only = (m, open, { near = home, above, like, start } = {}) => {
       const { P } = m;
       const [lb, ub] = [P.lb.slice(), P.ub.slice()];
-      for (const s of free) P.lb[s.y] = P.ub[s.y] = open.has(s.id) ? 1 : 0;
-      const R = run(m, { near, above, timeLimit: 250, gap: 1e-4 });
+      const pin = (j, v) => (P.lb[j] = P.ub[j] = v);
+      for (const s of free) pin(s.y, open.has(s.id) ? 1 : 0);
+      if (like)
+        for (const s of D.sites)
+          if (s.sizes.length > 1 && open.has(s.id) && like.sites[s.id].open)
+            for (const o of s.sizes) pin(o.z, o.name === like.sites[s.id].size ? 1 : 0);
+      const R = run(m, { near, above, start, timeLimit: 250, gap: 1e-4 });
       Object.assign(P, { lb, ub });
       return R.x
         ? Object.defineProperties(report(D, m, R), { root: { value: R.root }, from: { value: [m, R] } })
@@ -926,7 +954,7 @@ const MODEL = (() => {
       let near = plan.root || root;
       for (let i = from; i < 5; i++) {
         const guess = nextGuess(D, i ? plan : { open: plan.open.slice(1), variance: {} });
-        const again = only(build(D, guess, new Set()), open, near);
+        const again = only(build(D, guess, new Set()), open, { near, like: plan });
         if (again) near = again.root;
         if (again && again.steered < plan.steered * (1 - 1e-6)) plan = again;
         else if (i) break;
@@ -936,9 +964,14 @@ const MODEL = (() => {
     const attempt = open => {
       if (tried.has(name(open)) || left() < 200) return null;
       tried.add(name(open));
-      // close enough to the best one, it deserves tangents of its own
-      const plan = only(model, open, home, best.steered * 1.02);
-      return plan && plan.steered < best.steered * 1.015 ? settle(plan, 1) : plan;
+      const above = best.steered * 1.02;
+      let plan = only(model, open, { above, like: best });
+      // close enough to the best one, it deserves tangents of its own, and a fresh look at how each site is run
+      if (!plan || plan.steered > best.steered * 1.015) return plan;
+      plan = settle(plan, 1);
+      if (!choices || plan.steered > best.steered * 1.005) return plan;
+      const m = build(D, nextGuess(D, plan), new Set());
+      return only(m, open, { near: plan.root, above, start: plan.from[1].x }) || plan;
     };
     const far = (a, b) => straight(D.N[a], D.N[b]);
     const spare = () => free.filter(s => !best.sites[s.id].open).map(s => s.id);
@@ -1282,8 +1315,9 @@ const MODEL = (() => {
     const started = Date.now();
     const limit = opt.timeLimit ?? 10000;
     const spent = () => Date.now() - started;
+    let told = false;
     // all turns share the time of one plan, and the first one gets most of it
-    const inTime = share => ({ ...opt, timeLimit: Math.max(200, limit * share - spent()) });
+    const inTime = share => ({ ...opt, onDraft: null, timeLimit: Math.max(200, limit * share - spent()) });
     const pairs = plan => new Set(plan.lanes.filter(l => l.kind === 'out').map(l => key(l.from, l.to)));
     const settle = (s, D, sharing) => {
       let plan = optimize(sharing ? prepare(s, { ...opt, sharing }) : D, inTime(sharing ? 1 : 0.8));
@@ -1295,6 +1329,10 @@ const MODEL = (() => {
         real.nodes = plan.nodes;
         if (best && real.steered > best.steered * (1 - 1e-6)) break;
         best = real;
+        if (opt.onDraft && !told && spent() > PATIENCE) {
+          told = true;
+          opt.onDraft({ ...best, status: 'feasible', time: spent() });
+        }
         if (turn === 3 || spent() > limit * 0.8) break;
         const next = optimize(prepare(s, { ...opt, sharing }), inTime(1));
         if (!next.lanes) break;

@@ -3,7 +3,8 @@
 // time limit and the optimality gap reported.
 //   opt.root is the solved relaxation of a problem that differs only in its bounds; every result carries its own.
 //   opt.near is the same for a problem with the same rows but other bounds and costs: a head start, not an answer.
-//   opt.above, with opt.near: give up once the cost is sure to end above this.
+//   opt.onBest(answer) hears once about the best solution so far, if the search takes longer than opt.patience ms.
+//   opt.above: give up once the cost is sure to end above this.
 //   opt.start may hold a solution that is already known: the search only looks for better ones.
 //   opt.rootCuts(x) may return extra valid rows, added at the root only when they are violated.
 const NET_MILP = (() => {
@@ -80,11 +81,12 @@ const NET_MILP = (() => {
       for (let j = 0; j < P.n; j++) v += P.c[j] * x[j];
       return v;
     };
+    const above = opt.above == null ? INF : sgn * (opt.above - P.objConst) * cs;
     let root = opt.root;
     let st = 'optimal';
     if (opt.near) {
       root = opt.near.clone().change(P, cost);
-      const tried = root.reopt(600, deadline, opt.above ? sgn * (opt.above - P.objConst) * cs : INF);
+      const tried = root.reopt(600, deadline, above);
       if (tried === 'above') return { status: 'above', time: Date.now() - t0, nodes: 0 };
       if (tried !== 'optimal') root = null; // it was not that near
     }
@@ -259,11 +261,17 @@ const NET_MILP = (() => {
       const node = open[pick];
       open[pick] = open[open.length - 1];
       open.pop();
+      if (node.bound > above) continue;
       if (inc && node.bound >= incObj - Math.max(absTol, gapTol * Math.abs(incObj))) {
         passed = Math.min(passed, node.bound);
         continue;
       }
       nodes++;
+      if (inc && opt.onBest && Date.now() - t0 > opt.patience) {
+        const bound = open.reduce((low, o) => Math.min(low, o.bound), Math.min(node.bound, passed, incObj));
+        opt.onBest({ x: inc.slice(), obj: realObj(inc), gap: (incObj - bound) / Math.max(1e-9, Math.abs(incObj)) });
+        opt.onBest = null;
+      }
       // warm start: the previous node's basis stays dual feasible when bounds change
       const want = new Map();
       for (const [j, lo, hi] of node.bnds) want.set(j, [lo, hi]);
@@ -279,7 +287,7 @@ const NET_MILP = (() => {
       };
       const it0 = lp.iters;
       setAll(lp);
-      const stop = inc ? incObj - Math.max(absTol, gapTol * Math.abs(incObj)) : INF;
+      const stop = Math.min(above, inc ? incObj - Math.max(absTol, gapTol * Math.abs(incObj)) : INF);
       let s = lp.reopt(maxIt, deadline, stop);
       if ((s === 'optimal' && lp.residual() > 1e-5) || s === 'iterations' || s === 'unbounded') {
         lp = root.clone();
@@ -337,16 +345,6 @@ const NET_MILP = (() => {
         open.push(down, upN);
       } else {
         open.push(upN, down);
-      }
-      if (opt.onProgress && (nodes & 31) === 0) {
-        let lb = INF;
-        for (const o of open) lb = Math.min(lb, o.bound);
-        opt.onProgress({
-          nodes,
-          best: inc ? (sgn * incObj) / cs + P.objConst : null,
-          bound: (sgn * lb) / cs + P.objConst,
-          time: Date.now() - t0,
-        });
       }
     }
     let openBound = Math.min(incObj, passed);

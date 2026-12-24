@@ -242,6 +242,18 @@ test('every sample network solves to a proven plan that beats today', () => {
   }
 });
 
+test('a search that takes long shows its best plan so far', () => {
+  const { make, goals } = SAMPLES.list.find(s => s.id === 'online');
+  const drafts = [];
+  const scenario = { net: make(), goals: { ...goals, automate: 1, rent: 1 } };
+  const plan = MODEL.solve(scenario, { timeLimit: 2500, onDraft: p => drafts.push(p) });
+  assert.equal(drafts.length, 1);
+  assert.equal(drafts[0].status, 'feasible');
+  assert.equal(drafts[0].unmet, 0);
+  assert.ok(drafts[0].gap > 0 && drafts[0].steered >= plan.steered * (1 - 1e-9));
+  structuredClone(drafts[0]); // it has to fit through a message between threads
+});
+
 test('a parcel costs what its distance zone says, whatever the volume', () => {
   const online = SAMPLES.list.find(s => s.id === 'online');
   const net = online.make();

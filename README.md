@@ -68,7 +68,7 @@ It is one mixed-integer program that picks the sites, their size, how each one i
 
 ## How far to trust it
 
-- The solver is written from scratch in JavaScript: a sparse revised simplex, with branch and bound and local search on top. It proves its plan is within 0.01% of the best possible (0.05% when every customer must have a single site), or shows the gap that is left. A network with 100 customers and 20 possible sites takes a second or two.
+- The solver is written from scratch in JavaScript: a sparse revised simplex, with branch and bound and local search on top. It proves its plan is within 0.01% of the best possible (0.05% when every customer must have a single site), or shows the gap that is left. A network with 100 customers and 20 possible sites takes a second or two. If a search needs longer, the best plan so far is on screen after about a second while it goes on.
 - Safety stock does not grow in a straight line, so that proof holds for a close straight-line stand-in. The plan then defends itself at the true cost: one site less, one more, and each site against its nearest alternatives. In 240 random networks this found the cheapest of every possible combination of sites each time, and one of the tests repeats that check.
 - Random networks were also solved with [HiGHS](https://highs.dev), an established open-source solver: every plan this tool calls proven came out the same there, within that tolerance.
 - The live run is a separate day-by-day simulation with random orders and delays, so it checks the plan instead of repeating it. On the sample networks 90 to 96% of units arrive on time, with stock within 4% of what the plan expects.

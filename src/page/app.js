@@ -101,13 +101,15 @@ const APP = (() => {
   function work(job, post) {
     const { kind, scenario, plan, options } = job;
     if (kind === 'plan') {
-      if (job.first) post({ first: MODEL.today(scenario) }); // known at once, and something to look at
-      const best = MODEL.solve(scenario, { timeLimit: 6000 });
-      if (job.quick || !best.lanes) return { plan: best };
-      post({ plan: best });
+      if (job.quick) return { plan: MODEL.solve(scenario, { timeLimit: 6000 }) };
+      const today = MODEL.today(scenario);
+      if (job.first) post({ first: today }); // known at once, and something to look at
+      const best = MODEL.solve(scenario, { onDraft: draft => post({ draft, today }) });
+      if (!best.lanes) return { plan: best };
+      post({ plan: best, today });
       return {
         plan: best,
-        today: MODEL.today(scenario),
+        today,
         months: MODEL.year(scenario, best),
         knock: ANALYSIS.knockouts(scenario, best),
       };
@@ -229,6 +231,7 @@ const APP = (() => {
   const curves = channel();
   let version = 0;
   let arrived = 0;
+  let before = null; // the plan before the one on screen
   let loaded = 0; // answers to questions about an earlier network do not count
   let curveTimer = 0;
   let busyTimer = 0;
@@ -241,28 +244,29 @@ const APP = (() => {
     busyTimer = setTimeout(() => arrived < mine && emit('busy', true), 350);
     const take = r => {
       if (r.first) return mine === version && emit('first', r.first);
-      if (mine < arrived || mine <= loaded || !r.plan) return;
-      const isNew = mine > arrived || !S.plan;
-      arrived = mine;
-      const before = ready() ? S.plan : null;
-      if (isNew) {
-        S.plan = r.plan;
+      const plan = r.draft || r.plan;
+      if (mine < arrived || mine <= loaded || !plan) return;
+      // a draft is the best plan of a search that still goes on; what changed is told against the plan before it
+      if (!S.plan || !S.plan.draft) before = ready() ? S.plan : null;
+      if (mine > arrived || !S.plan) {
+        S.plan = r.draft ? { ...plan, draft: true } : plan;
         S.told = tell(S.anchor || before, S.plan);
-        if (!quick) S.anchor = null;
+        if (!quick && !r.draft) S.anchor = null;
       }
-      if (!r.plan.lanes) {
+      if (!r.draft) arrived = mine;
+      if (!plan.lanes) {
         S.today = S.months = S.points = S.knock = null;
         S.month = 0;
       }
-      S.behind = !r.months; // the comparison with today still belongs to the plan before this one
+      if (r.today) S.today = r.today;
+      S.behind = !r.today; // the comparison with today still belongs to the plan before this one
       if (r.months) {
-        S.today = r.today;
         S.months = r.months;
         S.knock = r.knock;
         S.told = tellYear(S.told);
       }
-      if (mine === version) emit('busy', false);
-      emit('plan', { quick, complete: !!r.months });
+      if (mine === version && !r.draft) emit('busy', false);
+      emit('plan', { quick, complete: !!r.months, draft: !!r.draft });
     };
     planner.ask({ kind: 'plan', scenario: S.scenario, quick, first: !S.plan }, take).then(take, error => {
       if (mine !== version) return;

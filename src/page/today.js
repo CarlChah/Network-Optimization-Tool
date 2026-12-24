@@ -28,6 +28,7 @@ APP.today = (() => {
     $('#showBest').setAttribute('aria-pressed', now === 'best');
   }
   function show(today) {
+    if (today && !known()) return;
     if (today) return place.look(S.today, words('Today', S.today), { back: false });
     APP.emit('look', null);
     place.look(null);
@@ -85,9 +86,10 @@ APP.today = (() => {
   APP.on('first', plan => {
     if (act === 'wait' && plan.lanes && plan.open.length) showToday(plan);
   });
-  APP.on('plan', ({ complete }) => {
+  APP.on('plan', ({ complete, draft }) => {
     if (act === 'best') finish();
-    if (act && (complete || !ready())) {
+    clearTimeout(timer);
+    if (act && (complete || draft || !ready())) {
       const changes = known() && Math.abs(S.today.cost - S.plan.cost) > S.plan.cost * 1e-3;
       if (!changes || hurry) finish();
       else {
@@ -98,5 +100,6 @@ APP.today = (() => {
     render();
   });
   APP.on('looking', render);
+  APP.on('load', render);
   return { open, finish, render };
 })();
