@@ -717,11 +717,20 @@ const TEMPLATE = (() => {
 
   // tables: { name: { headers, rows: [{ header: value }] } } from a workbook, CSV files or pasted cells
   //   options: name, unit, perVehicle (how many units fill a truck; scales the default costs), parcel (units may also go
-  //   as parcels, one each), currency (of the data; the default costs are converted to it), locate(lat, lon) -> country
+  //   as parcels, one each), currency (of the data; the default costs are converted to it), worth (of one unit,
+  //   where the data gives no value), locate(lat, lon) -> country
   // -> { report, net, defaults: [what was filled in] }
   function read(
     tables,
-    { name = 'My network', unit = 'units', perVehicle = 26, parcel = false, currency = 'USD', locate = () => '' } = {},
+    {
+      name = 'My network',
+      unit = 'units',
+      perVehicle = 26,
+      parcel = false,
+      currency = 'USD',
+      worth = 0,
+      locate = () => '',
+    } = {},
   ) {
     const R = CHECK.report(name);
     const t = {};
@@ -835,7 +844,7 @@ const TEMPLATE = (() => {
     const row = id => (t.products || []).find(p => p.product === id) || {};
     const products = ids.map(id => ({
       id,
-      value: row(id).value ?? cents(500),
+      value: row(id).value ?? (worth > 0 ? worth : cents(500)),
       capacity_use: row(id).space || 1,
       cost_factor: row(id).freight_factor || 1,
       ...(row(id).articles > 0 && { articles: row(id).articles }),
@@ -851,7 +860,8 @@ const TEMPLATE = (() => {
           'not in the products table',
           'Write it exactly as in the products table, or add it there.',
         );
-    if (products.some(p => row(p.id).value == null))
+    const unvalued = products.some(p => row(p.id).value == null);
+    if (unvalued && !(worth > 0))
       defaults.push(`Value of ${products.length > 1 ? 'some products' : 'the product'}: ${each(500)} a unit`);
 
     /* customers and sites */
@@ -1046,6 +1056,7 @@ const TEMPLATE = (() => {
     return {
       report: R,
       defaults,
+      unvalued, // the data does not say what a unit is worth
       net: {
         name,
         unit,

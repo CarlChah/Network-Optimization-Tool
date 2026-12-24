@@ -1899,6 +1899,9 @@ h2 + .event {
   border-top: 1px solid var(--line);
   border-radius: 0 0 11px 0;
 }
+.outcome .knobs input {
+  width: 104px;
+}
 .outcome .warn {
   margin-top: 6px;
   color: #f0b36a;

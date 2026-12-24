@@ -77,11 +77,22 @@ APP.decision = (() => {
     const from = Object.keys(by).sort((a, b) => by[b] - by[a]);
     return on.length && !from.some(hit) ? from : [];
   }
+  // a tariff is a share of the value of the goods, which the data may not have told
+  function guessed() {
+    const { events, net } = S.scenario;
+    const taxed = events.some(e => e.on !== false && e.kind === 'tariff');
+    const [p, ...more] = net.products;
+    return taxed &&
+      !more.length &&
+      (net.assumed || []).some(t => +(/^Value of the product: \D*([\d.]+) a unit/.exec(t) || [])[1] === +p.value)
+      ? `, if a unit is worth the assumed ${CHARTS.price(p.value)}`
+      : '';
+  }
   function trouble({ trouble: t, today = S.today }) {
     if (!t) return '';
     const by = t.after - t.before;
     if (Math.abs(by) >= t.before * 1e-3)
-      return `${cause()} ${by > 0 ? 'adds' : 'takes'} ${money(Math.abs(by))} a year ${by > 0 ? 'to' : 'off'} the cost of today’s network.`;
+      return `${cause()} ${by > 0 ? 'adds' : 'takes'} ${money(Math.abs(by))} a year ${by > 0 ? 'to' : 'off'} the cost of today’s network${guessed()}.`;
     const from = spared(today);
     return `${cause()} hardly changes the cost of today’s network${from.length ? `, since its goods come from ${names(from)}` : ''}.`;
   }

@@ -115,7 +115,7 @@ You can also type a change: `close Chicago`, `why not Memphis`, `demand +20% in 
 | Where it went: a city, a US, Canadian or British postal code, or an address in one line | What the carrier charged, to set freight prices to yours |
 | How much: pallets, cartons, units, or the weight | The city of the warehouse, when its name does not say it |
 
-Customers, today's sites and how the year runs come out of the file. The tool adds the warehouse markets worth looking at for a new site, at the rents and wages of each place, lists everything it assumed, and asks what a shipment file cannot say, such as where the goods come from. Write “Long Beach, CA from China”, and duties and tariffs count for them. 200,000 rows are read in about two seconds.
+Customers, today's sites and how the year runs come out of the file. The tool adds the warehouse markets worth looking at for a new site, at the rents and wages of each place, lists everything it assumed, and asks what a shipment file cannot say, such as where the goods come from and what a pallet of them is worth. Write “Long Beach, CA from China”, and duties and tariffs count for them. 200,000 rows are read in about two seconds.
 
 Money can be in US, Canadian or Australian dollars, euros, British pounds or Swiss francs. The tool takes the currency from the file or from the country of the customers, lets you change it, and converts the planning values it fills in at the [Federal Reserve's rates](https://www.federalreserve.gov/releases/h10/current/) of December 18, 2026.
 

@@ -16,6 +16,7 @@ APP.data = (() => {
   let perVehicle = 26;
   let bills = {}; // what was paid last year, to hold the model against
   let coin = ''; // the currency the person picked
+  let worth = 0; // what one unit is worth, if the person says so
 
   /* ---------------- files out ---------------- */
   // a page shown inside Claude may not start downloads itself: there the viewer offers the file
@@ -135,6 +136,13 @@ APP.data = (() => {
       ${far.length ? `<p class="warn">That is far from typical. Check what one unit is and how many fill a truck.</p>` : ''}${b.before.unmet > 0.001 ? `<p class="warn">Today’s sites cannot carry ${percent(b.before.unmet, 1)} of the demand, so the figures are too low. Check their capacity.</p>` : ''}`;
   }
   const day = t => new Date(t).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' }); // prettier-ignore
+  // duties, tariffs and stock all follow what the goods are worth, so a guess is not good enough where they count
+  function asksWorth(n) {
+    if (!result.unvalued) return '';
+    const home = MODEL.homeOf(n);
+    const abroad = settings.tariffs || n.nodes.some(x => x.type === 'S' && x.country !== home);
+    return `<label>One unit is worth ${MONEY.sign().trim()} <input type="text" inputmode="decimal" data-worth value="${worth > 0 ? number(worth, worth % 1 ? 2 : 0) : ''}" placeholder="${number(n.products[0].value)}" aria-label="What one unit is worth">${abroad && !(worth > 0) ? ' <b class="warn">sets what tariffs cost</b>' : ''}</label>`;
+  }
   // what was filled in because the data did not say
   const assumed = () => [...((ship && ship.made.assumed) || []), ...result.defaults];
   function report() {
@@ -173,7 +181,7 @@ APP.data = (() => {
     const filled = assumed();
     return `<div class="outcome good"><h3>Your network is ready</h3><div class="look"><canvas data-preview></canvas><div>
         <div class="tiles">${facts.map(([v, t]) => `<div class="tile"><span class="value">${v}</span><span class="sub">${t}</span></div>`).join('')}</div>
-        </div></div>${questions()}${books()}<div class="knobs"><label>One unit is a <input type="text" data-unit value="${escape(unit)}" maxlength="20" aria-label="Unit"></label><label>Units on a full truck <input type="number" data-per min="1" step="1" value="${perVehicle}"></label><label>Money is in <select data-money>${Object.entries(
+        </div></div>${questions()}${books()}<div class="knobs"><label>One unit is a <input type="text" data-unit value="${escape(unit)}" maxlength="20" aria-label="Unit"></label><label>Units on a full truck <input type="number" data-per min="1" step="1" value="${perVehicle}"></label>${asksWorth(n)}<label>Money is in <select data-money>${Object.entries(
           MONEY.LIST,
         )
           .map(
@@ -283,6 +291,7 @@ APP.data = (() => {
     unit = 'pallets';
     perVehicle = 26;
     coin = '';
+    worth = 0;
   }
 
   // a lost sale costs about twice what the goods are worth, whatever a unit is
@@ -334,6 +343,7 @@ APP.data = (() => {
         perVehicle,
         parcel: !!ship && ship.made.parcel,
         currency,
+        worth,
         locate: (lat, lon) => NetworkMap.countryAt(APP.BASEMAP, lat, lon),
       });
     const known = settings.newer ? net().currency || 'USD' : coin;
@@ -606,7 +616,8 @@ APP.data = (() => {
     if (where) ship.options.where = { ...ship.options.where, [where]: t.value };
     if (bill) bills[bill] = Math.max(0, CHECK.num(t.value) || 0);
     if (t.dataset.money != null) coin = t.value;
-    if (column || option || bill || where || ['unit', 'per', 'money'].some(k => t.dataset[k] != null)) soon();
+    if (t.dataset.worth != null) worth = Math.max(0, CHECK.num(t.value) || 0);
+    if (column || option || bill || where || ['unit', 'per', 'money', 'worth'].some(k => t.dataset[k] != null)) soon();
   });
   for (const type of ['dragover', 'dragleave', 'drop'])
     box.addEventListener(type, e => {

@@ -57,6 +57,19 @@ test('planning values are converted, and figures from the data are not', () => {
   );
 });
 
+test('what a unit is worth is asked for only where the data does not say it', () => {
+  const guess = TEMPLATE.read(tables());
+  assert.equal(guess.unvalued, true);
+  assert.equal(guess.net.products[0].value, 500);
+  assert.match(guess.defaults.join(), /Value of the product: \$500/);
+  const told = TEMPLATE.read(tables(), { worth: 1200, currency: 'GBP' });
+  assert.equal(told.net.products[0].value, 1200);
+  assert.doesNotMatch(told.defaults.join(), /Value of the product/);
+  const listed = { ...tables(), products: rows([{ product: 'Tea', value: 800 }]) };
+  assert.equal(TEMPLATE.read(listed, { worth: 1200 }).unvalued, false);
+  assert.equal(TEMPLATE.read(listed, { worth: 1200 }).net.products[0].value, 800);
+});
+
 test('every figure and file carries the sign of the network', () => {
   MONEY.speak(() => 'EUR');
   try {
