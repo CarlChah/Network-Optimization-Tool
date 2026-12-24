@@ -587,5 +587,5 @@ APP.data = (() => {
       },
     ]);
   }
-  return { open, save, exportPlan };
+  return { open, save, workbook, exportPlan };
 })();

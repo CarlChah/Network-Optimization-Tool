@@ -26,7 +26,7 @@ The decision is large, hard to undo, and usually waits for a study. This tool gi
 
 ![Is it worth doing? The options, their payback and the cost of waiting](docs/decision.jpg)
 
-**4. Take it to the meeting.** **Export plan** writes a three-page brief as a PDF. The first page is the decision: what to do, what it takes, when the money is back and what the alternatives are. The other two hold the dated next steps, where the saving comes from, what could go wrong, and what the numbers rest on. The same plan is also available as a workbook, down to every lane.
+**4. Take it to the meeting.** **Export plan** writes a three-page brief as a PDF. The first page is the decision: what to do, what it takes, when the money is back and what the alternatives are. The other two hold the dated next steps, where the saving comes from, what could go wrong, and what the numbers rest on. For finance there is a **business case** in Excel, year by year and with live formulas: change the discount rate, the tax rate, the share of the savings you believe in or the size of an overrun, and see what is left. The plan itself is also available as a workbook, down to every lane.
 
 ![The first two pages of the decision brief](docs/brief.jpg)
 
@@ -128,6 +128,7 @@ npm test         # Node 20 or newer, no packages to install
 | `src/decision.js` | The coming years: when to make each move, what the options are worth and what waiting costs |
 | `src/simulate.js` | The day-by-day run |
 | `src/shipments.js`, `src/books.js` | A shipment file turned into a network, and the check against last year's bills |
+| `src/case.js` | The business case as a workbook with formulas |
 | `src/template.js`, `src/validate.js`, `src/xlsx.js` | Your own data in tables: columns, checks, Excel and CSV |
 | `src/study.js` | Opening a saved study: rebuilt field by field, so a file from someone else can only bring text and numbers |
 | `src/map.js`, `src/charts.js` | The map and the charts |

@@ -17,6 +17,7 @@ const PAGE = [
     'template.js',
     'shipments.js',
     'books.js',
+    'case.js',
     'study.js',
     'map.js',
     'charts.js',

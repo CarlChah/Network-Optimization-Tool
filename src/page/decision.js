@@ -240,6 +240,33 @@ APP.decision = (() => {
     };
   }
 
+  /* ---------------- for finance ---------------- */
+  let wanted = false; // the workbook was asked for before the answer was there
+  function excel() {
+    const { state, result: r } = ask();
+    wanted = state === 'busy';
+    if (wanted || !r || !r.rows || best(r).id === 'stay') {
+      if (APP.questions.asked() !== 'decide') APP.questions.ask('decide');
+      return;
+    }
+    const p = best(r);
+    const { title, problem, text, agenda } = forBrief(r);
+    APP.data.workbook(
+      'business-case.xlsx',
+      CASE.sheets({
+        net: APP.net().name || 'My network',
+        title,
+        text: `${problem} ${text}`.trim(),
+        steps: p.steps,
+        rows: r.rows.map(x => ({ ...x, name: name(x), mine: x === p })),
+        options: r.options,
+        basis: APP.brief.basis(r),
+        agenda,
+      }),
+    );
+  }
+  APP.on('answer', () => wanted && ask().state !== 'busy' && excel());
+
   /* ---------------- on the dashboard ---------------- */
   const TABS = { options: 'Options', stay: 'If nothing changes', wrong: 'If we are wrong', next: 'Next steps' };
   function draw(body) {
@@ -268,7 +295,7 @@ APP.decision = (() => {
           ? 'Pricing the wait…'
           : ''
     }</p>
-      <div class="knobs">${choice('growth', 'Demand grows', [-5, 0, 3, 5, 10, 15, 20, 30], v => `${v}% a year`)}${choice('lead', 'A new site runs after', [1, 3, 6, 9, 12], v => count(v, 'month'))}${choice('pace', 'Most moves a year', [1, 2, 3, 4, 99], v => (v > 6 ? 'no limit' : v))}${choice('years', 'Look ahead', [3, 5, 7, 10], v => `${v} years`)}<button class="btn small" data-memo>Put it in a brief</button></div>
+      <div class="knobs">${choice('growth', 'Demand grows', [-5, 0, 3, 5, 10, 15, 20, 30], v => `${v}% a year`)}${choice('lead', 'A new site runs after', [1, 3, 6, 9, 12], v => count(v, 'month'))}${choice('pace', 'Most moves a year', [1, 2, 3, 4, 99], v => (v > 6 ? 'no limit' : v))}${choice('years', 'Look ahead', [3, 5, 7, 10], v => `${v} years`)}<span class="pair"><button class="btn small" data-memo>Put it in a brief</button>${p.id === 'stay' ? '' : '<button class="btn small" data-finance title="Year by year in Excel, with live formulas">For finance</button>'}</span></div>
       <div class="finding right"><div class="plot stack"><h3>Money in and out against changing nothing, added up</h3><div class="plot"></div></div>
       <div class="facts"><div class="seg small" role="tablist" aria-label="Details">${Object.entries(TABS)
         .map(([k, text]) => `<button role="tab" data-decide="${k}" aria-selected="${tab === k}">${text}</button>`)
@@ -421,6 +448,7 @@ APP.decision = (() => {
       APP.dashboard.render();
     }
     if (b.dataset.memo !== undefined) APP.brief.open();
+    if (b.dataset.finance !== undefined) excel();
     if (b.dataset.allowRent !== undefined)
       APP.change('The plan may rent space', s => (s.goals.rent = 1), { panels: true });
     if (b.dataset.option) {
@@ -438,5 +466,5 @@ APP.decision = (() => {
   }
   APP.on('leave', leave);
 
-  return { draw, ask, trouble, forBrief, name, best, apart, leave };
+  return { draw, ask, trouble, forBrief, name, best, apart, leave, excel };
 })();

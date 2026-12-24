@@ -185,6 +185,7 @@ APP.brief = (() => {
     if (!b) return;
     toggle(false);
     if (b.dataset.export === 'brief') open();
+    else if (b.dataset.export === 'case') APP.decision.excel();
     else APP.data.exportPlan();
   });
   document.addEventListener('pointerdown', e => !e.target.closest('.export') && toggle(false));
@@ -193,5 +194,5 @@ APP.brief = (() => {
     toggle(false);
     button.focus();
   });
-  return { open };
+  return { open, basis };
 })();

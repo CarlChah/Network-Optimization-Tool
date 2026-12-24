@@ -680,6 +680,10 @@ input[type='range']:hover::-webkit-slider-thumb {
   padding: 8px 0 12px;
   background: #191d25;
 }
+.pair {
+  display: inline-flex;
+  gap: 6px;
+}
 .inspector .seg {
   display: flex;
   margin-bottom: 10px;

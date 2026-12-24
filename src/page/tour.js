@@ -138,7 +138,7 @@ APP.tour = (() => {
       title: 'Only the numbers you need',
       go: () => dashboard.show('strategy'),
       text: () =>
-        'The tabs hold cost, service, risk and carbon, all compared with today. “Save plan” keeps a plan to compare the next one with, and “Export plan” writes a brief for your meeting.',
+        'The tabs hold cost, service, risk and carbon, all compared with today. “Save plan” keeps a plan to compare the next one with, and “Export plan” writes a brief for your meeting and a business case for finance.',
       task: 'Open “My view”.',
       show: () => dashboard.show('mine'),
       done: () => S.view === 'mine',

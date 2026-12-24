@@ -436,22 +436,33 @@ const DECISION = (() => {
         const was = s.moves.length ? on.priced(before, year, change) : after;
         const y = during(year, s, was, after);
         const cost = s.cost * rise(year) * times;
+        const flow = [];
         out.value += worth(year) * (stay - y.run - cost);
         out.aims += worth(year) * (weight(old) - stay - (y.weight - y.run));
         out.invest += cost;
         out.spent += worth(year) * cost;
         out.moves = Math.max(out.moves, s.moves.length);
-        out.steps.push({ year, moves: s.moves, cost, run: y.run });
+        out.steps.push({ year, moves: s.moves, cost, run: y.run, flow, old: shares([old, 1]), parts: shares([was, y.lead / 12], [after, 1 - y.lead / 12], y.double) }); // prettier-ignore
         // month by month: the investment is spent while the new sites are made ready
         const ready = Math.max(1, y.lead);
         for (let m = 1; m <= 12; m++) {
           const run = (m <= y.lead ? was : after).cost / 12;
           const double = m > y.lead && m <= y.lead + y.overlap ? y.double / y.overlap : 0;
-          out.cash.push(out.cash[out.cash.length - 1] + stay / 12 - run - double - (m <= ready ? cost / ready : 0));
+          const once = m <= ready ? cost / ready : 0;
+          flow.push([stay / 12, run + double, once]);
+          out.cash.push(out.cash[out.cash.length - 1] + stay / 12 - run - double - once);
         }
         before = sites;
       }
       return { ...out, payback: back(out.cash), sites: before };
+    }
+    // a year's cost by what it is spent on: { 'Freight out': $ }, from plans that each ran for a share of the year
+    function shares(...list) {
+      const double = typeof list[list.length - 1] === 'number' ? list.pop() : 0;
+      const out = {};
+      for (const [p, part] of list) for (const t of p.terms) out[t.label] = (out[t.label] || 0) + t.cost * part;
+      if (double) out['Old and new sites side by side'] = double;
+      return out;
     }
     // the month from which the money is back for good, or null if that is beyond the years looked at
     function back(cash) {

@@ -690,6 +690,10 @@ input[type='range']:hover::-webkit-slider-thumb {
   padding: 8px 0 12px;
   background: #191d25;
 }
+.pair {
+  display: inline-flex;
+  gap: 6px;
+}
 .inspector .seg {
   display: flex;
   margin-bottom: 10px;
@@ -2047,7 +2051,7 @@ h2 + .event {
   <button class="btn" id="openTour" title="A short tour that teaches how to use this">Show me around</button>
   <button class="btn" id="openData">Your data</button>
   <div class="export"><button class="btn primary" id="saveResults" aria-haspopup="true" aria-expanded="false" aria-controls="exportMenu">Export plan</button>
-    <div class="menu" id="exportMenu" hidden><button data-export="brief"><b>Decision brief</b><span>What to do, what it is worth and when, as a PDF</span></button><button data-export="workbook"><b>Workbook</b><span>Costs, sites, customers, lanes and months, for Excel</span></button></div></div>
+    <div class="menu" id="exportMenu" hidden><button data-export="brief"><b>Decision brief</b><span>What to do, what it is worth and when, as a PDF</span></button><button data-export="case"><b>Business case</b><span>Year by year with live formulas, for finance to check in Excel</span></button><button data-export="workbook"><b>Workbook</b><span>Costs, sites, customers, lanes and months, for Excel</span></button></div></div>
 </header>
 
 <div class="app">
@@ -6218,22 +6222,33 @@ const DECISION = (() => {
         const was = s.moves.length ? on.priced(before, year, change) : after;
         const y = during(year, s, was, after);
         const cost = s.cost * rise(year) * times;
+        const flow = [];
         out.value += worth(year) * (stay - y.run - cost);
         out.aims += worth(year) * (weight(old) - stay - (y.weight - y.run));
         out.invest += cost;
         out.spent += worth(year) * cost;
         out.moves = Math.max(out.moves, s.moves.length);
-        out.steps.push({ year, moves: s.moves, cost, run: y.run });
+        out.steps.push({ year, moves: s.moves, cost, run: y.run, flow, old: shares([old, 1]), parts: shares([was, y.lead / 12], [after, 1 - y.lead / 12], y.double) }); // prettier-ignore
         // month by month: the investment is spent while the new sites are made ready
         const ready = Math.max(1, y.lead);
         for (let m = 1; m <= 12; m++) {
           const run = (m <= y.lead ? was : after).cost / 12;
           const double = m > y.lead && m <= y.lead + y.overlap ? y.double / y.overlap : 0;
-          out.cash.push(out.cash[out.cash.length - 1] + stay / 12 - run - double - (m <= ready ? cost / ready : 0));
+          const once = m <= ready ? cost / ready : 0;
+          flow.push([stay / 12, run + double, once]);
+          out.cash.push(out.cash[out.cash.length - 1] + stay / 12 - run - double - once);
         }
         before = sites;
       }
       return { ...out, payback: back(out.cash), sites: before };
+    }
+    // a year's cost by what it is spent on: { 'Freight out': $ }, from plans that each ran for a share of the year
+    function shares(...list) {
+      const double = typeof list[list.length - 1] === 'number' ? list.pop() : 0;
+      const out = {};
+      for (const [p, part] of list) for (const t of p.terms) out[t.label] = (out[t.label] || 0) + t.cost * part;
+      if (double) out['Old and new sites side by side'] = double;
+      return out;
     }
     // the month from which the money is back for good, or null if that is beyond the years looked at
     function back(cash) {
@@ -7898,9 +7913,80 @@ const XLSX_MIN = (() => {
     }
     return outb;
   }
+  // looks a cell of a grid can have: [font, fill, border, number format, alignment]
+  const LOOKS = {
+    title: [2, 0, 0, 0],
+    bold: [3, 0, 0, 0],
+    boldRight: [3, 0, 0, 0, 'right'],
+    boldMoney: [3, 0, 0, 166],
+    right: [0, 0, 0, 0, 'right'],
+    note: [4, 0, 0, 0, 'indent'],
+    head: [1, 2, 0, 0],
+    headRight: [1, 2, 0, 0, 'right'],
+    money: [0, 0, 0, 166],
+    sum: [3, 0, 1, 166],
+    pct: [0, 0, 0, 9],
+    factor: [0, 0, 0, 167],
+    ratio: [3, 0, 0, 168],
+    inputPct: [5, 3, 2, 9],
+    wrap: [0, 0, 0, 0, 'wrap'],
+  };
+  const styleOf = Object.fromEntries(Object.keys(LOOKS).map((k, i) => [k, i + 6]));
+  const looks = Object.values(LOOKS)
+    .map(
+      ([font, fill, border, format, align]) =>
+        `<xf numFmtId="${format}" fontId="${font}" fillId="${fill}" borderId="${border}" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1"${align ? ` applyAlignment="1"><alignment ${align === 'wrap' ? 'wrapText="1" vertical="top"' : align === 'indent' ? 'horizontal="left" indent="1"' : `horizontal="${align}"`}/></xf>` : '/>'}`,
+    )
+    .join('');
+  // one line over months, drawn by the spreadsheet itself from the cells it points at
+  function chartXml({ title, sheet, cats, values, points }) {
+    const at = ref => `'${esc(sheet)}'!${ref}`;
+    const cache = list =>
+      `<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="${list.length}"/>${list.map((v, i) => `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>`).join('')}</c:numCache>`;
+    const small = '<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="900"><a:solidFill><a:srgbClr val="595959"/></a:solidFill></a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>'; // prettier-ignore
+    const axis = (id, other, pos, more) =>
+      `<c:axId val="${id}"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="${pos}"/>${more}<c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="low"/><c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="A6A6A6"/></a:solidFill></a:ln></c:spPr>${small}<c:crossAx val="${other}"/>`;
+    const named = text => `<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="900" b="0"/></a:pPr><a:r><a:rPr lang="en-US" sz="900" b="0"/><a:t>${esc(text)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>`; // prettier-ignore
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:roundedCorners val="0"/><c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1100" b="1"/></a:pPr><a:r><a:rPr lang="en-US" sz="1100" b="1"/><a:t>${esc(title)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title><c:autoTitleDeleted val="0"/><c:plotArea><c:layout/><c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/><c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>Added up</c:v></c:tx><c:spPr><a:ln w="25400" cap="rnd"><a:solidFill><a:srgbClr val="1F6FC9"/></a:solidFill><a:round/></a:ln></c:spPr><c:marker><c:symbol val="none"/></c:marker><c:cat><c:numRef><c:f>${at(cats)}</c:f>${cache(points.map((_, i) => i + 1))}</c:numRef></c:cat><c:val><c:numRef><c:f>${at(values)}</c:f>${cache(points)}</c:numRef></c:val><c:smooth val="0"/></c:ser><c:marker val="1"/><c:axId val="111"/><c:axId val="222"/></c:lineChart><c:catAx>${axis(111, 222, 'b', named('Months from the decision'))}<c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:tickLblSkip val="6"/><c:noMultiLvlLbl val="0"/></c:catAx><c:valAx>${axis(222, 111, 'l', '<c:majorGridlines><c:spPr><a:ln w="6350"><a:solidFill><a:srgbClr val="E3E3E3"/></a:solidFill></a:ln></c:spPr></c:majorGridlines><c:numFmt formatCode="$#,##0" sourceLinked="0"/>')}<c:crosses val="autoZero"/><c:crossBetween val="midCat"/></c:valAx></c:plotArea><c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`;
+  }
+  const drawingXml = ([x0, y0, x1, y1]) => {
+    const spot = (tag, x, y) => `<xdr:${tag}><xdr:col>${x}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${y}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:${tag}>`; // prettier-ignore
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><xdr:twoCellAnchor>${spot('from', x0, y0)}${spot('to', x1, y1)}<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="2" name="Chart 1"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>`;
+  };
   // sheets: [{name, headers:[...], rows:[[...]], widths:[...], formats:{colIndex:'int'|'dec'|'pct'|'dec2'}}]
+  // or, with formulas and looks: [{name, widths, freeze: rows, grid: [[{v: value, f: formula, s: look}]], chart}]
+  function gridXml(sh, i, ct) {
+    const cell = (c, x, y) => {
+      if (!c || ((c.v === '' || c.v == null) && !c.s)) return '';
+      const at = `r="${colName(x)}${y + 1}"${c.s ? ` s="${styleOf[c.s]}"` : ''}`;
+      const f = c.f ? `<f>${esc(c.f)}</f>` : '';
+      if (typeof c.v === 'number' && isFinite(c.v)) return `<c ${at}>${f}<v>${c.v}</v></c>`;
+      if (c.v === '' || c.v == null) return `<c ${at}/>`;
+      return f ? `<c ${at} t="str">${f}<v>${esc(c.v)}</v></c>` : `<c ${at} t="inlineStr"><is><t xml:space="preserve">${esc(c.v)}</t></is></c>`; // prettier-ignore
+    };
+    const rows = sh.grid.map((r, y) => `<row r="${y + 1}">${r.map((c, x) => cell(c, x, y)).join('')}</row>`).join('');
+    const cols = sh.widths.map((w, j) => `<col min="${j + 1}" max="${j + 1}" width="${w}" customWidth="1"/>`).join('');
+    const pane = sh.freeze ? `<pane ySplit="${sh.freeze}" topLeftCell="A${sh.freeze + 1}" activePane="bottomLeft" state="frozen"/>` : ''; // prettier-ignore
+    const xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView${sh.freeze ? '' : ' showGridLines="0"'} workbookViewId="0"${i === 0 ? ' tabSelected="1"' : ''}>${pane}</sheetView></sheetViews><sheetFormatPr defaultRowHeight="13"/><cols>${cols}</cols><sheetData>${rows}</sheetData><pageSetup orientation="landscape" fitToHeight="0"/>${sh.chart ? '<drawing r:id="rId1"/>' : ''}</worksheet>`;
+    const out = [{ name: `xl/worksheets/sheet${i + 1}.xml`, data: te.encode(xml) }];
+    if (sh.chart) {
+      const k = i + 1;
+      const link = (type, to) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${to}"/></Relationships>`; // prettier-ignore
+      ct.push(
+        `<Override PartName="/xl/drawings/drawing${k}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/><Override PartName="/xl/charts/chart${k}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`,
+      );
+      for (const [name, data] of [
+        [`xl/worksheets/_rels/sheet${k}.xml.rels`, link('drawing', `../drawings/drawing${k}.xml`)],
+        [`xl/drawings/drawing${k}.xml`, drawingXml(sh.chart.at)],
+        [`xl/drawings/_rels/drawing${k}.xml.rels`, link('chart', `../charts/chart${k}.xml`)],
+        [`xl/charts/chart${k}.xml`, chartXml(sh.chart)],
+      ])
+        out.push({ name, data: te.encode(data) });
+    }
+    return out;
+  }
   function write(sheets) {
-    const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="0.0"/><numFmt numFmtId="165" formatCode="0.0%"/></numFmts><fonts count="2"><font><sz val="10"/><name val="Arial"/></font><font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Arial"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F3A5F"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment wrapText="1" vertical="center"/></xf><xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+    const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="5"><numFmt numFmtId="164" formatCode="0.0"/><numFmt numFmtId="165" formatCode="0.0%"/><numFmt numFmtId="166" formatCode="$#,##0;-$#,##0"/><numFmt numFmtId="167" formatCode="0.000"/><numFmt numFmtId="168" formatCode="$0.00"/></numFmts><fonts count="6"><font><sz val="10"/><name val="Arial"/></font><font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Arial"/></font><font><b/><sz val="14"/><name val="Arial"/></font><font><b/><sz val="10"/><name val="Arial"/></font><font><sz val="9"/><color rgb="FF6B6B6B"/><name val="Arial"/></font><font><b/><sz val="10"/><color rgb="FF1F3FBF"/><name val="Arial"/></font></fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F3A5F"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFF6CC"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border><border><left/><right/><top style="thin"><color rgb="FF8C8C8C"/></top><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFD9C36A"/></left><right style="thin"><color rgb="FFD9C36A"/></right><top style="thin"><color rgb="FFD9C36A"/></top><bottom style="thin"><color rgb="FFD9C36A"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${6 + Object.keys(LOOKS).length}"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment wrapText="1" vertical="center"/></xf><xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>${looks}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
     const FMT = { int: 2, dec: 3, pct: 4, dec2: 5 };
     const entries = [];
     const ct = [
@@ -7914,6 +8000,7 @@ const XLSX_MIN = (() => {
       );
       wbs += `<sheet name="${esc(sh.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`;
       wrels += `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`;
+      if (sh.grid) return entries.push(...gridXml(sh, i, ct));
       const cols = (sh.widths || sh.headers.map(h => Math.max(10, Math.min(48, String(h).length + 3))))
         .map((w, j) => `<col min="${j + 1}" max="${j + 1}" width="${w}" customWidth="1"/>`)
         .join('');
@@ -7950,7 +8037,7 @@ const XLSX_MIN = (() => {
       {
         name: 'xl/workbook.xml',
         data: te.encode(
-          `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${wbs}</sheets></workbook>`,
+          `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${wbs}</sheets>${sheets.some(s => s.grid) ? '<calcPr calcId="191029" fullCalcOnLoad="1"/>' : ''}</workbook>`,
         ),
       },
       {
@@ -9775,6 +9862,210 @@ const BOOKS = (() => {
     return { net: out, before, after, by };
   }
   return { today, fit };
+})();
+
+// The business case as a workbook that finance can check and change: every sum is a formula, and the few numbers people
+// argue about stand on top as inputs. Takes what decision.js worked out, returns sheets for xlsx.js.
+const CASE = (() => {
+  const col = i => String.fromCharCode(65 + i); // enough for ten years and a total
+  const sum = list => list.reduce((a, b) => a + b, 0);
+  const round = v => Math.round(v * 100) / 100;
+
+  // -> { v: value, f: formula, s: style }. The values are worked out here too, for programs that do not calculate.
+  function sheets({ net, title, text, steps, rows, options, basis, agenda }) {
+    const n = steps.length;
+    const years = steps.map(s => s.year);
+    const { discount } = options;
+    const labels = [];
+    for (const s of steps)
+      for (const part of [s.old, s.parts]) for (const k of Object.keys(part)) if (!labels.includes(k)) labels.push(k);
+    const used = labels.filter(k => steps.some(s => Math.abs(s.old[k] || 0) + Math.abs(s.parts[k] || 0) > 0.5));
+
+    /* ---- the case by year ---- */
+    const grid = [];
+    const put = (...cells) => grid.push(cells) && grid.length; // the number of the row just written
+    const last = col(n); // the column of the last year; the total stands next to it
+    const total = col(n + 1);
+    const line = (name, values, formula, style = 'money') => {
+      const row = grid.length + 1;
+      return put(
+        { v: name, s: style === 'sum' ? 'bold' : '' },
+        ...values.map((v, i) => (formula ? { v, f: formula(col(i + 1), i), s: style } : { v: round(v), s: style })),
+        { v: sum(values), f: `SUM(B${row}:${last}${row})`, s: style },
+      );
+    };
+    put({ v: title, s: 'title' });
+    put({ v: text });
+    put({
+      v: `${net}. Costs are in US dollars. Yellow cells are yours to change; everything else follows.`,
+      s: 'note',
+    });
+    put();
+    put({ v: 'What you can change', s: 'head' }, { v: '', s: 'head' }, { v: '', s: 'head' });
+    const input = (name, v, s, note) => `$B$${put({ v: name }, { v, s }, { v: note, s: 'note' })}`;
+    const rate = input('Discount rate', discount / 100, 'inputPct', 'What a dollar loses by coming a year later');
+    const come = input('Share of the savings that comes true', 1, 'inputPct', 'Set it to 80% to see a cautious case');
+    const over = input('One-off costs against the plan', 1, 'inputPct', '130% is a budget that runs over by 30%');
+    const tax = input('Tax rate', 0, 'inputPct', 'One-off costs are deducted in the year they are paid');
+    put();
+    put({ v: 'What comes out', s: 'head' }, { v: '', s: 'head' }, { v: '', s: 'head' });
+    const out = grid.length;
+    (put(), put(), put(), put());
+    put();
+    const head = (name, first = name) =>
+      put({ v: first, s: 'head' }, ...years.map(y => ({ v: `Year ${y}`, s: 'headRight' })), {
+        v: 'Total',
+        s: 'headRight',
+      });
+
+    const block = (name, key) => {
+      head(name);
+      const from = grid.length + 1;
+      for (const k of used)
+        line(
+          k,
+          steps.map(s => s[key][k] || 0),
+        );
+      const to = grid.length;
+      const values = steps.map(s => sum(used.map(k => round(s[key][k] || 0))));
+      const at = line('In all', values, c => `SUM(${c}${from}:${c}${to})`, 'sum');
+      put();
+      return { at, values };
+    };
+    const old = block('If nothing changes', 'old');
+    const fresh = block('With the change', 'parts');
+
+    head('What the change is worth');
+    const saving = steps.map((s, i) => old.values[i] - fresh.values[i]);
+    const once = steps.map(s => round(s.cost));
+    const plan = line('One-off costs as planned', once);
+    const saved = line('Saving', saving, c => `(${c}${old.at}-${c}${fresh.at})*${come}`);
+    const paid = line(
+      'One-off costs',
+      once.map(v => -v),
+      c => `-${c}${plan}*${over}`,
+    );
+    const taxed = line(
+      'Tax',
+      once.map(() => 0),
+      c => `-(${c}${saved}+${c}${paid})*${tax}`,
+    );
+    const cash = saving.map((v, i) => v - once[i]);
+    const flow = line('Cash in and out', cash, c => `SUM(${c}${saved}:${c}${taxed})`, 'sum');
+    const added = cash.map((_, i) => sum(cash.slice(0, i + 1)));
+    const run = grid.length + 1;
+    put({ v: 'Added up' }, ...added.map((v, i) => ({ v, f: i ? `${col(i)}${run}+${col(i + 1)}${flow}` : `B${flow}`, s: 'money' }))); // prettier-ignore
+    const factor = years.map(y => (1 + discount / 100) ** -(y - 1));
+    const weight = put({ v: 'Weight in today’s money' }, ...factor.map((v, i) => ({ v, f: `(1+${rate})^-${i}`, s: 'factor' }))); // prettier-ignore
+    const now = line(
+      'In today’s money',
+      cash.map((v, i) => v * factor[i]),
+      c => `${c}${flow}*${c}${weight}`,
+      'sum',
+    );
+
+    /* ---- month by month ---- */
+    const months = steps.flatMap(s => s.flow);
+    const M = "'Month by month'!";
+    const end = months.length + 1;
+    let so = 0;
+    const month = months.map(([was, is, once], i) => {
+      const r = i + 2;
+      so += was - is - once;
+      return [
+        { v: i + 1 },
+        { v: round(was), s: 'money' },
+        { v: round(is), s: 'money' },
+        { v: round(once), s: 'money' },
+        { v: was - is - once, f: `(B${r}-C${r})*${"'Business case'!"}${come}-D${r}*${"'Business case'!"}${over}`, s: 'money' }, // prettier-ignore
+        { v: so, f: i ? `F${r - 1}+E${r}` : `E${r}`, s: 'money' },
+        { v: so < -1 ? i + 1 : 0, f: `IF(F${r}<-1,A${r},0)` },
+      ];
+    });
+    const sums = month.map(r => r[5].v);
+    const back = Math.max(...month.map(r => r[6].v));
+    const worth = sum(cash.map((v, i) => v * factor[i]));
+    const spent = sum(once.map((v, i) => v * factor[i]));
+    grid[out] = [{ v: 'Worth in today’s money', s: 'bold' }, { v: worth, f: `${total}${now}`, s: 'boldMoney' }, { v: `Over ${n} years, against changing nothing`, s: 'note' }]; // prettier-ignore
+    grid[out + 1] = [
+      { v: 'Money back after, in months', s: 'bold' },
+      { v: back === months.length ? 'not in time' : back ? back + 1 : 0, f: `IF(MAX(${M}G2:G${end})=${months.length},"not in time",IF(MAX(${M}G2:G${end})=0,0,MAX(${M}G2:G${end})+1))`, s: 'boldRight' }, // prettier-ignore
+      { v: 'The month from which it stays in the black, before tax', s: 'note' },
+    ];
+    grid[out + 2] = [{ v: 'Most money tied up', s: 'bold' }, { v: Math.max(0, -Math.min(...sums)), f: `MAX(0,-MIN(${M}F2:F${end}))`, s: 'boldMoney' }, { v: 'The deepest point on the way, before tax', s: 'note' }]; // prettier-ignore
+    grid[out + 3] = [
+      { v: 'Worth for every dollar spent once', s: 'bold' },
+      { v: spent ? worth / spent : 0, f: `IF(SUMPRODUCT(B${paid}:${last}${paid},B${weight}:${last}${weight})=0,0,B${out + 1}/-SUMPRODUCT(B${paid}:${last}${paid},B${weight}:${last}${weight}))`, s: 'ratio' }, // prettier-ignore
+      { v: 'After the money itself is back', s: 'note' },
+    ];
+
+    /* ---- the other options, next steps, what it rests on ---- */
+    const list = (name, headers, widths, rows) => ({
+      name,
+      widths,
+      grid: [headers.map((h, i) => ({ v: h, s: i ? 'headRight' : 'head' })), ...rows],
+      freeze: 1,
+    });
+    return [
+      {
+        name: 'Business case',
+        widths: [40, ...Array(n + 1).fill(15), 3],
+        grid,
+        chart: {
+          title: 'Money in and out against changing nothing, added up ($)',
+          sheet: 'Month by month',
+          cats: `$A$2:$A$${end}`,
+          values: `$F$2:$F$${end}`,
+          points: sums,
+          at: [n + 3, 3, n + 13, 23],
+        },
+      },
+      list(
+        'Month by month',
+        [
+          'Month',
+          'If nothing changes',
+          'With the change',
+          'One-off, as planned',
+          'In and out',
+          'Added up',
+          'In the red',
+        ],
+        [9, 18, 18, 18, 16, 16, 12],
+        month,
+      ),
+      list(
+        'Options',
+        [
+          'Option',
+          'One-off ($)',
+          'Pays back (months)',
+          `Worth over ${n} years ($)`,
+          `Cost in year ${n} ($)`,
+          'On time',
+        ],
+        [34, 16, 20, 24, 20, 12],
+        rows.map(x => [
+          { v: x.name + (x.mine ? ' (recommended)' : ''), s: x.mine ? 'bold' : '' },
+          { v: round(x.invest), s: 'money' },
+          x.payback == null
+            ? { v: x.id === 'stay' ? '' : 'not in time', s: 'right' }
+            : { v: x.id === 'stay' ? '' : x.payback },
+          { v: round(x.value), s: 'money' },
+          { v: round(x.end.cost), s: 'money' },
+          { v: x.end.fast, s: 'pct' },
+        ]),
+      ),
+      {
+        name: 'Next steps',
+        widths: [18, 46, 90],
+        freeze: 1,
+        grid: [['When', 'What', ''].map(v => ({ v, s: 'head' })), ...agenda.map(x => x.map((v, i) => ({ v, s: i === 1 ? 'bold' : '' })))], // prettier-ignore
+      },
+      { name: 'What it rests on', widths: [120], grid: basis.map(v => [{ v, s: 'wrap' }]) },
+    ];
+  }
+  return { sheets };
 })();
 
 // A saved study, from a file or from the last visit. It may come from someone else, so nothing in it is taken as it is:
@@ -15441,6 +15732,33 @@ APP.decision = (() => {
     };
   }
 
+  /* ---------------- for finance ---------------- */
+  let wanted = false; // the workbook was asked for before the answer was there
+  function excel() {
+    const { state, result: r } = ask();
+    wanted = state === 'busy';
+    if (wanted || !r || !r.rows || best(r).id === 'stay') {
+      if (APP.questions.asked() !== 'decide') APP.questions.ask('decide');
+      return;
+    }
+    const p = best(r);
+    const { title, problem, text, agenda } = forBrief(r);
+    APP.data.workbook(
+      'business-case.xlsx',
+      CASE.sheets({
+        net: APP.net().name || 'My network',
+        title,
+        text: `${problem} ${text}`.trim(),
+        steps: p.steps,
+        rows: r.rows.map(x => ({ ...x, name: name(x), mine: x === p })),
+        options: r.options,
+        basis: APP.brief.basis(r),
+        agenda,
+      }),
+    );
+  }
+  APP.on('answer', () => wanted && ask().state !== 'busy' && excel());
+
   /* ---------------- on the dashboard ---------------- */
   const TABS = { options: 'Options', stay: 'If nothing changes', wrong: 'If we are wrong', next: 'Next steps' };
   function draw(body) {
@@ -15469,7 +15787,7 @@ APP.decision = (() => {
           ? 'Pricing the wait…'
           : ''
     }</p>
-      <div class="knobs">${choice('growth', 'Demand grows', [-5, 0, 3, 5, 10, 15, 20, 30], v => `${v}% a year`)}${choice('lead', 'A new site runs after', [1, 3, 6, 9, 12], v => count(v, 'month'))}${choice('pace', 'Most moves a year', [1, 2, 3, 4, 99], v => (v > 6 ? 'no limit' : v))}${choice('years', 'Look ahead', [3, 5, 7, 10], v => `${v} years`)}<button class="btn small" data-memo>Put it in a brief</button></div>
+      <div class="knobs">${choice('growth', 'Demand grows', [-5, 0, 3, 5, 10, 15, 20, 30], v => `${v}% a year`)}${choice('lead', 'A new site runs after', [1, 3, 6, 9, 12], v => count(v, 'month'))}${choice('pace', 'Most moves a year', [1, 2, 3, 4, 99], v => (v > 6 ? 'no limit' : v))}${choice('years', 'Look ahead', [3, 5, 7, 10], v => `${v} years`)}<span class="pair"><button class="btn small" data-memo>Put it in a brief</button>${p.id === 'stay' ? '' : '<button class="btn small" data-finance title="Year by year in Excel, with live formulas">For finance</button>'}</span></div>
       <div class="finding right"><div class="plot stack"><h3>Money in and out against changing nothing, added up</h3><div class="plot"></div></div>
       <div class="facts"><div class="seg small" role="tablist" aria-label="Details">${Object.entries(TABS)
         .map(([k, text]) => `<button role="tab" data-decide="${k}" aria-selected="${tab === k}">${text}</button>`)
@@ -15622,6 +15940,7 @@ APP.decision = (() => {
       APP.dashboard.render();
     }
     if (b.dataset.memo !== undefined) APP.brief.open();
+    if (b.dataset.finance !== undefined) excel();
     if (b.dataset.allowRent !== undefined)
       APP.change('The plan may rent space', s => (s.goals.rent = 1), { panels: true });
     if (b.dataset.option) {
@@ -15639,7 +15958,7 @@ APP.decision = (() => {
   }
   APP.on('leave', leave);
 
-  return { draw, ask, trouble, forBrief, name, best, apart, leave };
+  return { draw, ask, trouble, forBrief, name, best, apart, leave, excel };
 })();
 
 // Questions a network study has to answer. Each one is a button in plain words; the answer takes over the dashboard with
@@ -17426,7 +17745,7 @@ APP.data = (() => {
       },
     ]);
   }
-  return { open, save, exportPlan };
+  return { open, save, workbook, exportPlan };
 })();
 
 // The decision brief on screen: runs the analyses it needs, shows the pages and saves them as a PDF. Also the menu that
@@ -17616,6 +17935,7 @@ APP.brief = (() => {
     if (!b) return;
     toggle(false);
     if (b.dataset.export === 'brief') open();
+    else if (b.dataset.export === 'case') APP.decision.excel();
     else APP.data.exportPlan();
   });
   document.addEventListener('pointerdown', e => !e.target.closest('.export') && toggle(false));
@@ -17624,7 +17944,7 @@ APP.brief = (() => {
     toggle(false);
     button.focus();
   });
-  return { open };
+  return { open, basis };
 })();
 
 // The first screen: say what the problem is, pick a network, and go. What may change, what matters most and how far to
@@ -17961,7 +18281,7 @@ APP.tour = (() => {
       title: 'Only the numbers you need',
       go: () => dashboard.show('strategy'),
       text: () =>
-        'The tabs hold cost, service, risk and carbon, all compared with today. “Save plan” keeps a plan to compare the next one with, and “Export plan” writes a brief for your meeting.',
+        'The tabs hold cost, service, risk and carbon, all compared with today. “Save plan” keeps a plan to compare the next one with, and “Export plan” writes a brief for your meeting and a business case for finance.',
       task: 'Open “My view”.',
       show: () => dashboard.show('mine'),
       done: () => S.view === 'mine',
@@ -18333,6 +18653,7 @@ APP.tour = (() => {
       { text: 'Show me around', extra: 'A short tour, help, how this works', run: APP.tour.begin },
       { text: 'Decision brief', extra: 'For the board, as a PDF report', run: APP.brief.open },
       { text: 'Export the plan as a workbook', extra: 'Excel', run: APP.data.exportPlan },
+      { text: 'Export the business case', extra: 'Excel, for finance', run: APP.decision.excel },
       { text: 'Save this plan', run: APP.dashboard.savePlan },
       { text: 'Use your own data', run: () => APP.data.open() },
       { text: 'Pick another network', run: APP.start.open },
