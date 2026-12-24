@@ -5490,6 +5490,19 @@ const MODEL = (() => {
     const goals = { ...scenario.goals, ...AS_IT_IS };
     return solve({ ...scenario, goals, blocked: [...(scenario.blocked || []), ...elsewhere] }, { fixed: ids });
   }
+  // what the tariffs in effect cost with the flows of this plan, whether or not it was made for them
+  function tariffBill(scenario, plan) {
+    const C = conditions(scenario);
+    const worth = Object.fromEntries(scenario.net.products.map(p => [p.id, +p.value || 0]));
+    const bill = { cost: 0, units: 0 };
+    for (const l of plan.lanes) {
+      const points = C.duty(C.N[l.from].country, C.N[l.to].country);
+      if (!points) continue;
+      bill.cost += l.qty * worth[l.product] * points;
+      bill.units += l.qty;
+    }
+    return bill;
+  }
   function year(scenario, plan, each) {
     const fixed = Array.isArray(plan) ? plan : keep(plan);
     const months = [];
@@ -5523,6 +5536,7 @@ const MODEL = (() => {
     WEEKS,
     solve,
     today,
+    tariffBill,
     year,
     curve,
     keep,
@@ -6534,10 +6548,97 @@ const ANALYSIS = (() => {
     return out;
   }
 
+  /* ---------------- pay a tariff, switch suppliers or move? ---------------- */
+  // What the tariffs in effect add to the cost of the sites that run today: with the purchases of before ("pay"), with the
+  // best purchases there are now ("same"), and in the best network ("best"); who delivers what in each case; and the first
+  // two for lower and higher tariffs. Without a tariff in effect it plays one of "size" points on everything from abroad.
+  function tariffs(scenario, plan, { size = 25 } = {}, each = () => {}) {
+    const { net } = scenario;
+    const N = Object.fromEntries(net.nodes.map(n => [n.id, n]));
+    const events = scenario.events || [];
+    const makers = net.nodes.filter(n => n.type === 'S');
+    const home = M.homeOf(net);
+    const set = events.filter(e => e.kind === 'tariff' && e.on !== false && M.allYear(e) && +e.size > 0);
+    const on = set.length
+      ? set
+      : [...new Set(makers.map(n => n.country))]
+          .filter(c => c && c !== home)
+          .map(target => ({ kind: 'tariff', target, size, from: 1, to: 12, on: true }));
+    const taxed = on.map(e => ({ country: e.target, size: +e.size }));
+    const out = { example: !set.length, taxed, rows: [], steps: [] };
+    if (!on.length) return out;
+    const rest = events.filter(e => !set.includes(e));
+    const at = k => ({ ...scenario, events: [...rest, ...on.map(e => ({ ...e, size: e.size * k }))] });
+    const run = s => M.today(s) || M.solve(s, { fixed: plan.open });
+    const before = run(at(0));
+    const same = run(at(1));
+    if (!before.lanes || !same.lanes) return null;
+    const bill = M.tariffBill(at(1), before);
+    const points = id => sum(taxed.filter(t => t.country === N[id].country), t => t.size); // prettier-ignore
+    const bought = (p, id) => (p.sources[id] || { units: 0 }).units;
+    Object.assign(out, {
+      before: before.cost,
+      pay: bill.cost,
+      units: bill.units,
+      left: M.tariffBill(at(1), same).units, // still bought where the tariff is
+      same: same.cost - before.cost,
+      open: before.open,
+      rows: makers
+        .map(n => ({
+          id: n.id,
+          country: n.country,
+          points: points(n.id),
+          before: bought(before, n.id),
+          after: bought(same, n.id),
+        }))
+        .filter(r => r.before || r.after),
+    });
+    // the same for lower and higher tariffs, from none to twice as much
+    const now = Math.max(...taxed.map(t => t.size));
+    const most = Math.max(50, 2 * now);
+    const marks = Array.from({ length: 11 }, (_, i) => (i * most) / 10);
+    for (const x of marks) {
+      const p = x ? run(at(x / now)) : before;
+      const pay = (bill.cost * x) / now;
+      const added = Math.max(0, p.cost - before.cost);
+      out.steps.push({ points: x, pay, same: Math.min(pay, added), units: M.tariffBill(at(1), p).units });
+    }
+    out.now = now;
+    // a source without the tariff that is at its limit: what a fifth more from there would save
+    const flow = {};
+    for (const l of same.lanes) flow[`${l.from}|${l.product}`] = (flow[`${l.from}|${l.product}`] || 0) + l.qty;
+    const still = new Set(same.lanes.filter(l => N[l.from].type === 'S' && points(l.from)).map(l => l.product));
+    const makes = net.supply.filter(s => still.has(s.product) && N[s.supplier]);
+    out.alone = [...still].filter(k => !makes.some(s => s.product === k && !points(s.supplier) && +s.qty > 0));
+    const full = makes.filter(
+      s => !points(s.supplier) && +s.qty > 0 && flow[`${s.supplier}|${s.product}`] > 0.98 * s.qty,
+    );
+    out.more = full
+      .slice(0, 5)
+      .map(s => {
+        const supply = net.supply.map(x => (x === s ? { ...x, qty: x.qty * 1.2 } : x));
+        const p = run({ ...at(1), net: { ...net, supply } });
+        return { id: s.supplier, product: s.product, qty: 0.2 * s.qty, saves: same.cost - p.cost };
+      })
+      .filter(x => x.saves > 1e-3 * same.cost)
+      .sort((a, b) => b.saves - a.saves);
+    each({ ...out });
+    // new sites on top, and whether the tariff is what makes them the best ones
+    const best = out.example ? M.solve(at(1), quick) : plan;
+    const calm = M.solve(at(0), quick);
+    if (best.lanes && calm.lanes) {
+      out.best = { cost: best.cost - before.cost, open: best.open };
+      out.calm = { cost: calm.cost - before.cost, open: calm.open };
+      for (const r of out.rows) r.best = bought(best, r.id);
+    }
+    return out;
+  }
+
   return {
     greenfield,
     levers,
     inPlace,
+    tariffs,
     futures,
     FUTURES,
     knockouts,
@@ -7289,7 +7390,17 @@ const DECISION = (() => {
     if ((!events.length && !market.length) || !today || !today.lanes) return null;
     const calm = { ...scenario, events: [], goals: { ...goals, ...Object.fromEntries(market.map(k => [k, 1])) } };
     const p = M.today(calm);
-    return p && p.lanes ? { before: p.cost, after: today.cost } : null;
+    if (!p || !p.lanes) return null;
+    const out = { before: p.cost, after: today.cost };
+    // today's sites already buy where it is cheapest now, so with a tariff there is also the bill of not doing that
+    if (!market.length && events.every(e => e.kind === 'tariff')) {
+      out.paid = p.cost + M.tariffBill(scenario, p).cost;
+      const units = (plan, id) => (plan.sources[id] || { units: 0 }).units;
+      out.moved = Object.keys(p.sources)
+        .map(id => [id, units(today, id) - units(p, id)])
+        .filter(([, by]) => Math.abs(by) >= 1);
+    }
+    return out;
   }
 
   // What customers notice when the network changes: where their orders come from, and how many days they are on the road.
@@ -13892,6 +14003,61 @@ const CHARTS = (() => {
     refocus();
   }
 
+  /* ---------------- what a tariff costs, from none to twice as much ---------------- */
+  // steps: [{ points, pay, same }]; now: the tariff in effect
+  function climb(root, steps, { now }) {
+    const [W, H] = size(root);
+    const [L, R, T, B] = [50, 118, 14, 36];
+    const far = steps.at(-1).points;
+    const high = Math.max(1, ...steps.map(s => s.pay)) * 1.04;
+    const x = v => L + ((W - L - R) * v) / far;
+    const y = v => T + (H - T - B) * (1 - v / high);
+    const lines = [
+      ['Keep buying', 'pay', '#8b939e'],
+      ['Switch suppliers', 'same', BLUE],
+    ];
+    const path = k => line(steps.map(s => [x(s.points), y(s[k])]));
+    const [first, second] = lines.map(([, k]) => y(steps.at(-1)[k]));
+    const ends = [first, Math.min(Math.max(second, first + 15), H - B)];
+    const cell = (x(far) - x(0)) / (steps.length - 1);
+    const refocus = draw(
+      root,
+      svg(
+        W,
+        H,
+        'What the tariff adds a year, by its size',
+        gridY(ticks(0, high, 3), y, L, W - R) +
+          ticks(0, far, W < 420 ? 2 : 4)
+            .map(v => `<text x="${x(v)}" y="${H - 20}" text-anchor="middle">${v ? '+' : ''}${number(v)}</text>`)
+            .join('') +
+          `<text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle">points of tariff</text>` +
+          `<path d="${path('pay')}L${steps
+            .map(s => `${x(s.points).toFixed(1)} ${y(s.same).toFixed(1)}`)
+            .reverse()
+            .join('L')}Z" fill="${BLUE}" opacity=".12"/>` +
+          `<path d="M${x(now)} ${T}V${H - B}" stroke="${INK}" stroke-dasharray="3 3"/><text class="strong" x="${x(now) - 5}" y="${T + 9}" text-anchor="end">this tariff</text>` +
+          lines
+            .map(
+              ([, k, color]) =>
+                `<path d="${path(k)}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round"/>`,
+            )
+            .join('') + // prettier-ignore
+          lines
+            .map(
+              ([name, , color], i) =>
+                `<path d="M${W - R + 5} ${ends[i]}h8" stroke="${color}" stroke-width="2.5"/><text class="strong" x="${W - R + 17}" y="${ends[i] + 4}">${name}</text>`,
+            )
+            .join('') +
+          steps.map((s, i) => hot(i, `${s.points} points`, x(s.points) - cell / 2, T, cell, H - T - B)).join(''),
+      ),
+    );
+    hover(root, i => {
+      const s = steps[i];
+      return `<b>${s.points ? `+${number(s.points)} points` : 'No new tariff'}</b><br>Keep buying as before: ${money(s.pay)}<br>Switch suppliers: ${money(s.same)}`;
+    });
+    refocus();
+  }
+
   /* ---------------- a range per row: how cost spreads over many futures ---------------- */
   // rows: { name, low, median, high, tip, strong }
   function ranges(root, rows, { pick } = {}) {
@@ -14117,6 +14283,7 @@ const CHARTS = (() => {
     columns,
     tradeoff,
     breakEven,
+    climb,
     offer,
     holds,
     ranges,
@@ -15327,6 +15494,7 @@ const APP = (() => {
     if (kind === 'ways') return ANALYSIS.ways(scenario, plan);
     if (kind === 'offer') return ANALYSIS.offer(scenario, plan, options, post);
     if (kind === 'inplace') return ANALYSIS.inPlace(scenario, plan, options, post);
+    if (kind === 'tariffs') return ANALYSIS.tariffs(scenario, plan, options, post);
     if (kind === 'hold') return ANALYSIS.hold(scenario, plan, options, post);
     if (kind === 'why') return ANALYSIS.why(scenario, plan, job.id, (r, n, of) => post({ ...r, n, of }));
     if (kind === 'simulate') return SIMULATE.many(scenario, plan, options.runs, (n, of) => post({ n, of }));
@@ -18125,11 +18293,24 @@ APP.decision = (() => {
       ? `, if a unit is worth the assumed ${CHARTS.price(p.value)}`
       : '';
   }
+  // what buying elsewhere saves against paying a new tariff: every cost under that tariff counts on it
+  function switched(t = S.trouble) {
+    const saves = t && t.paid ? t.paid - t.after : 0;
+    if (!(saves > 0.05 * (t?.paid - t?.before)) || !(saves > 1e-3 * t.before)) return null;
+    const more = t.moved.filter(m => m[1] > 0).sort((a, b) => b[1] - a[1]);
+    const less = t.moved.filter(m => m[1] < 0).sort((a, b) => a[1] - b[1]);
+    if (!more.length || !less.length) return null;
+    const units = more.reduce((n, m) => n + m[1], 0);
+    return {
+      saves,
+      how: `buy ${number(+units.toPrecision(3))} ${unit()} a year from ${names(more.map(m => m[0]))} instead of ${names(less.map(m => m[0]))}`,
+    };
+  }
   function trouble({ trouble: t, today = S.today }) {
     if (!t) return '';
     const by = t.after - t.before;
     if (Math.abs(by) >= t.before * 1e-3)
-      return `${cause()} ${by > 0 ? 'adds' : 'takes'} ${money(Math.abs(by))} a year ${by > 0 ? 'to' : 'off'} the cost of today’s network${guessed()}.`;
+      return `${cause()} ${by > 0 ? 'adds' : 'takes'} ${money(Math.abs(by))} a year ${by > 0 ? 'to' : 'off'} the cost of today’s network${switched(t) ? ` if you switch suppliers, and ${money(t.paid - t.before)} if you keep buying as before` : ''}${guessed()}.`;
     const from = spared(today);
     return `${cause()} hardly changes the cost of today’s network${from.length ? `, since its goods come from ${names(from)}` : ''}.`;
   }
@@ -18230,6 +18411,9 @@ APP.decision = (() => {
     const run = quick
       ? [['Run today’s sites better', `worth ${money(quick.won)} a year without moving one: ${quick.how}`]]
       : [];
+    const buy = switched(r.trouble);
+    if (buy)
+      run.unshift(['Switch suppliers', `worth ${money(buy.saves)} a year against paying the tariff: ${buy.how}`]);
     if (!first)
       return [
         ...run.map(what => [month(0), ...what]),
@@ -18513,6 +18697,7 @@ APP.decision = (() => {
             `<tr${x === p ? ' class="now"' : ''}><td><button class="link" data-option="${x.id}" aria-pressed="${shown === x.id}" title="Show it on the map">${escape(name(x))}</button>${why(x) ? ` <small class="hint">${why(x)}</small>` : ''}</td><td class="num">${x.invest ? money(x.invest) : '–'}</td><td class="num">${x.id === 'stay' ? '–' : pays(x.payback)}</td><td class="num">${x.id === 'stay' ? '–' : money(x.value, true)}</td><td class="num">${money(x.end.cost)}</td><td class="num">${percent(x.end.fast)}</td></tr>`,
         )
         .join('')}</tbody></table>
+        ${switched(r.trouble) ? `<p class="hint">This counts on switching suppliers, worth <b>${money(switched(r.trouble).saves)} a year</b> against paying the tariff. <button class="btn small" data-switch>See how</button></p>` : ''}
         ${quick ? `<p class="hint">Before anyone moves: <b>${money(quick.won)} a year</b> can be won with the sites of today. <button class="btn small" data-quick>See how</button></p>` : ''}
         ${SHIPMENTS.guessed(APP.net()) ? `<p class="hint">The goods are taken to arrive at today’s sites, which holds back new ones. ${APP.data.asks() ? '<button class="btn small" data-inbound>Say where they come from</button>' : 'Put your ports, plants or suppliers on the map to change that.'}</p>` : ''}
         ${cheap ? `<p class="hint">${escape(cheap)} ${quotes} <button class="btn small" data-allow-rent>Let the plan rent</button></p>` : ''}
@@ -18620,6 +18805,7 @@ APP.decision = (() => {
       APP.dashboard.render();
     }
     if (b.dataset.quick !== undefined) return APP.questions.ask('inplace');
+    if (b.dataset.switch !== undefined) return APP.questions.ask('tariffs');
     if (b.dataset.watch !== undefined) return APP.questions.ask('hold');
     if (b.dataset.inbound !== undefined) return APP.data.again('inbound');
     if (b.dataset.ask !== undefined) APP.data.askForQuotes({ plan: best(ask().result).plan });
@@ -18646,6 +18832,8 @@ APP.decision = (() => {
     draw,
     ask,
     trouble,
+    switched,
+    guessed,
     goods,
     forBrief,
     name,
@@ -19204,6 +19392,139 @@ APP.inplace = (() => {
   return { draw, can, ask, summary };
 })();
 
+// "Pay the tariff, switch or move?": what a new tariff costs if the company keeps buying as it does, what is left of it
+// with other suppliers, and what new sites add to that. Without a tariff under What if, it plays one as an example.
+APP.tariffs = (() => {
+  const { $, S, unit, short, sum, ready } = APP;
+  const { escape, number, money, price, percent, listed } = CHARTS;
+  const { count } = APP.dashboard;
+  const SIZES = [10, 25, 50, 100];
+  let size = 25; // of the example
+  let last = '';
+
+  const names = ids => escape(APP.list(ids));
+  const units = v => `${number(+v.toPrecision(3))} ${escape(unit())}`;
+  function what(r) {
+    const [{ size: v }] = r.taxed;
+    const same = r.taxed.every(t => t.size === v);
+    const from = r.taxed.length > 3 ? `${r.taxed.length} countries` : listed(r.taxed.map(t => APP.nation(t.country)));
+    return `A tariff of ${same ? `+${number(v)} points` : `up to +${number(r.now)} points`} on goods from ${escape(from)}`;
+  }
+  const comes = r =>
+    r.rows.filter(x => x.after - x.before >= 1).sort((a, b) => b.after - b.before - a.after + a.before);
+  // from how many points on at least a twentieth of the taxed goods is bought elsewhere
+  const turns = r => r.steps.find(s => s.points && s.units < 0.95 * r.units);
+  const sites = (a, b) => a.filter(id => !b.includes(id));
+
+  function verdict(r) {
+    const saves = r.pay - r.same;
+    const lead = `${what(r)} ${r.example ? 'would cost' : 'costs'} <b>${money(r.pay)} a year if you keep buying as before</b>.`;
+    const each = `A new supplier without the tariff may ask up to ${price(r.pay / r.units)} a unit more than the ones you have, and still be the cheaper one.`; // prettier-ignore
+    if (!(r.pay > 0)) {
+      const from = [...r.rows].sort((a, b) => b.before - a.before).map(x => x.id);
+      return `<b>Nothing to do.</b> ${what(r)} does not touch what today’s sites buy: it comes from ${names(from)}.`;
+    }
+    const all = saves > 0.9 * r.pay;
+    if (saves > 0.05 * r.pay)
+      return `<b>Switch suppliers first.</b> ${lead} Buying ${units(sum(comes(r), x => x.after - x.before))} from ${names(comes(r).map(x => x.id))} instead ${all ? 'avoids nearly all of it' : `brings that down to <b>${money(r.same)}</b>`}, with the warehouses you have.`;
+    return r.alone.length
+      ? `<b>Pay it, and look for new suppliers.</b> ${lead} Nobody else on the map makes ${escape(listed(r.alone))}. ${each}`
+      : `<b>Pay it.</b> ${lead} The other suppliers cost more than the tariff or cannot deliver more, so switching saves ${saves > 1e-3 * r.pay ? `only ${money(saves)}` : 'nothing'}. ${each}`; // prettier-ignore
+  }
+  // does the tariff also change which sites are the best ones?
+  function moves(r) {
+    if (!r.best) return 'Working out what it means for the sites…';
+    const [comes, goes] = [sites(r.best.open, r.calm.open), sites(r.calm.open, r.best.open)];
+    if (!comes.length && !goes.length)
+      return 'The best sites are the same ones with and without this tariff, so it is no reason to move.';
+    const how = [goes.length && `${names(goes)} would be in it without the tariff`, comes.length && `${names(comes)} ${comes.length > 1 ? 'are' : 'is'} in it because of the tariff`].filter(Boolean); // prettier-ignore
+    return `The tariff also changes the best network: ${how.join(', ')}.`;
+  }
+
+  const can = () => ready() && S.scenario.net.nodes.some(n => n.type === 'S');
+  function ask() {
+    const key = String(size);
+    const a = APP.ask('tariffs', { kind: 'tariffs', options: { size } }, { again: last !== key });
+    last = key;
+    return a;
+  }
+  function draw(body) {
+    if (!can()) return (body.innerHTML = '<p class="wait">Put on the map where the goods come from first.</p>');
+    const a = ask();
+    const r = a.result;
+    if (a.state === 'error') return (body.innerHTML = `<p class="wait">This one stopped: ${escape(a.error)}</p>`);
+    if (!r || (!r.before && r.taxed.length))
+      return (body.innerHTML = `<p class="say"><b>${a.state === 'busy' ? 'Buying the same goods again, with the tariff…' : 'There is no plan to test a tariff on yet.'}</b></p>`); // prettier-ignore
+    if (!r.taxed.length)
+      return (body.innerHTML =
+        '<p class="say"><b>No tariff touches this network.</b> All goods come from the country where most of them are sold. If they come in through a port, click it on the map and say where they were made.</p>'); // prettier-ignore
+
+    const span = Math.max(r.pay, r.same, r.best ? r.best.cost : 0, 1);
+    const row = (name, text, v, cls = '') =>
+      `<tr><td><b>${name}</b></td><td class="asks-it">${text}</td><td class="run"><i class="${cls}" style="left:0;width:${((100 * Math.max(0, v)) / span).toFixed(2)}%"></i></td><td class="num"><b>${v < 0 ? `<span class="least">${money(-v)} less</span>` : money(v)}</b></td></tr>`;
+    const to = comes(r);
+    const table = [
+      row('Pay it', 'keep buying as before', r.pay, 'sum'),
+      row(
+        'Switch suppliers',
+        to.length && r.pay - r.same > 1e-3 * r.pay
+          ? `more from ${names(to.map(x => x.id))}`
+          : 'nothing better to switch to',
+        r.same,
+      ),
+    ];
+    if (r.best) {
+      const [opens, closes] = [sites(r.best.open, r.open), sites(r.open, r.best.open)];
+      if (opens.length || closes.length)
+        table.push(row('And move sites', [opens.length && `open ${opens.length > 2 ? opens.length : names(opens)}`, closes.length && `close ${closes.length > 2 ? closes.length : names(closes)}`].filter(Boolean).join(', '), r.best.cost, 'then')); // prettier-ignore
+    }
+    const [more] = r.more;
+    const turn = turns(r);
+    const tip = [
+      turn
+        ? `Switching starts to pay at about ${number(turn.points)} points.`
+        : `Up to ${number(r.steps.at(-1).points)} points, switching does not pay or nobody can deliver.`,
+      more &&
+        `${escape(short(more.id))} is at its limit: ${units(more.qty)} more a year from there would save another ${money(more.saves)}.`,
+      moves(r),
+      APP.decision.guessed().replace(/^, if (.*)$/, 'This counts on $1: a unit that is worth more pays more.'),
+    ].filter(Boolean);
+    const list = [...r.rows].sort((x, y) => y.after + y.before - x.after - x.before).slice(0, 8);
+    body.innerHTML = `<p class="say">${verdict(r)}</p>
+      <div class="knobs">${r.example ? `<label>Example <select data-tariff="size">${SIZES.map(v => `<option value="${v}"${v === size ? ' selected' : ''}>+${v} points on everything from abroad</option>`).join('')}</select></label><button class="btn small" data-tariff="use" title="Puts it under What if, so that every plan from here on includes it">Plan with this tariff</button>` : '<button class="btn small" data-tariff="edit">Change the tariff</button>'}<button class="btn small" data-tariff="decide">Is it worth moving sites?</button></div>
+      <div class="finding wins"><div class="facts"><table class="ways"><thead><tr><th colspan="2">What you can do</th><th class="run"></th><th class="num">Costs a year more than before</th></tr></thead><tbody>${table.join('')}</tbody></table>
+        <table><thead><tr><th>Bought from, ${escape(unit())} a year</th><th class="num">Before</th><th class="num">Switched</th>${r.best ? '<th class="num">Best network</th>' : ''}</tr></thead><tbody>${list
+          .map(
+            x =>
+              `<tr><td>${escape(short(x.id))} <small class="hint">${escape(APP.nation(x.country))}${x.points ? `, +${number(x.points)}` : ''}</small></td><td class="num">${number(x.before)}</td><td class="num">${x.after > x.before + 1 ? `<b>${number(x.after)}</b>` : number(x.after)}</td>${r.best ? `<td class="num">${number(x.best)}</td>` : ''}</tr>`,
+          )
+          .join('')}</tbody></table></div>
+      <div class="facts stack"><h3>From what tariff does switching pay?</h3><div class="plot"></div><p class="hint">${tip.join(' ')}</p></div></div>`; // prettier-ignore
+    CHARTS.climb(body.querySelector('.plot'), r.steps, { now: r.now });
+  }
+
+  $('#dock').addEventListener('change', e => {
+    if (e.target.dataset.tariff !== 'size') return;
+    size = +e.target.value;
+    APP.dashboard.render();
+  });
+  $('#dock').addEventListener('click', e => {
+    const b = e.target.closest('button[data-tariff]');
+    if (!b) return;
+    if (b.dataset.tariff === 'decide') return APP.questions.ask('decide');
+    if (b.dataset.tariff === 'edit') return APP.panels.showSide('events');
+    const { taxed } = APP.answerTo('tariffs').result;
+    APP.change(
+      `New tariffs, +${size} points`,
+      s => {
+        for (const t of taxed) s.events.push(APP.panels.event({ kind: 'tariff', target: t.country, size: t.size }));
+      },
+      { panels: true },
+    );
+  });
+  return { draw, can };
+})();
+
 // Questions a network study has to answer. Each one is a button in plain words; the answer takes over the dashboard with
 // one sentence, the evidence, and what to do with it.
 APP.questions = (() => {
@@ -19224,6 +19545,7 @@ APP.questions = (() => {
     'The network': [
       ['count', 'How many sites do we need?', 'Cost of running one more or one fewer'],
       ['where', 'Where should new sites go?', 'Best spots anywhere on the map'],
+      ['tariffs', 'Pay the tariff, switch or move?', 'What a new tariff costs, and the way out'],
       ['trade', 'What do speed and carbon cost?', 'The price of faster or greener delivery'],
     ],
     'How to run it': [
@@ -19430,6 +19752,7 @@ APP.questions = (() => {
     offer: body => APP.offer.draw(body),
     hold: body => APP.hold.draw(body),
     inplace: body => APP.inplace.draw(body),
+    tariffs: body => APP.tariffs.draw(body),
 
     /* ---- when ---- */
     when(body) {
@@ -21533,10 +21856,19 @@ APP.present = (() => {
         plan: today,
         figures: { cost: end.cost, fast: end.fast },
       });
+    const buy = D.switched(r.trouble);
+    if (buy)
+      out.push({
+        eyebrow: 'First, the buying',
+        title: `${money(buy.saves)} a year from switching suppliers`,
+        text: `${capital(buy.how)}. That is what it saves against paying the tariff.`,
+        plan: today,
+        figures: { cost: today.cost, fast: today.fast },
+      });
     const quick = APP.inplace.summary();
     if (quick)
       out.push({
-        eyebrow: 'First, without moving a warehouse',
+        eyebrow: buy ? 'Then, without moving a warehouse' : 'First, without moving a warehouse',
         title: `${money(quick.won)} a year from running these better`,
         text: `${capital(quick.how)}.`,
         plan: today,
@@ -21806,10 +22138,13 @@ APP.letter = (() => {
     const wait = told.figures.find(f => /waiting/.test(f[1]));
     const all = (r.wrong || []).find(w => w.id === 'all');
     const quick = APP.inplace.summary();
+    const buy = D.switched(r.trouble);
     const quotes = told.agenda.find(a => a[1] === D.ASK);
     const signed = told.agenda.find(a => /^Sign /.test(a[1]));
     const parts = [
       told.problem,
+      buy &&
+        `First, the buying: ${buy.how}. That saves ${money(buy.saves)} a year against paying the tariff, and every figure below counts on it.`,
       moves.length
         ? `I compared the ways our warehouses could run over the next ${told.years} years. My proposal: ${title}. ${told.text}`
         : `I compared the ways our warehouses could run over the next ${told.years} years, and ${title}. ${told.text.replace(' at the pace you set', '')}`,
@@ -22523,7 +22858,9 @@ APP.tour = (() => {
     }
     if (/^(rent|contract|3pl|outsource)\b/.test(s))
       out.push(goal('rent', 1, 'Let the plan rent contract space where it pays'));
-    if (/\b(tariff|duty|duties)\b/.test(s)) {
+    if (/\b(tariffs?|dut(y|ies)|suppliers?)\b/.test(s) && percentOf(s) == null)
+      out.push({ text: 'Pay the tariff, switch or move?', run: () => APP.questions.ask('tariffs') });
+    if (/\b(tariffs?|duty|duties)\b/.test(s)) {
       const v = percentOf(s) ?? 25;
       const countries = [
         ...new Set(

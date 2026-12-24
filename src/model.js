@@ -1472,6 +1472,19 @@ const MODEL = (() => {
     const goals = { ...scenario.goals, ...AS_IT_IS };
     return solve({ ...scenario, goals, blocked: [...(scenario.blocked || []), ...elsewhere] }, { fixed: ids });
   }
+  // what the tariffs in effect cost with the flows of this plan, whether or not it was made for them
+  function tariffBill(scenario, plan) {
+    const C = conditions(scenario);
+    const worth = Object.fromEntries(scenario.net.products.map(p => [p.id, +p.value || 0]));
+    const bill = { cost: 0, units: 0 };
+    for (const l of plan.lanes) {
+      const points = C.duty(C.N[l.from].country, C.N[l.to].country);
+      if (!points) continue;
+      bill.cost += l.qty * worth[l.product] * points;
+      bill.units += l.qty;
+    }
+    return bill;
+  }
   function year(scenario, plan, each) {
     const fixed = Array.isArray(plan) ? plan : keep(plan);
     const months = [];
@@ -1505,6 +1518,7 @@ const MODEL = (() => {
     WEEKS,
     solve,
     today,
+    tariffBill,
     year,
     curve,
     keep,

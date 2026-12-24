@@ -546,6 +546,61 @@ const CHARTS = (() => {
     refocus();
   }
 
+  /* ---------------- what a tariff costs, from none to twice as much ---------------- */
+  // steps: [{ points, pay, same }]; now: the tariff in effect
+  function climb(root, steps, { now }) {
+    const [W, H] = size(root);
+    const [L, R, T, B] = [50, 118, 14, 36];
+    const far = steps.at(-1).points;
+    const high = Math.max(1, ...steps.map(s => s.pay)) * 1.04;
+    const x = v => L + ((W - L - R) * v) / far;
+    const y = v => T + (H - T - B) * (1 - v / high);
+    const lines = [
+      ['Keep buying', 'pay', '#8b939e'],
+      ['Switch suppliers', 'same', BLUE],
+    ];
+    const path = k => line(steps.map(s => [x(s.points), y(s[k])]));
+    const [first, second] = lines.map(([, k]) => y(steps.at(-1)[k]));
+    const ends = [first, Math.min(Math.max(second, first + 15), H - B)];
+    const cell = (x(far) - x(0)) / (steps.length - 1);
+    const refocus = draw(
+      root,
+      svg(
+        W,
+        H,
+        'What the tariff adds a year, by its size',
+        gridY(ticks(0, high, 3), y, L, W - R) +
+          ticks(0, far, W < 420 ? 2 : 4)
+            .map(v => `<text x="${x(v)}" y="${H - 20}" text-anchor="middle">${v ? '+' : ''}${number(v)}</text>`)
+            .join('') +
+          `<text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle">points of tariff</text>` +
+          `<path d="${path('pay')}L${steps
+            .map(s => `${x(s.points).toFixed(1)} ${y(s.same).toFixed(1)}`)
+            .reverse()
+            .join('L')}Z" fill="${BLUE}" opacity=".12"/>` +
+          `<path d="M${x(now)} ${T}V${H - B}" stroke="${INK}" stroke-dasharray="3 3"/><text class="strong" x="${x(now) - 5}" y="${T + 9}" text-anchor="end">this tariff</text>` +
+          lines
+            .map(
+              ([, k, color]) =>
+                `<path d="${path(k)}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round"/>`,
+            )
+            .join('') + // prettier-ignore
+          lines
+            .map(
+              ([name, , color], i) =>
+                `<path d="M${W - R + 5} ${ends[i]}h8" stroke="${color}" stroke-width="2.5"/><text class="strong" x="${W - R + 17}" y="${ends[i] + 4}">${name}</text>`,
+            )
+            .join('') +
+          steps.map((s, i) => hot(i, `${s.points} points`, x(s.points) - cell / 2, T, cell, H - T - B)).join(''),
+      ),
+    );
+    hover(root, i => {
+      const s = steps[i];
+      return `<b>${s.points ? `+${number(s.points)} points` : 'No new tariff'}</b><br>Keep buying as before: ${money(s.pay)}<br>Switch suppliers: ${money(s.same)}`;
+    });
+    refocus();
+  }
+
   /* ---------------- a range per row: how cost spreads over many futures ---------------- */
   // rows: { name, low, median, high, tip, strong }
   function ranges(root, rows, { pick } = {}) {
@@ -771,6 +826,7 @@ const CHARTS = (() => {
     columns,
     tradeoff,
     breakEven,
+    climb,
     offer,
     holds,
     ranges,

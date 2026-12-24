@@ -733,7 +733,17 @@ const DECISION = (() => {
     if ((!events.length && !market.length) || !today || !today.lanes) return null;
     const calm = { ...scenario, events: [], goals: { ...goals, ...Object.fromEntries(market.map(k => [k, 1])) } };
     const p = M.today(calm);
-    return p && p.lanes ? { before: p.cost, after: today.cost } : null;
+    if (!p || !p.lanes) return null;
+    const out = { before: p.cost, after: today.cost };
+    // today's sites already buy where it is cheapest now, so with a tariff there is also the bill of not doing that
+    if (!market.length && events.every(e => e.kind === 'tariff')) {
+      out.paid = p.cost + M.tariffBill(scenario, p).cost;
+      const units = (plan, id) => (plan.sources[id] || { units: 0 }).units;
+      out.moved = Object.keys(p.sources)
+        .map(id => [id, units(today, id) - units(p, id)])
+        .filter(([, by]) => Math.abs(by) >= 1);
+    }
+    return out;
   }
 
   // What customers notice when the network changes: where their orders come from, and how many days they are on the road.

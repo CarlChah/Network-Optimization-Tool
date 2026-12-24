@@ -50,10 +50,19 @@ APP.present = (() => {
         plan: today,
         figures: { cost: end.cost, fast: end.fast },
       });
+    const buy = D.switched(r.trouble);
+    if (buy)
+      out.push({
+        eyebrow: 'First, the buying',
+        title: `${money(buy.saves)} a year from switching suppliers`,
+        text: `${capital(buy.how)}. That is what it saves against paying the tariff.`,
+        plan: today,
+        figures: { cost: today.cost, fast: today.fast },
+      });
     const quick = APP.inplace.summary();
     if (quick)
       out.push({
-        eyebrow: 'First, without moving a warehouse',
+        eyebrow: buy ? 'Then, without moving a warehouse' : 'First, without moving a warehouse',
         title: `${money(quick.won)} a year from running these better`,
         text: `${capital(quick.how)}.`,
         plan: today,

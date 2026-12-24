@@ -88,11 +88,24 @@ APP.decision = (() => {
       ? `, if a unit is worth the assumed ${CHARTS.price(p.value)}`
       : '';
   }
+  // what buying elsewhere saves against paying a new tariff: every cost under that tariff counts on it
+  function switched(t = S.trouble) {
+    const saves = t && t.paid ? t.paid - t.after : 0;
+    if (!(saves > 0.05 * (t?.paid - t?.before)) || !(saves > 1e-3 * t.before)) return null;
+    const more = t.moved.filter(m => m[1] > 0).sort((a, b) => b[1] - a[1]);
+    const less = t.moved.filter(m => m[1] < 0).sort((a, b) => a[1] - b[1]);
+    if (!more.length || !less.length) return null;
+    const units = more.reduce((n, m) => n + m[1], 0);
+    return {
+      saves,
+      how: `buy ${number(+units.toPrecision(3))} ${unit()} a year from ${names(more.map(m => m[0]))} instead of ${names(less.map(m => m[0]))}`,
+    };
+  }
   function trouble({ trouble: t, today = S.today }) {
     if (!t) return '';
     const by = t.after - t.before;
     if (Math.abs(by) >= t.before * 1e-3)
-      return `${cause()} ${by > 0 ? 'adds' : 'takes'} ${money(Math.abs(by))} a year ${by > 0 ? 'to' : 'off'} the cost of today’s network${guessed()}.`;
+      return `${cause()} ${by > 0 ? 'adds' : 'takes'} ${money(Math.abs(by))} a year ${by > 0 ? 'to' : 'off'} the cost of today’s network${switched(t) ? ` if you switch suppliers, and ${money(t.paid - t.before)} if you keep buying as before` : ''}${guessed()}.`;
     const from = spared(today);
     return `${cause()} hardly changes the cost of today’s network${from.length ? `, since its goods come from ${names(from)}` : ''}.`;
   }
@@ -193,6 +206,9 @@ APP.decision = (() => {
     const run = quick
       ? [['Run today’s sites better', `worth ${money(quick.won)} a year without moving one: ${quick.how}`]]
       : [];
+    const buy = switched(r.trouble);
+    if (buy)
+      run.unshift(['Switch suppliers', `worth ${money(buy.saves)} a year against paying the tariff: ${buy.how}`]);
     if (!first)
       return [
         ...run.map(what => [month(0), ...what]),
@@ -476,6 +492,7 @@ APP.decision = (() => {
             `<tr${x === p ? ' class="now"' : ''}><td><button class="link" data-option="${x.id}" aria-pressed="${shown === x.id}" title="Show it on the map">${escape(name(x))}</button>${why(x) ? ` <small class="hint">${why(x)}</small>` : ''}</td><td class="num">${x.invest ? money(x.invest) : '–'}</td><td class="num">${x.id === 'stay' ? '–' : pays(x.payback)}</td><td class="num">${x.id === 'stay' ? '–' : money(x.value, true)}</td><td class="num">${money(x.end.cost)}</td><td class="num">${percent(x.end.fast)}</td></tr>`,
         )
         .join('')}</tbody></table>
+        ${switched(r.trouble) ? `<p class="hint">This counts on switching suppliers, worth <b>${money(switched(r.trouble).saves)} a year</b> against paying the tariff. <button class="btn small" data-switch>See how</button></p>` : ''}
         ${quick ? `<p class="hint">Before anyone moves: <b>${money(quick.won)} a year</b> can be won with the sites of today. <button class="btn small" data-quick>See how</button></p>` : ''}
         ${SHIPMENTS.guessed(APP.net()) ? `<p class="hint">The goods are taken to arrive at today’s sites, which holds back new ones. ${APP.data.asks() ? '<button class="btn small" data-inbound>Say where they come from</button>' : 'Put your ports, plants or suppliers on the map to change that.'}</p>` : ''}
         ${cheap ? `<p class="hint">${escape(cheap)} ${quotes} <button class="btn small" data-allow-rent>Let the plan rent</button></p>` : ''}
@@ -583,6 +600,7 @@ APP.decision = (() => {
       APP.dashboard.render();
     }
     if (b.dataset.quick !== undefined) return APP.questions.ask('inplace');
+    if (b.dataset.switch !== undefined) return APP.questions.ask('tariffs');
     if (b.dataset.watch !== undefined) return APP.questions.ask('hold');
     if (b.dataset.inbound !== undefined) return APP.data.again('inbound');
     if (b.dataset.ask !== undefined) APP.data.askForQuotes({ plan: best(ask().result).plan });
@@ -609,6 +627,8 @@ APP.decision = (() => {
     draw,
     ask,
     trouble,
+    switched,
+    guessed,
     goods,
     forBrief,
     name,

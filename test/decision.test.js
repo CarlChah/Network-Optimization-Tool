@@ -92,6 +92,16 @@ test('a company without sites has nothing to compare with', () => {
   assert.ok(DECISION.roadmap(sample({ net }), { years: 3 }).steps[0].opened.length > 0);
 });
 
+test('trouble with a tariff also knows the bill of buying as before', () => {
+  const tariff = { kind: 'tariff', target: 'CN', size: 25, from: 1, to: 12, on: true };
+  const r = DECISION.trouble(sample({ events: [tariff] }));
+  assert.ok(r.paid > r.after && r.after > r.before);
+  assert.ok(r.moved.find(m => m[0] === 'Plant Columbus')[1] > 0);
+  assert.ok(Math.abs(r.moved.reduce((t, m) => t + m[1], 0)) < 1);
+  // with other things going on, the difference is not the tariff alone
+  assert.equal(DECISION.trouble(sample({ events: [tariff], goals: { freight: 1.2 } })).paid, undefined);
+});
+
 test('trouble is what the events and the market add to the cost of today', () => {
   assert.equal(DECISION.trouble(sample()), null);
   const dear = DECISION.trouble(sample({ goals: { freight: 1.2 } }));

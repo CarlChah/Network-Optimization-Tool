@@ -988,10 +988,97 @@ const ANALYSIS = (() => {
     return out;
   }
 
+  /* ---------------- pay a tariff, switch suppliers or move? ---------------- */
+  // What the tariffs in effect add to the cost of the sites that run today: with the purchases of before ("pay"), with the
+  // best purchases there are now ("same"), and in the best network ("best"); who delivers what in each case; and the first
+  // two for lower and higher tariffs. Without a tariff in effect it plays one of "size" points on everything from abroad.
+  function tariffs(scenario, plan, { size = 25 } = {}, each = () => {}) {
+    const { net } = scenario;
+    const N = Object.fromEntries(net.nodes.map(n => [n.id, n]));
+    const events = scenario.events || [];
+    const makers = net.nodes.filter(n => n.type === 'S');
+    const home = M.homeOf(net);
+    const set = events.filter(e => e.kind === 'tariff' && e.on !== false && M.allYear(e) && +e.size > 0);
+    const on = set.length
+      ? set
+      : [...new Set(makers.map(n => n.country))]
+          .filter(c => c && c !== home)
+          .map(target => ({ kind: 'tariff', target, size, from: 1, to: 12, on: true }));
+    const taxed = on.map(e => ({ country: e.target, size: +e.size }));
+    const out = { example: !set.length, taxed, rows: [], steps: [] };
+    if (!on.length) return out;
+    const rest = events.filter(e => !set.includes(e));
+    const at = k => ({ ...scenario, events: [...rest, ...on.map(e => ({ ...e, size: e.size * k }))] });
+    const run = s => M.today(s) || M.solve(s, { fixed: plan.open });
+    const before = run(at(0));
+    const same = run(at(1));
+    if (!before.lanes || !same.lanes) return null;
+    const bill = M.tariffBill(at(1), before);
+    const points = id => sum(taxed.filter(t => t.country === N[id].country), t => t.size); // prettier-ignore
+    const bought = (p, id) => (p.sources[id] || { units: 0 }).units;
+    Object.assign(out, {
+      before: before.cost,
+      pay: bill.cost,
+      units: bill.units,
+      left: M.tariffBill(at(1), same).units, // still bought where the tariff is
+      same: same.cost - before.cost,
+      open: before.open,
+      rows: makers
+        .map(n => ({
+          id: n.id,
+          country: n.country,
+          points: points(n.id),
+          before: bought(before, n.id),
+          after: bought(same, n.id),
+        }))
+        .filter(r => r.before || r.after),
+    });
+    // the same for lower and higher tariffs, from none to twice as much
+    const now = Math.max(...taxed.map(t => t.size));
+    const most = Math.max(50, 2 * now);
+    const marks = Array.from({ length: 11 }, (_, i) => (i * most) / 10);
+    for (const x of marks) {
+      const p = x ? run(at(x / now)) : before;
+      const pay = (bill.cost * x) / now;
+      const added = Math.max(0, p.cost - before.cost);
+      out.steps.push({ points: x, pay, same: Math.min(pay, added), units: M.tariffBill(at(1), p).units });
+    }
+    out.now = now;
+    // a source without the tariff that is at its limit: what a fifth more from there would save
+    const flow = {};
+    for (const l of same.lanes) flow[`${l.from}|${l.product}`] = (flow[`${l.from}|${l.product}`] || 0) + l.qty;
+    const still = new Set(same.lanes.filter(l => N[l.from].type === 'S' && points(l.from)).map(l => l.product));
+    const makes = net.supply.filter(s => still.has(s.product) && N[s.supplier]);
+    out.alone = [...still].filter(k => !makes.some(s => s.product === k && !points(s.supplier) && +s.qty > 0));
+    const full = makes.filter(
+      s => !points(s.supplier) && +s.qty > 0 && flow[`${s.supplier}|${s.product}`] > 0.98 * s.qty,
+    );
+    out.more = full
+      .slice(0, 5)
+      .map(s => {
+        const supply = net.supply.map(x => (x === s ? { ...x, qty: x.qty * 1.2 } : x));
+        const p = run({ ...at(1), net: { ...net, supply } });
+        return { id: s.supplier, product: s.product, qty: 0.2 * s.qty, saves: same.cost - p.cost };
+      })
+      .filter(x => x.saves > 1e-3 * same.cost)
+      .sort((a, b) => b.saves - a.saves);
+    each({ ...out });
+    // new sites on top, and whether the tariff is what makes them the best ones
+    const best = out.example ? M.solve(at(1), quick) : plan;
+    const calm = M.solve(at(0), quick);
+    if (best.lanes && calm.lanes) {
+      out.best = { cost: best.cost - before.cost, open: best.open };
+      out.calm = { cost: calm.cost - before.cost, open: calm.open };
+      for (const r of out.rows) r.best = bought(best, r.id);
+    }
+    return out;
+  }
+
   return {
     greenfield,
     levers,
     inPlace,
+    tariffs,
     futures,
     FUTURES,
     knockouts,

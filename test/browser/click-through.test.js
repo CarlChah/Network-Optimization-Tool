@@ -168,3 +168,22 @@ test('the walkthrough leaves everything as it was', () =>
     assert.ok(await page.locator('.tour').isHidden());
     assert.equal(await page.evaluate(() => JSON.stringify(APP.S.scenario)), before);
   }));
+
+test('a new tariff shows what paying, switching and moving cost, also as an example', () =>
+  visit(DESK, async page => {
+    await start(page, 'tariffs', 'europe');
+    const ask = async () => {
+      await page.click('[data-q=tariffs]');
+      await page.waitForFunction(() => APP.answerTo('tariffs')?.state === 'done');
+      return page.innerText('#dockBody');
+    };
+    assert.match(await ask(), /Switch suppliers first[^]*Pay it[^]*And move sites/);
+    // without the tariff it is played as an example, and one press plans with it
+    await page.evaluate(() => APP.change('No tariffs', s => (s.events = [])));
+    await solved(page);
+    assert.match(await ask(), /would cost/);
+    await page.click('button[data-tariff=use]');
+    await solved(page);
+    assert.equal(await page.evaluate(() => APP.S.scenario.events.filter(e => e.kind === 'tariff').length), 2);
+    assert.match(await ask(), /costs \$/);
+  }));

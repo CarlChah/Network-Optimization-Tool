@@ -18,6 +18,7 @@ APP.questions = (() => {
     'The network': [
       ['count', 'How many sites do we need?', 'Cost of running one more or one fewer'],
       ['where', 'Where should new sites go?', 'Best spots anywhere on the map'],
+      ['tariffs', 'Pay the tariff, switch or move?', 'What a new tariff costs, and the way out'],
       ['trade', 'What do speed and carbon cost?', 'The price of faster or greener delivery'],
     ],
     'How to run it': [
@@ -224,6 +225,7 @@ APP.questions = (() => {
     offer: body => APP.offer.draw(body),
     hold: body => APP.hold.draw(body),
     inplace: body => APP.inplace.draw(body),
+    tariffs: body => APP.tariffs.draw(body),
 
     /* ---- when ---- */
     when(body) {

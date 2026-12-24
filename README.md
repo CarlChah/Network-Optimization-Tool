@@ -92,6 +92,7 @@ New to it? Press **Show me around**. Nine short stops let you try each part on a
 | Which orders share a truck? | The actual delivery rounds on the map, stop by stop, what they save, and the network planned with them |
 | Does it work day to day? | A live run with random orders, late trucks and stock. Take a warehouse down and watch |
 | Will it hold up? | 200 random futures, and what losing any site or source would cost |
+| Pay the tariff, switch or move? | What a new tariff costs if you keep buying as before, whom to buy from instead and what that saves, from what tariff on it pays, and whether the tariff changes which sites are best |
 | Do we depend on one country? | What a stop of the largest foreign origin would cost, and whether buying less there, extra stock or neither is the cheapest answer at the risk you expect |
 | What could change the answer? | Every assumption 20% lower and higher, and what sticking to the plan would then cost |
 

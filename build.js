@@ -40,6 +40,7 @@ const PAGE = [
     'offer',
     'hold',
     'inplace',
+    'tariffs',
     'questions',
     'live',
     'today',

@@ -131,7 +131,9 @@
     }
     if (/^(rent|contract|3pl|outsource)\b/.test(s))
       out.push(goal('rent', 1, 'Let the plan rent contract space where it pays'));
-    if (/\b(tariff|duty|duties)\b/.test(s)) {
+    if (/\b(tariffs?|dut(y|ies)|suppliers?)\b/.test(s) && percentOf(s) == null)
+      out.push({ text: 'Pay the tariff, switch or move?', run: () => APP.questions.ask('tariffs') });
+    if (/\b(tariffs?|duty|duties)\b/.test(s)) {
       const v = percentOf(s) ?? 25;
       const countries = [
         ...new Set(

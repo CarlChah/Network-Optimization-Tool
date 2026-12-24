@@ -17,10 +17,13 @@ APP.letter = (() => {
     const wait = told.figures.find(f => /waiting/.test(f[1]));
     const all = (r.wrong || []).find(w => w.id === 'all');
     const quick = APP.inplace.summary();
+    const buy = D.switched(r.trouble);
     const quotes = told.agenda.find(a => a[1] === D.ASK);
     const signed = told.agenda.find(a => /^Sign /.test(a[1]));
     const parts = [
       told.problem,
+      buy &&
+        `First, the buying: ${buy.how}. That saves ${money(buy.saves)} a year against paying the tariff, and every figure below counts on it.`,
       moves.length
         ? `I compared the ways our warehouses could run over the next ${told.years} years. My proposal: ${title}. ${told.text}`
         : `I compared the ways our warehouses could run over the next ${told.years} years, and ${title}. ${told.text.replace(' at the pace you set', '')}`,

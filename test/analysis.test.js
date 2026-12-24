@@ -199,3 +199,44 @@ test('what today’s sites can still give adds up, and the network comes on top 
   const all = r.rows.filter(x => x.on).reduce((s, x) => ways[x.id](s), scenario);
   close(r.best.cost, MODEL.solve(all).cost, 2e-3);
 });
+
+test('a tariff can be paid, or answered with other suppliers and other sites', () => {
+  const tariff = (target, size = 25) => ({ kind: 'tariff', target, size, from: 1, to: 12, on: true });
+  const net = SAMPLES.templates.europe();
+  const scenario = { net, goals: {}, sites: {}, blocked: [], events: [tariff('CN'), tariff('TR')] };
+  const plan = MODEL.solve(scenario);
+  const calm = MODEL.today({ ...scenario, events: [] });
+  const r = ANALYSIS.tariffs(scenario, plan);
+  assert.equal(r.example, false);
+  close(r.before, calm.cost);
+  // paying: a quarter of the value of everything that comes from there
+  const worth = Object.fromEntries(net.products.map(p => [p.id, p.value]));
+  const taxed = calm.lanes.filter(l => l.from === 'Port of Rotterdam');
+  close(r.pay, 0.25 * taxed.reduce((t, l) => t + l.qty * worth[l.product], 0));
+  close(r.before + r.same, MODEL.today(scenario).cost);
+  assert.ok(r.same < 0.5 * r.pay);
+  close(r.best.cost, plan.cost - calm.cost, 1e-3);
+  // what leaves one source is bought from the others
+  const at = r.rows.find(x => x.id === 'Port of Rotterdam');
+  assert.ok(at.points === 25 && at.after < 0.2 * at.before);
+  close(r.rows.reduce((t, x) => t + x.after - x.before, 0) / at.before, 0, 1e-6);
+  // a higher tariff never costs less, and never more than paying it
+  r.steps.forEach((s, i) => {
+    assert.ok(s.same <= s.pay + 1);
+    if (i) assert.ok(s.same >= r.steps[i - 1].same - 1 && s.units <= r.steps[i - 1].units + 1);
+  });
+
+  // nobody else makes it: there is nothing to do but pay
+  const one = { ...scenario, net: SAMPLES.templates.growing(), events: [tariff('CN'), tariff('MX')] };
+  const stuck = ANALYSIS.tariffs(one, MODEL.solve(one));
+  close(stuck.same, stuck.pay);
+  assert.deepEqual(stuck.alone.sort(), ['Bulk', 'Packaged']);
+
+  // without a tariff it plays one on everything from abroad, and the study stays as it is
+  const quiet = { ...scenario, events: [] };
+  const example = ANALYSIS.tariffs(quiet, MODEL.solve(quiet), { size: 25 });
+  assert.equal(example.example, true);
+  close(example.pay, r.pay);
+  close(example.same, r.same);
+  assert.deepEqual(quiet.events, []);
+});
