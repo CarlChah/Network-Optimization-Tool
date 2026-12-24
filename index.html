@@ -1104,6 +1104,14 @@ td.least {
 }
 .offer input[type='number'] {
   width: 76px;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.offer input[type='number']::-webkit-inner-spin-button {
+  display: none;
+}
+.offer input[data-offer='price'] {
+  width: 58px;
 }
 .offer input[type='text'] {
   width: 100px;

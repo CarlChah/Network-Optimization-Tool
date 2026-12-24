@@ -36,6 +36,8 @@ The plan itself is also available as a workbook, down to every lane.
 
 **5. Get real prices.** **Request for quotes** writes an Excel file with what warehouse providers and carriers need to know: volumes, stock, trucks and deliveries for each new site, and every lane with its yearly loads. They fill in the yellow cells. Drop their answers on the page, and the plan is worked out again with real prices: which offers to take, the most each one may ask, and the cheapest carrier on every lane.
 
+![Four quotes in one table: what each one saves and the most it may ask](docs/offer.jpg)
+
 ![The first page of the decision brief, and two of the slides](docs/brief.jpg)
 
 New to it? Press **Show me around**. Nine short stops let you try each part on a sample network, and put everything back afterwards.
