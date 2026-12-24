@@ -26,4 +26,9 @@ test('an axis has round numbers, also between values that are all but equal', ()
   assert.deepEqual(CHARTS.ticks(-3.2, 5, 4), [-2.5, 0, 2.5, 5]);
   assert.deepEqual(CHARTS.ticks(7, 7, 4), [7]);
   for (const v of [1, 93.8e6, 4e12]) assert.ok(CHARTS.ticks(v, v * (1 + 1e-15), 3).length < 12);
+  // two and a half million is not three
+  const said = marks => marks.map(CHARTS.axis(marks));
+  assert.deepEqual(said([0, 2.5e6, 5e6]), ['$0.0M', '$2.5M', '$5.0M']);
+  assert.deepEqual(said([-2e4, 0, 2e4]), ['−$20k', '$0k', '$20k']);
+  assert.deepEqual(said([93.75e6, 94e6]), ['$93.75M', '$94.00M']);
 });

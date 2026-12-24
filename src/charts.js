@@ -45,11 +45,12 @@ const CHARTS = (() => {
       (_, i) => (first + i) * step,
     );
   }
-  // axis labels in one unit, with just enough decimals to tell the ticks apart
-  function axis(low, high) {
-    const top = Math.max(Math.abs(low), Math.abs(high));
+  // labels for these marks on an axis: all in one unit, with as few decimals as tell them truly
+  function axis(marks) {
+    const top = Math.max(...marks.map(Math.abs));
     const [by, unit] = top >= 1e9 ? [1e9, 'B'] : top >= 1e6 ? [1e6, 'M'] : top >= 1e3 ? [1e3, 'k'] : [1, ''];
-    const digits = by === 1 ? 0 : Math.max(0, Math.min(2, Math.ceil(-Math.log10((high - low) / by / 4))));
+    const exact = d => marks.every(v => Math.abs(+(v / by).toFixed(d) - v / by) < 1e-6 * (top / by));
+    const digits = [0, 1].find(exact) ?? 2;
     return v => (v < 0 ? '−' : '') + '$' + (Math.abs(v) / by).toFixed(digits) + unit;
   }
 
@@ -108,7 +109,7 @@ const CHARTS = (() => {
     `<rect class="${pick ? 'hot' : ''}" data-i="${i}" tabindex="0" role="${pick ? 'button' : 'img'}" aria-label="${escape(label)}" x="${x}" y="${y}" width="${Math.max(0, w)}" height="${Math.max(0, h)}" fill="transparent"/>`;
   const svg = (W, H, label, body) =>
     `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="group" aria-label="${escape(label)}">${body}</svg>`;
-  const gridY = (list, y, x0, x1, text) =>
+  const gridY = (list, y, x0, x1, text = axis(list)) =>
     list
       .map(
         v =>
@@ -146,7 +147,7 @@ const CHARTS = (() => {
         W,
         H,
         'Yearly cost by number of sites',
-        gridY(ticks(y0, y1, 3), y, L, W - R, axis(y0, y1)) +
+        gridY(ticks(y0, y1, 3), y, L, W - R) +
           `<path d="${line(points.map(p => [x(p.n), y(p.cost)]))}" fill="none" stroke="${BLUE}" stroke-width="2" stroke-linejoin="round"/>` +
           points.map(dot).join('') +
           `<text class="strong" x="${Math.max(L + 34, Math.min(W - R - 34, x(best.n)))}" y="${y(best.cost) + 20}" text-anchor="middle">Lowest cost</text>` +
@@ -195,7 +196,7 @@ const CHARTS = (() => {
         W,
         H,
         'Savings less one-off costs, added up month by month',
-        gridY(ticks(low, high, 3), y, L, W - R, axis(low, high)) +
+        gridY(ticks(low, high, 3), y, L, W - R) +
           `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="#5a616c"/>` +
           Array.from({ length: months / 12 }, (_, i) =>
             months / 12 > 6 && i % 2
@@ -394,7 +395,7 @@ const CHARTS = (() => {
         W,
         H,
         label,
-        gridY(ticks(y0, y1, 3), y, L, W - R, axis(y0, y1)) +
+        gridY(ticks(y0, y1, 3), y, L, W - R) +
           ticks(x0, x1, W < 340 ? 3 : 5)
             .map(v => `<text x="${x(v)}" y="${H - 20}" text-anchor="middle">${format(v)}</text>`)
             .join('') +
@@ -447,7 +448,7 @@ const CHARTS = (() => {
         W,
         H,
         `What the offer saves a year at every price, in dollars a ${unit}`,
-        gridY(ticks(y0, y1, 4), y, L, W - R, axis(y0, y1)) +
+        gridY(ticks(y0, y1, 4), y, L, W - R) +
           ticks(0, far, W < 420 ? 3 : 5)
             .map(v => `<text x="${x(v)}" y="${H - 20}" text-anchor="middle">${cash(v)}</text>`)
             .join('') +
@@ -551,14 +552,15 @@ const CHARTS = (() => {
     const high = Math.max(...rows.map(r => r.high));
     const pad = (high - low) * 0.04 || 1;
     const x = v => L + ((W - L - R) * (v - low + pad)) / (high - low + pad * 2);
-    const text = axis(low, high);
+    const marks = ticks(low, high, 4);
+    const text = axis(marks);
     const refocus = draw(
       root,
       svg(
         W,
         H,
         'Range of yearly cost',
-        ticks(low, high, 4)
+        marks
           .map(
             v =>
               `<line x1="${x(v)}" x2="${x(v)}" y1="${T}" y2="${H - 20}" stroke="${GRID}"/><text x="${x(v)}" y="${H - 5}" text-anchor="middle">${text(v)}</text>`,
@@ -754,6 +756,7 @@ const CHARTS = (() => {
     money,
     percent,
     ticks,
+    axis,
     curve,
     cash,
     bars,
