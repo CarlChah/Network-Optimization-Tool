@@ -54,7 +54,7 @@ APP.brief = (() => {
       p.sharing
         ? 'Which customers share a truck was worked out together with the network, by a search that does not prove that nothing cheaper exists.'
         : p.status === 'optimal'
-          ? `With these inputs no other network is more than ${percent(Math.max(p.gap, 1e-4), 2)} cheaper: the plan was solved to a proven optimum.`
+          ? `With these inputs no other network is more than ${percent(Math.max(p.gap, 1e-4), 2)} cheaper: the plan was solved to a proven optimum.${G.service > 0 ? ' Safety stock enters that proof as an estimate, so nearby choices of sites were also tried at their exact cost.' : ''}`
           : `The search was stopped early: another network could be up to ${percent(p.gap, 1)} cheaper.`,
     );
     return out;

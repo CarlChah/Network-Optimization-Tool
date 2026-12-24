@@ -535,20 +535,13 @@ input[type='range']:hover::-webkit-slider-thumb {
   gap: 8px;
   align-items: center;
 }
-.map-view label {
-  font-size: 12px;
-  color: var(--ink-2);
+.map-view select {
   background: rgba(18, 21, 27, 0.92);
   border: 1px solid var(--line-2);
   border-radius: 8px;
-  padding: 2px 2px 2px 9px;
-}
-.map-view select {
-  border: 0;
-  background: transparent;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
-  padding: 4px 4px;
+  padding: 6px 6px;
 }
 .map-view select option {
   background: var(--raise);
@@ -1688,13 +1681,21 @@ h2 + .event {
   .top h1 {
     font-size: 20px;
   }
-  .map-view label {
-    display: none;
+  .map-live {
+    top: 54px;
+  }
+  .looking {
+    top: 98px;
   }
   .nets {
     grid-template-columns: repeat(3, 1fr);
   }
   .live-bar .hint {
+    display: none;
+  }
+}
+@media (max-width: 920px) {
+  .map-view select {
     display: none;
   }
 }

@@ -458,13 +458,7 @@ const NetworkMap = (() => {
           g.fillStyle = 'rgba(11,13,16,.72)';
           g.fill();
           const share = live ? live.level : site.used;
-          const color = live
-            ? live.waiting > 1
-              ? COLORS.bad
-              : COLORS.ink
-            : site.used > 0.97
-              ? COLORS.bad
-              : COLORS.ink;
+          const color = live ? (live.behind ? COLORS.bad : COLORS.ink) : site.used > 0.97 ? COLORS.bad : COLORS.ink;
           ring(x, y, r + 5.5, share, color);
           g.globalAlpha = 1;
         }

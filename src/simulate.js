@@ -235,7 +235,9 @@ const SIMULATE = (() => {
         if (!s.down) for (const k of products) s.stock[k].fresh = 0;
         s.used = full ? (full - work) / s.capacity : 0;
         s.owed = sum(still, o => o.qty);
-        if (s.owed > 1) s.stockouts++;
+        // a few articles are always out somewhere; a site is behind once that adds up
+        s.behind = s.owed > 1 && s.owed > 0.15 * sum(products, k => s.stock[k].daily);
+        if (s.behind) s.stockouts++;
       }
 
       /* once a week they reorder the articles whose turn it is: enough for the trip and until their next turn */

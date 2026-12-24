@@ -93,7 +93,7 @@ APP.live = (() => {
       const full = sum(stock, k => k.full);
       sites[id] = {
         level: full ? sum(stock, k => k.have) / full : 0,
-        waiting: s.owed || 0,
+        behind: !!s.behind,
         down: s.down || run.broken.has(id),
       };
     }
@@ -143,7 +143,7 @@ APP.live = (() => {
     const T = run.totals;
     const settled = T.delivered + T.lost;
     const now = h[h.length - 1] || { waiting: 0, stock: 0, trucks: 0 };
-    const short7 = Object.values(run.sites).filter(s => s.owed > 1 || s.down);
+    const slow = Object.values(run.sites).filter(s => s.behind || s.down);
     const tiles = [
       [
         'On time so far',
@@ -153,12 +153,14 @@ APP.live = (() => {
       [
         'Orders waiting',
         number(now.waiting),
-        short7.length
-          ? `at ${short7
+        slow.length
+          ? `at ${slow
               .map(s => escape(short(s.id)))
               .slice(0, 3)
               .join(', ')}`
-          : 'every site keeps up',
+          : now.waiting > 1
+            ? 'a few articles are out of stock'
+            : 'every site keeps up',
       ],
       ['Stock at the sites', number(now.stock), `${escape(unit())}, plan expects ${number(S.plan.stock)}`],
       ['Shipments on the road', number(now.trucks), `${number(T.trips)} sent so far`],

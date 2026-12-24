@@ -545,20 +545,13 @@ input[type='range']:hover::-webkit-slider-thumb {
   gap: 8px;
   align-items: center;
 }
-.map-view label {
-  font-size: 12px;
-  color: var(--ink-2);
+.map-view select {
   background: rgba(18, 21, 27, 0.92);
   border: 1px solid var(--line-2);
   border-radius: 8px;
-  padding: 2px 2px 2px 9px;
-}
-.map-view select {
-  border: 0;
-  background: transparent;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
-  padding: 4px 4px;
+  padding: 6px 6px;
 }
 .map-view select option {
   background: var(--raise);
@@ -1698,13 +1691,21 @@ h2 + .event {
   .top h1 {
     font-size: 20px;
   }
-  .map-view label {
-    display: none;
+  .map-live {
+    top: 54px;
+  }
+  .looking {
+    top: 98px;
   }
   .nets {
     grid-template-columns: repeat(3, 1fr);
   }
   .live-bar .hint {
+    display: none;
+  }
+}
+@media (max-width: 920px) {
+  .map-view select {
     display: none;
   }
 }
@@ -1905,7 +1906,7 @@ h2 + .event {
       </div>
       <div class="map-live"><div class="seg" id="between" role="group" aria-label="Network on the map" hidden><button id="showToday" aria-pressed="false" title="The sites that run now">Today</button><button id="showBest" aria-pressed="true">Best plan</button></div><button class="btn primary" id="startLive">▶ Live run</button></div>
       <div class="map-view">
-        <label>Color customers by <select id="paint"><option value="">nothing</option><option value="days">delivery days</option><option value="cost">cost to serve</option></select></label>
+        <select id="paint" aria-label="Color customers by"><option value="">Color customers…</option><option value="days">by delivery days</option><option value="cost">by cost to serve</option></select>
         <div class="seg"><button id="zoomOut" aria-label="Zoom out">−</button><button id="zoomIn" aria-label="Zoom in">+</button><button id="zoomFit">Fit</button><button id="flows" aria-pressed="true" title="Move the flows along their lanes">Motion</button></div>
       </div>
       <div class="map-hint" id="toolHint" hidden></div>
@@ -6024,7 +6025,9 @@ const SIMULATE = (() => {
         if (!s.down) for (const k of products) s.stock[k].fresh = 0;
         s.used = full ? (full - work) / s.capacity : 0;
         s.owed = sum(still, o => o.qty);
-        if (s.owed > 1) s.stockouts++;
+        // a few articles are always out somewhere; a site is behind once that adds up
+        s.behind = s.owed > 1 && s.owed > 0.15 * sum(products, k => s.stock[k].daily);
+        if (s.behind) s.stockouts++;
       }
 
       /* once a week they reorder the articles whose turn it is: enough for the trip and until their next turn */
@@ -8872,13 +8875,7 @@ const NetworkMap = (() => {
           g.fillStyle = 'rgba(11,13,16,.72)';
           g.fill();
           const share = live ? live.level : site.used;
-          const color = live
-            ? live.waiting > 1
-              ? COLORS.bad
-              : COLORS.ink
-            : site.used > 0.97
-              ? COLORS.bad
-              : COLORS.ink;
+          const color = live ? (live.behind ? COLORS.bad : COLORS.ink) : site.used > 0.97 ? COLORS.bad : COLORS.ink;
           ring(x, y, r + 5.5, share, color);
           g.globalAlpha = 1;
         }
@@ -13963,7 +13960,7 @@ APP.live = (() => {
       const full = sum(stock, k => k.full);
       sites[id] = {
         level: full ? sum(stock, k => k.have) / full : 0,
-        waiting: s.owed || 0,
+        behind: !!s.behind,
         down: s.down || run.broken.has(id),
       };
     }
@@ -14013,7 +14010,7 @@ APP.live = (() => {
     const T = run.totals;
     const settled = T.delivered + T.lost;
     const now = h[h.length - 1] || { waiting: 0, stock: 0, trucks: 0 };
-    const short7 = Object.values(run.sites).filter(s => s.owed > 1 || s.down);
+    const slow = Object.values(run.sites).filter(s => s.behind || s.down);
     const tiles = [
       [
         'On time so far',
@@ -14023,12 +14020,14 @@ APP.live = (() => {
       [
         'Orders waiting',
         number(now.waiting),
-        short7.length
-          ? `at ${short7
+        slow.length
+          ? `at ${slow
               .map(s => escape(short(s.id)))
               .slice(0, 3)
               .join(', ')}`
-          : 'every site keeps up',
+          : now.waiting > 1
+            ? 'a few articles are out of stock'
+            : 'every site keeps up',
       ],
       ['Stock at the sites', number(now.stock), `${escape(unit())}, plan expects ${number(S.plan.stock)}`],
       ['Shipments on the road', number(now.trucks), `${number(T.trips)} sent so far`],
@@ -14781,7 +14780,7 @@ APP.brief = (() => {
       p.sharing
         ? 'Which customers share a truck was worked out together with the network, by a search that does not prove that nothing cheaper exists.'
         : p.status === 'optimal'
-          ? `With these inputs no other network is more than ${percent(Math.max(p.gap, 1e-4), 2)} cheaper: the plan was solved to a proven optimum.`
+          ? `With these inputs no other network is more than ${percent(Math.max(p.gap, 1e-4), 2)} cheaper: the plan was solved to a proven optimum.${G.service > 0 ? ' Safety stock enters that proof as an estimate, so nearby choices of sites were also tried at their exact cost.' : ''}`
           : `The search was stopped early: another network could be up to ${percent(p.gap, 1)} cheaper.`,
     );
     return out;
