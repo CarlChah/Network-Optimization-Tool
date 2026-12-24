@@ -238,7 +238,9 @@ const SLIDES = (() => {
       s = add(
         mine.value === '–'
           ? 'None of the options beats today’s network'
-          : `${mine.name} is worth ${mine.value.replace('+', '')} over ${D.years} years${/\d/.test(mine.pays) ? ` and pays back in ${mine.pays}` : ''}`,
+          : /^[−-]/.test(mine.value)
+            ? `${mine.name} costs ${mine.value.slice(1)} more than changing nothing over ${D.years} years`
+            : `${mine.name} is worth ${mine.value.replace('+', '')} over ${D.years} years${/\d/.test(mine.pays) ? ` and pays back in ${mine.pays}` : ''}`,
       );
       s.table(
         'Options',
