@@ -15944,8 +15944,9 @@ APP.decision = (() => {
     if (b.dataset.allowRent !== undefined)
       APP.change('The plan may rent space', s => (s.goals.rent = 1), { panels: true });
     if (b.dataset.option) {
-      const row = APP.answerTo('decide').result.rows.find(x => x.id === b.dataset.option);
-      put(shown === row.id ? null : row);
+      const { result } = ask(); // gone if the network changed since the table was drawn
+      const row = result && result.rows && result.rows.find(x => x.id === b.dataset.option);
+      if (row) put(shown === row.id ? null : row);
     }
   });
   APP.on('look', () => {
