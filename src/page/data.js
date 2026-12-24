@@ -222,9 +222,19 @@ APP.data = (() => {
     );
     if (offers.length) APP.offer.show(offers[0]);
   }
+  // a file about the plan waits for the plan of the network on screen, right after a change
+  let unwritten = null;
+  function whenCurrent(write) {
+    unwritten = APP.current() ? null : write;
+    if (!unwritten) write();
+  }
+  APP.on('plan', () => unwritten && APP.current() && whenCurrent(unwritten));
   // the workbook that asks for them: for the new sites of the plan, those that run on a contract, and one more place
-  function askForQuotes({ extra = '', plan: p = S.plan } = {}) {
-    if (!ready() || !p.lanes) return;
+  function askForQuotes({ extra = '', plan } = {}) {
+    if (!ready()) return;
+    if (!plan && !APP.current()) return whenCurrent(() => askForQuotes({ extra }));
+    const p = plan || S.plan;
+    if (!p.lanes) return;
     const wanted = Object.keys(p.sites).filter(id => p.sites[id].open && (!p.sites[id].existing || p.sites[id].way === 'contract' || id === extra)); // prettier-ignore
     const where = id => {
       const n = APP.node(id);
@@ -652,6 +662,7 @@ APP.data = (() => {
   /* ---------------- the plan as a workbook ---------------- */
   function exportPlan() {
     if (!ready()) return;
+    if (!APP.current()) return whenCurrent(exportPlan);
     const p = S.plan;
     const far = APP.far();
     const r = v => Math.round(v * 100) / 100;

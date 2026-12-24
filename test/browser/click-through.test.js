@@ -220,3 +220,21 @@ test('a plan that costs more says what it buys, and what that has to be worth', 
       /It pays if that is worth \$[\d.]+ on every one of the pallets/,
     );
   }));
+
+test('a file asked for right after a change waits for the plan of that change', () =>
+  visit(DESK, async page => {
+    await start(page, 'freight', 'northAmerica');
+    for (const file of ['quotes', 'workbook']) {
+      const wait = page.waitForEvent('download');
+      await page.evaluate(what => {
+        const id = APP.S.plan.lanes[0].to;
+        APP.change('One place less', s => {
+          s.net.nodes = s.net.nodes.filter(n => n.id !== id);
+          s.net.demand = s.net.demand.filter(d => d.customer !== id);
+          s.net.facilities = s.net.facilities.filter(f => f.id !== id);
+        });
+        document.querySelector(`[data-export=${what}]`).click();
+      }, file);
+      assert.match((await wait).suggestedFilename(), /xlsx$/);
+    }
+  }));

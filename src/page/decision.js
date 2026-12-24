@@ -626,7 +626,10 @@ APP.decision = (() => {
     if (b.dataset.switch !== undefined) return APP.questions.ask('tariffs');
     if (b.dataset.watch !== undefined) return APP.questions.ask('hold');
     if (b.dataset.inbound !== undefined) return APP.data.again('inbound');
-    if (b.dataset.ask !== undefined) APP.data.askForQuotes({ plan: best(ask().result).plan });
+    if (b.dataset.ask !== undefined) {
+      const { result: r } = ask();
+      if (r && r.rows) APP.data.askForQuotes({ plan: best(r).plan });
+    }
     if (b.dataset.allowRent !== undefined)
       APP.change('The plan may rent space', s => (s.goals.rent = 1), { panels: true });
     if (b.dataset.option) {
