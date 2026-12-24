@@ -87,13 +87,13 @@ APP.tour = (() => {
       side: 'questions',
       title: 'Ask what you have to decide',
       text: () =>
-        'How many warehouses, where the next one goes, when to make each move, whether to own or rent, and whether it all holds up in a bad year.',
-      task: 'Click “How many sites do we need?”',
-      show: () => questions.ask('count'),
+        'Is it worth doing, how many warehouses, where the next one goes, own or rent, and does it all hold up in a bad year. The first one is what a boss asks.',
+      task: 'Click “Is it worth doing?”',
+      show: () => questions.ask('decide'),
       then: '#dock',
       done: () => dashboard.isSpecial(),
       after: () =>
-        'The answer is under the map: one sentence, the numbers behind it, and a button that puts it into the plan. “Back to the dashboard” closes it.',
+        `The answer is under the map: ${questions.asked() === 'decide' ? 'what to do, what it takes, when it pays back and what each month of waiting costs. The table compares the options' : 'one sentence, and the numbers behind it'}. “Back to the dashboard” closes it.`,
     },
     {
       at: '#side-goals',
@@ -138,7 +138,7 @@ APP.tour = (() => {
       title: 'Only the numbers you need',
       go: () => dashboard.show('strategy'),
       text: () =>
-        'The tabs hold cost, service, risk and carbon, all compared with today. “Save plan” keeps a plan to compare the next one with, and “Export plan” turns it into a brief for a meeting, with the decision on its first page.',
+        'The tabs hold cost, service, risk and carbon, all compared with today. “Save plan” keeps a plan to compare the next one with, and “Export plan” writes a brief for your meeting.',
       task: 'Open “My view”.',
       show: () => dashboard.show('mine'),
       done: () => S.view === 'mine',

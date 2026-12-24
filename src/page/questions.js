@@ -750,5 +750,5 @@ APP.questions = (() => {
   APP.on('leave', () => mark(APP.dashboard.isSpecial() ? current : S.view === 'strategy' ? 'best' : null));
   APP.on('load', () => mark('best'));
   mark('best');
-  return { ask: askQuestion, why: askWhy, QUESTIONS };
+  return { ask: askQuestion, asked: () => current, why: askWhy, QUESTIONS };
 })();
