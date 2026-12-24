@@ -367,7 +367,7 @@ const APP = (() => {
     after(quick, panels);
   }
   // while something is dragged, every move belongs to the same undo step however long it takes
-  const hold = () => (lastTime = Date.now() + 1e6);
+  const dragging = () => (lastTime = Date.now() + 1e6);
   function release(what) {
     lastKey = '';
     label = what;
@@ -503,7 +503,7 @@ const APP = (() => {
     answerTo,
     stopAnalysis: name => analysts[name] && analysts[name].stop(),
     change,
-    hold,
+    dragging,
     release,
     undo,
     redo,

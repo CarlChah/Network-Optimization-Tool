@@ -164,7 +164,7 @@ APP.place = (() => {
     drag(id, lat, lon) {
       const move = () => Object.assign(node(id), { lat, lon });
       change(`Moved ${short(id)}`, move, { key: 'drag ' + id, quick: true });
-      APP.hold();
+      APP.dragging();
     },
     drop(id) {
       const n = node(id);
