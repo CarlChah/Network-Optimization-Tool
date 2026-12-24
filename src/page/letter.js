@@ -23,7 +23,7 @@ APP.letter = (() => {
     const parts = [
       told.problem,
       buy &&
-        `First, the buying: ${buy.how}. That saves ${money(buy.saves)} a year against paying the tariff, and every figure below counts on it.`,
+        `First, the buying: ${buy.how}. A year of that saves ${money(buy.saves)} against paying the tariff, and every figure below counts on it.`,
       moves.length
         ? `I compared the ways our warehouses could run over the next ${told.years} years. My proposal: ${title}. ${told.text}`
         : `I compared the ways our warehouses could run over the next ${told.years} years, and ${title}. ${told.text.replace(' at the pace you set', '')}`,

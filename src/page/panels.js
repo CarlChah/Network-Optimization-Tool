@@ -395,7 +395,7 @@ APP.panels = (() => {
     return '';
   }
   const eventName = e =>
-    `${EVENTS[e.kind].name}${e.target ? ', ' + (e.kind === 'tariff' ? e.target : short(e.target)) : ''}`;
+    `${EVENTS[e.kind].name}${e.target ? ', ' + (e.kind === 'tariff' ? APP.nation(e.target) : short(e.target)) : ''}`;
   function addEvent(kind, target, more = {}) {
     const E = EVENTS[kind];
     if (E.targets && !E.targets().length) return;

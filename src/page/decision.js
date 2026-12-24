@@ -103,7 +103,7 @@ APP.decision = (() => {
     return {
       saves,
       guess,
-      how: `buy ${number(+units.toPrecision(3))} ${unit()} a year from ${names(more.map(m => m[0]))} instead of ${names(less.map(m => m[0]))}${guess ? `, as long as they ask no more than ${CHARTS.price(saves / units)} a unit extra` : ''}`,
+      how: `buy ${number(+units.toPrecision(3))} ${unit()} from ${names(more.map(m => m[0]))} instead of ${names(less.map(m => m[0]))}${guess ? `, as long as they ask no more than ${CHARTS.price(saves / units)} a unit extra` : ''}`,
     };
   }
   function trouble({ trouble: t, today = S.today }) {
@@ -221,8 +221,7 @@ APP.decision = (() => {
       ? [['Run today’s sites better', `worth ${money(quick.won)} a year without moving one: ${quick.how}`]]
       : [];
     const buy = switched(r.trouble);
-    if (buy)
-      run.unshift(['Switch suppliers', `worth ${money(buy.saves)} a year against paying the tariff: ${buy.how}`]);
+    if (buy) run.unshift(['Switch suppliers', `worth ${money(buy.saves)} a year: ${buy.how}`]);
     if (!first)
       return [
         ...run.map(what => [month(0), ...what]),

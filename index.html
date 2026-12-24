@@ -16898,7 +16898,7 @@ APP.panels = (() => {
     return '';
   }
   const eventName = e =>
-    `${EVENTS[e.kind].name}${e.target ? ', ' + (e.kind === 'tariff' ? e.target : short(e.target)) : ''}`;
+    `${EVENTS[e.kind].name}${e.target ? ', ' + (e.kind === 'tariff' ? APP.nation(e.target) : short(e.target)) : ''}`;
   function addEvent(kind, target, more = {}) {
     const E = EVENTS[kind];
     if (E.targets && !E.targets().length) return;
@@ -18343,7 +18343,7 @@ APP.decision = (() => {
     return {
       saves,
       guess,
-      how: `buy ${number(+units.toPrecision(3))} ${unit()} a year from ${names(more.map(m => m[0]))} instead of ${names(less.map(m => m[0]))}${guess ? `, as long as they ask no more than ${CHARTS.price(saves / units)} a unit extra` : ''}`,
+      how: `buy ${number(+units.toPrecision(3))} ${unit()} from ${names(more.map(m => m[0]))} instead of ${names(less.map(m => m[0]))}${guess ? `, as long as they ask no more than ${CHARTS.price(saves / units)} a unit extra` : ''}`,
     };
   }
   function trouble({ trouble: t, today = S.today }) {
@@ -18461,8 +18461,7 @@ APP.decision = (() => {
       ? [['Run today’s sites better', `worth ${money(quick.won)} a year without moving one: ${quick.how}`]]
       : [];
     const buy = switched(r.trouble);
-    if (buy)
-      run.unshift(['Switch suppliers', `worth ${money(buy.saves)} a year against paying the tariff: ${buy.how}`]);
+    if (buy) run.unshift(['Switch suppliers', `worth ${money(buy.saves)} a year: ${buy.how}`]);
     if (!first)
       return [
         ...run.map(what => [month(0), ...what]),
@@ -22222,7 +22221,7 @@ APP.letter = (() => {
     const parts = [
       told.problem,
       buy &&
-        `First, the buying: ${buy.how}. That saves ${money(buy.saves)} a year against paying the tariff, and every figure below counts on it.`,
+        `First, the buying: ${buy.how}. A year of that saves ${money(buy.saves)} against paying the tariff, and every figure below counts on it.`,
       moves.length
         ? `I compared the ways our warehouses could run over the next ${told.years} years. My proposal: ${title}. ${told.text}`
         : `I compared the ways our warehouses could run over the next ${told.years} years, and ${title}. ${told.text.replace(' at the pace you set', '')}`,
