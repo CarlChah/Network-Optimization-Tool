@@ -1,5 +1,6 @@
 /* Minimal .xlsx reader and writer (no dependencies). Reader: deflate via DecompressionStream. Writer: stored zip. */
 const XLSX_MIN = (() => {
+  const CHECK = typeof UPLOAD_CHECK !== 'undefined' ? UPLOAD_CHECK : require('./validate.js');
   const td = new TextDecoder();
   const u16 = (b, o) => b[o] | (b[o + 1] << 8);
   const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
@@ -130,7 +131,7 @@ const XLSX_MIN = (() => {
         }
         rows.push(cells);
       }
-      let hi = rows.findIndex(r => r && r.some(v => v != null));
+      const hi = CHECK.heading(rows);
       if (hi < 0) {
         out[name] = { headers: [], rows: [] };
         continue;

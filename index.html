@@ -7126,6 +7126,22 @@ const PLACES = (() => {
     return state && !country && nation(state) !== '?' ? find({ city, zip, country: state }) : null;
   }
 
+  // Where a warehouse is that only has a name: “Reno DC”, “DC-RENO”, or the airport many companies call theirs after, such
+  // as “ATL1”
+  const KINDS = /\b(dc|rdc|cdc|ndc|fc|wh|whs|whse|warehouse|distribution|fulfillment|fulfilment|center|centre|ctr|hub|plant|site|depot|terminal|crossdock|cross dock|main|new|old|bldg|building|no|north|south|east|west|central|national|regional|\d+)\b/gi; // prettier-ignore
+  const AIRPORTS =
+    'ABQ:Albuquerque NM,ATL:Atlanta GA,AUS:Austin TX,BDL:Hartford CT,BHM:Birmingham AL,BNA:Nashville TN,BOI:Boise ID,BOS:Boston MA,BUF:Buffalo NY,BWI:Baltimore MD,CHS:Charleston SC,CLE:Cleveland OH,CLT:Charlotte NC,CMH:Columbus OH,CVG:Cincinnati OH,DAL:Dallas TX,DEN:Denver CO,DFW:Dallas TX,DSM:Des Moines IA,DTW:Detroit MI,ELP:El Paso TX,EWR:Newark NJ,FAT:Fresno CA,GRR:Grand Rapids MI,GSO:Greensboro NC,GSP:Greenville SC,HOU:Houston TX,IAH:Houston TX,IND:Indianapolis IN,JAX:Jacksonville FL,JFK:New York NY,LAS:Las Vegas NV,LAX:Los Angeles CA,LGB:Long Beach CA,LIT:Little Rock AR,MCI:Kansas City MO,MCO:Orlando FL,MDT:Harrisburg PA,MDW:Chicago IL,MEM:Memphis TN,MIA:Miami FL,MKE:Milwaukee WI,MSP:Minneapolis MN,MSY:New Orleans LA,OAK:Oakland CA,OKC:Oklahoma City OK,OMA:Omaha NE,ONT:Ontario CA,ORD:Chicago IL,PDX:Portland OR,PHL:Philadelphia PA,PHX:Phoenix AZ,PIT:Pittsburgh PA,RDU:Raleigh NC,RIC:Richmond VA,RNO:Reno NV,SAN:San Diego CA,SAT:San Antonio TX,SAV:Savannah GA,SDF:Louisville KY,SEA:Seattle WA,SFO:San Francisco CA,SLC:Salt Lake City UT,SMF:Sacramento CA,STL:St. Louis MO,TOL:Toledo OH,TPA:Tampa FL,TUL:Tulsa OK,TUS:Tucson AZ,YEG:Edmonton AB,YHZ:Halifax NS,YOW:Ottawa ON,YUL:Montreal QC,YVR:Vancouver BC,YWG:Winnipeg MB,YYC:Calgary AB,YYZ:Toronto ON';
+  const airports = Object.fromEntries(AIRPORTS.split(',').map(x => x.split(':')));
+  function warehouse(name) {
+    const text = String(name ?? '').trim();
+    const words = text.replace(/[-_/#.]+/g, ' ').replace(/\s+/g, ' ');
+    const bare = words.replace(KINDS, ' ').replace(/\s+/g, ' ').trim();
+    const code = /^([A-Z]{3})\d{0,3}$/.exec(bare.replace(/ /g, ''));
+    if (!bare) return null; // “Central” is no town in Louisiana
+    const as = code && airports[code[1]];
+    return find(line(text)) || (as && { ...find(line(as)), as }) || (bare.length > 2 && find(line(bare))) || null;
+  }
+
   // the known city closest to a point; larger ones win against a small one next to them
   function near(lat, lon) {
     let best = null;
@@ -7136,7 +7152,7 @@ const PLACES = (() => {
     }
     return best;
   }
-  return { use, find, line, near, nation, region, count: () => ready().list.length };
+  return { use, find, line, warehouse, near, nation, region, count: () => ready().list.length };
 })();
 
 // What a warehouse costs in one place against the US average: rents by market and wages by state, from
@@ -7742,8 +7758,200 @@ const SAMPLES = (() => {
   };
 })();
 
+/* Upload checks: file type, columns (missing, duplicate, extra, near-miss names),
+   cell values, and a report that tells the user exactly what to fix. Pure functions; the page renders the report. */
+const UPLOAD_CHECK = (() => {
+  const norm = s =>
+    String(s ?? '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+  const lev = (a, b) => {
+    // edit distance, for "did you mean"
+    const m = a.length,
+      n = b.length;
+    if (!m) return n;
+    if (!n) return m;
+    let prev = Array.from({ length: n + 1 }, (_, j) => j);
+    for (let i = 1; i <= m; i++) {
+      const cur = [i];
+      for (let j = 1; j <= n; j++)
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = cur;
+    }
+    return prev[n];
+  };
+
+  // A report collects issues. level: 'error' stops the load, 'warn' is fixed or ignored automatically.
+  function report(source) {
+    const R = { source, errors: [], warnings: [], notes: [], ok: true };
+    R.error = (code, text, fix, where) => {
+      R.errors.push({ code, text, fix, where });
+      R.ok = false;
+      return R;
+    };
+    R.warn = (code, text, fix, where) => {
+      R.warnings.push({ code, text, fix, where });
+      return R;
+    };
+    R.note = text => {
+      R.notes.push(text);
+      return R;
+    };
+    // Many issues of one kind on many rows become one line with the first few row numbers.
+    R.rows = (level, code, sheet, col, rows, what, fix) => {
+      if (!rows.length) return R;
+      const shown = rows.slice(0, 6).join(', ') + (rows.length > 6 ? ` and ${rows.length - 6} more` : '');
+      const text = `${sheet}, column "${col}": ${what} on row${rows.length > 1 ? 's' : ''} ${shown}.`;
+      return level === 'error' ? R.error(code, text, fix, sheet) : R.warn(code, text, fix, sheet);
+    };
+    return R;
+  }
+
+  // File-level checks before parsing.
+  function file(R, name, size, accept) {
+    const ext = (/\.([a-z0-9]+)$/i.exec(name || '') || [])[1]?.toLowerCase() || '';
+    if (!accept.includes(ext)) {
+      R.error(
+        'file-type',
+        `"${name}" is a${/^[aeiou]/.test(ext) ? 'n' : ''} ${ext ? '.' + ext : 'file without an extension'}, which this tool cannot read.`,
+        'Use an Excel workbook (.xlsx) or CSV files. Old .xls files: open them in Excel and use Save As › Excel Workbook (.xlsx).',
+      );
+      return false;
+    }
+    if (size === 0) {
+      R.error('file-empty', `"${name}" is empty (0 bytes).`, 'Save the file again and re-upload it.');
+      return false;
+    }
+    if (size > 25 * 1024 * 1024) {
+      R.error(
+        'file-size',
+        `"${name}" is ${(size / 1048576).toFixed(0)} MB; the limit is 25 MB.`,
+        'Remove the sheets and columns the tool does not use.',
+      );
+      return false;
+    }
+    return true;
+  }
+  function unreadable(R, name, e) {
+    return R.error(
+      'file-read',
+      `"${name}" could not be opened as a spreadsheet${e && e.message ? ` (${e.message})` : ''}.`,
+      'It may be damaged, password-protected or not really an Excel file. Open it in Excel, remove any password, and use Save As › Excel Workbook (.xlsx).',
+    );
+  }
+
+  // spec: [{ key, label, required, aliases: [string|RegExp] }]. Returns { col: key -> header, missing: [] }.
+  function columns(R, sheetName, headers, spec, { extraOk = false } = {}) {
+    const hs = (headers || []).map(h => String(h ?? '').trim());
+    const col = {},
+      used = new Set(),
+      seen = {};
+    hs.forEach((h, i) => {
+      const k = norm(h);
+      if (!k) return;
+      if (seen[k] != null)
+        R.warn(
+          'col-dup',
+          `${sheetName}: the column "${h}" appears twice (columns ${seen[k] + 1} and ${i + 1}). The first one is used.`,
+          'Delete or rename the second copy.',
+          sheetName,
+        );
+      else seen[k] = i;
+    });
+    const hit = test =>
+      hs.find(h => !used.has(h) && (test instanceof RegExp ? test.test(norm(h)) : norm(h) === norm(test)));
+    for (const c of spec) {
+      let h = hit(c.label);
+      if (!h)
+        for (const a of c.aliases || []) {
+          h = hit(a);
+          if (h) break;
+        }
+      if (h) {
+        col[c.key] = h;
+        used.add(h);
+        if (norm(h) !== norm(c.label)) R.note(`${sheetName}: read "${h}" as "${c.label}".`);
+      }
+    }
+    const missing = spec.filter(c => c.required && !col[c.key]);
+    for (const c of missing) {
+      const near = hs
+        .filter(h => !used.has(h))
+        .map(h => [h, lev(norm(h), norm(c.label))])
+        .sort((a, b) => a[1] - b[1])[0];
+      R.error(
+        'col-missing',
+        `${sheetName} is missing the column "${c.label}"${c.what ? ` (${c.what})` : ''}.`,
+        near && near[1] <= Math.min(4, Math.ceil(c.label.length / 3))
+          ? `Did you mean "${near[0]}"? Rename it to "${c.label}".`
+          : `Add a column with the header "${c.label}" in row 1.`,
+        sheetName,
+      );
+    }
+    const req = spec.filter(c => c.required);
+    if (req.length >= 2 && missing.length === req.length && hs.some(h => h))
+      R.errors.splice(R.errors.length - missing.length, 0, {
+        code: 'wrong-file',
+        text: `None of the required columns of ${sheetName} were found (row 1 reads: ${hs
+          .filter(h => h)
+          .slice(0, 5)
+          .map(h => `"${h}"`)
+          .join(', ')}${hs.filter(h => h).length > 5 ? '…' : ''}).`,
+        fix: 'Check that this is the right file and that the headers are in row 1, or start from the downloaded template.',
+        where: sheetName,
+      });
+    const extra = hs.filter(h => h && !used.has(h) && !/^_|^column\d*$|^unnamed/i.test(h));
+    if (extra.length && !extraOk)
+      R.warn(
+        'col-extra',
+        `${sheetName} has ${extra.length} column${extra.length > 1 ? 's' : ''} the tool does not use: ${extra
+          .slice(0, 8)
+          .map(h => `"${h}"`)
+          .join(
+            ', ',
+          )}${extra.length > 8 ? ` and ${extra.length - 8} more` : ''}. ${extra.length > 1 ? 'They were' : 'It was'} ignored.`,
+        'Nothing to fix unless one of them holds data the tool needs under a different name; then rename it to the template header.',
+        sheetName,
+      );
+    if (!hs.some(h => h))
+      R.error(
+        'header-missing',
+        `${sheetName} has no header row.`,
+        'Row 1 must hold the column names from the template, with data starting in row 2.',
+        sheetName,
+      );
+    return { col, missing: missing.map(c => c.label), extra };
+  }
+
+  const XERR = /^#(N\/A|REF!|DIV\/0!|VALUE!|NAME\?|NUM!|NULL!|SPILL!|CALC!)$/i;
+  const blank = v => v === null || v === undefined || String(v).trim() === '' || XERR.test(String(v).trim());
+  // Numbers as people type them: "1,234", "12 %", "$5", " 7 ". Returns NaN when it is not a number.
+  function num(v) {
+    if (typeof v === 'number') return v;
+    if (blank(v)) return NaN;
+    const s = String(v)
+      .trim()
+      .replace(/[$€£\s]/g, '')
+      .replace(/,(?=\d{3}\b)/g, '');
+    if (!s) return NaN;
+    const pc = /%$/.test(s),
+      n = Number(s.replace(/%$/, '').replace(',', '.'));
+    return pc ? n / 100 : n;
+  }
+  // Exports often start with a title and a few lines about the report. The column names are in the first row that is about
+  // as wide as the table. rows: lists of cells -> the index of that row, or -1
+  function heading(rows) {
+    const filled = rows.slice(0, 30).map(r => (r || []).filter(v => !blank(v)).length);
+    const at = filled.findIndex(n => n >= Math.max(2, Math.max(...filled) / 2));
+    return at < 0 ? filled.findIndex(n => n) : at;
+  }
+  return { report, file, unreadable, columns, num, blank, norm, heading };
+})();
+
 /* Minimal .xlsx reader and writer (no dependencies). Reader: deflate via DecompressionStream. Writer: stored zip. */
 const XLSX_MIN = (() => {
+  const CHECK = typeof UPLOAD_CHECK !== 'undefined' ? UPLOAD_CHECK : require('./validate.js');
   const td = new TextDecoder();
   const u16 = (b, o) => b[o] | (b[o + 1] << 8);
   const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
@@ -7874,7 +8082,7 @@ const XLSX_MIN = (() => {
         }
         rows.push(cells);
       }
-      let hi = rows.findIndex(r => r && r.some(v => v != null));
+      const hi = CHECK.heading(rows);
       if (hi < 0) {
         out[name] = { headers: [], rows: [] };
         continue;
@@ -8115,190 +8323,6 @@ const XLSX_MIN = (() => {
     return zip(entries);
   }
   return { read, write };
-})();
-
-/* Upload checks: file type, columns (missing, duplicate, extra, near-miss names),
-   cell values, and a report that tells the user exactly what to fix. Pure functions; the page renders the report. */
-const UPLOAD_CHECK = (() => {
-  const norm = s =>
-    String(s ?? '')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, ' ')
-      .trim();
-  const lev = (a, b) => {
-    // edit distance, for "did you mean"
-    const m = a.length,
-      n = b.length;
-    if (!m) return n;
-    if (!n) return m;
-    let prev = Array.from({ length: n + 1 }, (_, j) => j);
-    for (let i = 1; i <= m; i++) {
-      const cur = [i];
-      for (let j = 1; j <= n; j++)
-        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-      prev = cur;
-    }
-    return prev[n];
-  };
-
-  // A report collects issues. level: 'error' stops the load, 'warn' is fixed or ignored automatically.
-  function report(source) {
-    const R = { source, errors: [], warnings: [], notes: [], ok: true };
-    R.error = (code, text, fix, where) => {
-      R.errors.push({ code, text, fix, where });
-      R.ok = false;
-      return R;
-    };
-    R.warn = (code, text, fix, where) => {
-      R.warnings.push({ code, text, fix, where });
-      return R;
-    };
-    R.note = text => {
-      R.notes.push(text);
-      return R;
-    };
-    // Many issues of one kind on many rows become one line with the first few row numbers.
-    R.rows = (level, code, sheet, col, rows, what, fix) => {
-      if (!rows.length) return R;
-      const shown = rows.slice(0, 6).join(', ') + (rows.length > 6 ? ` and ${rows.length - 6} more` : '');
-      const text = `${sheet}, column "${col}": ${what} on row${rows.length > 1 ? 's' : ''} ${shown}.`;
-      return level === 'error' ? R.error(code, text, fix, sheet) : R.warn(code, text, fix, sheet);
-    };
-    return R;
-  }
-
-  // File-level checks before parsing.
-  function file(R, name, size, accept) {
-    const ext = (/\.([a-z0-9]+)$/i.exec(name || '') || [])[1]?.toLowerCase() || '';
-    if (!accept.includes(ext)) {
-      R.error(
-        'file-type',
-        `"${name}" is a${/^[aeiou]/.test(ext) ? 'n' : ''} ${ext ? '.' + ext : 'file without an extension'}, which this tool cannot read.`,
-        'Use an Excel workbook (.xlsx) or CSV files. Old .xls files: open them in Excel and use Save As › Excel Workbook (.xlsx).',
-      );
-      return false;
-    }
-    if (size === 0) {
-      R.error('file-empty', `"${name}" is empty (0 bytes).`, 'Save the file again and re-upload it.');
-      return false;
-    }
-    if (size > 25 * 1024 * 1024) {
-      R.error(
-        'file-size',
-        `"${name}" is ${(size / 1048576).toFixed(0)} MB; the limit is 25 MB.`,
-        'Remove the sheets and columns the tool does not use.',
-      );
-      return false;
-    }
-    return true;
-  }
-  function unreadable(R, name, e) {
-    return R.error(
-      'file-read',
-      `"${name}" could not be opened as a spreadsheet${e && e.message ? ` (${e.message})` : ''}.`,
-      'It may be damaged, password-protected or not really an Excel file. Open it in Excel, remove any password, and use Save As › Excel Workbook (.xlsx).',
-    );
-  }
-
-  // spec: [{ key, label, required, aliases: [string|RegExp] }]. Returns { col: key -> header, missing: [] }.
-  function columns(R, sheetName, headers, spec, { extraOk = false } = {}) {
-    const hs = (headers || []).map(h => String(h ?? '').trim());
-    const col = {},
-      used = new Set(),
-      seen = {};
-    hs.forEach((h, i) => {
-      const k = norm(h);
-      if (!k) return;
-      if (seen[k] != null)
-        R.warn(
-          'col-dup',
-          `${sheetName}: the column "${h}" appears twice (columns ${seen[k] + 1} and ${i + 1}). The first one is used.`,
-          'Delete or rename the second copy.',
-          sheetName,
-        );
-      else seen[k] = i;
-    });
-    const hit = test =>
-      hs.find(h => !used.has(h) && (test instanceof RegExp ? test.test(norm(h)) : norm(h) === norm(test)));
-    for (const c of spec) {
-      let h = hit(c.label);
-      if (!h)
-        for (const a of c.aliases || []) {
-          h = hit(a);
-          if (h) break;
-        }
-      if (h) {
-        col[c.key] = h;
-        used.add(h);
-        if (norm(h) !== norm(c.label)) R.note(`${sheetName}: read "${h}" as "${c.label}".`);
-      }
-    }
-    const missing = spec.filter(c => c.required && !col[c.key]);
-    for (const c of missing) {
-      const near = hs
-        .filter(h => !used.has(h))
-        .map(h => [h, lev(norm(h), norm(c.label))])
-        .sort((a, b) => a[1] - b[1])[0];
-      R.error(
-        'col-missing',
-        `${sheetName} is missing the column "${c.label}"${c.what ? ` (${c.what})` : ''}.`,
-        near && near[1] <= Math.min(4, Math.ceil(c.label.length / 3))
-          ? `Did you mean "${near[0]}"? Rename it to "${c.label}".`
-          : `Add a column with the header "${c.label}" in row 1.`,
-        sheetName,
-      );
-    }
-    const req = spec.filter(c => c.required);
-    if (req.length >= 2 && missing.length === req.length && hs.some(h => h))
-      R.errors.splice(R.errors.length - missing.length, 0, {
-        code: 'wrong-file',
-        text: `None of the required columns of ${sheetName} were found (row 1 reads: ${hs
-          .filter(h => h)
-          .slice(0, 5)
-          .map(h => `"${h}"`)
-          .join(', ')}${hs.filter(h => h).length > 5 ? '…' : ''}).`,
-        fix: 'Check that this is the right file and that the headers are in row 1, or start from the downloaded template.',
-        where: sheetName,
-      });
-    const extra = hs.filter(h => h && !used.has(h) && !/^_|^column\d*$|^unnamed/i.test(h));
-    if (extra.length && !extraOk)
-      R.warn(
-        'col-extra',
-        `${sheetName} has ${extra.length} column${extra.length > 1 ? 's' : ''} the tool does not use: ${extra
-          .slice(0, 8)
-          .map(h => `"${h}"`)
-          .join(
-            ', ',
-          )}${extra.length > 8 ? ` and ${extra.length - 8} more` : ''}. ${extra.length > 1 ? 'They were' : 'It was'} ignored.`,
-        'Nothing to fix unless one of them holds data the tool needs under a different name; then rename it to the template header.',
-        sheetName,
-      );
-    if (!hs.some(h => h))
-      R.error(
-        'header-missing',
-        `${sheetName} has no header row.`,
-        'Row 1 must hold the column names from the template, with data starting in row 2.',
-        sheetName,
-      );
-    return { col, missing: missing.map(c => c.label), extra };
-  }
-
-  const XERR = /^#(N\/A|REF!|DIV\/0!|VALUE!|NAME\?|NUM!|NULL!|SPILL!|CALC!)$/i;
-  const blank = v => v === null || v === undefined || String(v).trim() === '' || XERR.test(String(v).trim());
-  // Numbers as people type them: "1,234", "12 %", "$5", " 7 ". Returns NaN when it is not a number.
-  function num(v) {
-    if (typeof v === 'number') return v;
-    if (blank(v)) return NaN;
-    const s = String(v)
-      .trim()
-      .replace(/[$€£\s]/g, '')
-      .replace(/,(?=\d{3}\b)/g, '');
-    if (!s) return NaN;
-    const pc = /%$/.test(s),
-      n = Number(s.replace(/%$/, '').replace(',', '.'));
-    return pc ? n / 100 : n;
-  }
-  return { report, file, unreadable, columns, num, blank, norm };
 })();
 
 // Your own data: which tables and columns the tool reads, the workbook that explains them, and the reader that turns an
@@ -8792,8 +8816,13 @@ const TEMPLATE = (() => {
   // CSV or cells pasted from a spreadsheet: the separator is found, quotes are respected
   function csv(text) {
     const s = String(text).replace(/^\uFEFF/, '');
-    const head = s.split(/\r?\n/, 1)[0];
-    const by = ['\t', ';', ','].reduce((a, b) => (head.split(b).length > head.split(a).length ? b : a));
+    // the separator that cuts the most of the first lines into the same number of cells
+    const start = s.slice(0, 20000).split(/\r?\n/).slice(0, 25).map(l => l.replace(/"[^"]*"/g, '')); // prettier-ignore
+    const even = b => {
+      const counts = start.map(l => l.split(b).length - 1).filter(Boolean);
+      return Math.max(0, ...counts.map(n => n * counts.filter(m => m === n).length));
+    };
+    const by = ['\t', ';', '|', ','].reduce((a, b) => (even(b) > even(a) ? b : a), ',');
     const lines = [[]];
     let cell = '';
     let quoted = false;
@@ -8813,10 +8842,22 @@ const TEMPLATE = (() => {
       } else if (c !== '\r') cell += c;
     }
     lines[lines.length - 1].push(cell.trim());
-    const [headers = [], ...rows] = lines.filter(l => l.some(v => v !== ''));
+    const full = lines.filter(l => l.some(v => v !== ''));
+    const [headers = [], ...rows] = full.slice(Math.max(0, CHECK.heading(full)));
     // a name that comes twice stays readable: the second “City” is “City #2”
     const keys = headers.map((h, i) => (h && headers.indexOf(h) < i ? `${h} #${headers.slice(0, i + 1).filter(x => x === h).length}` : h)); // prettier-ignore
     return { headers, rows: rows.map(r => Object.fromEntries(keys.map((h, i) => [h, r[i] ?? '']))) };
+  }
+  // the text of a file, whichever way the program that wrote it stores letters such as é
+  function decode(buffer) {
+    const b = new Uint8Array(buffer);
+    if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b);
+    if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder('utf-16be').decode(b);
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(b);
+    } catch {
+      return new TextDecoder('windows-1252').decode(b);
+    }
   }
   // which table a sheet or file is: by its name, otherwise by its headers
   function identify(name, headers) {
@@ -9290,7 +9331,7 @@ const TEMPLATE = (() => {
       },
     };
   }
-  return { TABLES, REQUIRED, COSTS, sheets, blank, csv, identify, read, city, country };
+  return { TABLES, REQUIRED, COSTS, sheets, blank, csv, decode, identify, read, city, country };
 })();
 
 // A year of shipments, as any transport or order system exports it, turned into the tables this tool works with: who is
@@ -9304,6 +9345,8 @@ const SHIPMENTS = (() => {
   const { norm, num, blank } = CHECK;
   const sum = (list, f = x => x) => list.reduce((t, x) => t + f(x), 0);
   const DAY = 864e5;
+  // “ShipToCity” reads as “ship to city”
+  const words = h => norm(String(h ?? '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2')); // prettier-ignore
 
   /* ---------------- the columns ---------------- */
   // [name, required, what it is, example, what happens without it]
@@ -9325,11 +9368,11 @@ const SHIPMENTS = (() => {
   };
   const PLACE = {
     City: /\b(city|town)\b/,
-    State: /\b(state|st|province|prov|region)\b/,
-    Zip: /\b(zip|zipcode|postal|postcode|zip3|zip5|plz)\b/,
-    Country: /\b(country|ctry|nation)\b/,
+    State: /\b(state|st|province|prov|region|rg)\b/,
+    Zip: /\b(zip|zipcode|postal|postcode|post code|zip3|zip5|plz)\b/,
+    Country: /\b(country|ctry|cty|nation)\b/,
   };
-  const ORIGIN = /\b(orig|origin|from|shipper|pickup|pick up|sender|warehouse|whse|dc|plant|ship point|shipping point|departure)\b/; // prettier-ignore
+  const ORIGIN = /\b(orig|origin|from|shipper|pickup|pick up|sender|warehouse|whse|whs|wh|dc|plant|collection|loading|ship point|shipping point|departure)\b/; // prettier-ignore
   const GOAL = /\b(dest|destination|to|ship to|shipto|consignee|cnee|receiver|recipient|customer|cust|delivery|deliver|drop|arrival|sold to)\b/; // prettier-ignore
   const NOT = /\b(id|number|no|num|nbr|code|type|class|phone|email|contact|ref|reference|currency|status|name 2|address 2|terms)\b/; // prettier-ignore
   // the best header for a quantity: earlier patterns win
@@ -9344,10 +9387,10 @@ const SHIPMENTS = (() => {
   ];
   const WEIGHT = /\b(weight|wt|wgt|lbs?|kgs?|kilos?|pounds)\b/;
   const COST = [
-    /\btotal\b.*\b(freight|charges?|cost|amount|paid|spend)\b/,
-    /\b(net|invoiced?|billed?|paid)\b.*\b(charges?|cost|amount|freight)\b/,
-    /\b(freight|shipping|carrier|transport|linehaul)\b.*\b(charges?|cost|amount|spend|bill|paid)\b/,
-    /^(charges?|cost|amount|spend|freight|total|price|rate)( usd| dollars)?$/,
+    /\btotal\b.*\b(freight|frt|charges?|cost|amount|amt|paid|spend)\b/,
+    /\b(net|invoiced?|billed?|paid)\b.*\b(charges?|cost|amount|amt|freight|frt)\b/,
+    /\b(freight|frt|shipping|carrier|transport|linehaul)\b.*\b(charges?|cost|amount|amt|spend|bill|paid)\b/,
+    /^(charges?|cost|amount|amt|spend|freight|frt|total|price|rate)( usd| dollars| gbp| eur| cad)?$/,
     /\b(charges?|cost|spend)\b/,
   ];
   const DATE = [
@@ -9372,7 +9415,7 @@ const SHIPMENTS = (() => {
   function match(headers) {
     const list = titles(headers)
       .filter(Boolean)
-      .map(h => ({ h, n: norm(h.replace(/ #\d+$/, '')), copy: / #\d+$/.test(h) }));
+      .map(h => ({ h, n: words(h.replace(/ #\d+$/, '')), copy: / #\d+$/.test(h) }));
     const map = {};
     const used = new Set();
     const take = (field, x) => {
@@ -9416,6 +9459,10 @@ const SHIPMENTS = (() => {
     take(
       'from',
       free(x => ORIGIN.test(x.n) && !/\bship to\b/.test(x.n) && plainName(x)),
+    );
+    take(
+      'from',
+      free(x => /\b(warehouse|whse|whs|wh|dc|plant|site)\b/.test(x.n) && /\b(id|code|no|num|number)\b/.test(x.n)),
     );
     take(
       'to',
@@ -9467,6 +9514,12 @@ const SHIPMENTS = (() => {
       .replace(/\s+/g, ' ');
   const proper = s => (s === s.toUpperCase() ? s.toLowerCase().replace(/(^|[\s-])\p{L}/gu, c => c.toUpperCase()) : s);
 
+  // the name of a warehouse: “RENO DC” is easier to read as “Reno DC”, but “ATL1” is a code
+  const named = s =>
+    s === s.toUpperCase()
+      ? s.replace(/[\p{L}\d]+/gu, w => (/\d/.test(w) || w.length < 4 ? w : w[0] + w.slice(1).toLowerCase()))
+      : s;
+
   // Delivery points that lie close together become one market, until no more than "most" are left. The two that add the
   // least distance when they are joined go first, so large ones stay by themselves and small ones find a neighbor.
   function group(points, most) {
@@ -9516,7 +9569,10 @@ const SHIPMENTS = (() => {
   // hour or two: goods for New York are not stored in Brooklyn.
   function candidates(markets, today, count) {
     const nations = new Set(markets.map(m => m.nation));
-    const cities = METROS.filter(c => c.pop >= 0.4 && nations.has(c.country) && !today.some(s => km(s, c) < 90));
+    const nation = c => (c.country === 'EU' ? (WHERE.near(c.lat, c.lon) || {}).nation : c.country);
+    const cities = METROS.filter(c => c.pop >= 0.4 && !today.some(s => km(s, c) < 90))
+      .map(c => ({ ...c, country: nation(c) }))
+      .filter(c => nations.has(c.country));
     const least = markets.map(m => Math.min(...today.map(s => km(s, m)), 5000));
     const out = [];
     while (out.length < count && cities.length) {
@@ -9540,7 +9596,7 @@ const SHIPMENTS = (() => {
   // options: map (field -> header, where the guess was corrected), from (cities, if the file does not say where
   //   shipments leave), inbound (places the goods come from), full (how full today's sites are, %), most (markets)
   // -> { report, map, unit, perVehicle, parcel, facts, assumed: [text], tables } with the tables of template.js
-  function read(table, { map: fixed = {}, from = '', inbound = '', full = 85, most = 80, extra = 7 } = {}) {
+  function read(table, { map: fixed = {}, from = '', where = {}, inbound = '', full = 85, most = 80, extra = 7 } = {}) {
     const R = CHECK.report('shipments');
     const map = { ...match(table.headers), ...fixed };
     for (const k of Object.keys(map)) if (!map[k]) delete map[k];
@@ -9557,24 +9613,48 @@ const SHIPMENTS = (() => {
 
     /* how much one row counts */
     const get = (row, k) => (map[k] ? row[map[k]] : '');
-    const heavy = map.weight ? norm(map.weight) : '';
-    const kilos = /\b(kg|kgs|kilos?)\b/.test(heavy) ? 1 : 0.4536;
-    const kind = map.units ? UNITS.find(([t]) => t.test(norm(map.units))) || UNITS[5] : null;
+    const heavy = map.weight ? words(map.weight) : '';
+    const first = table.rows.slice(0, 3000);
+    // the unit of weight: in the name of its column, behind the number, or in a column of its own
+    const saysKilos = v => /^\s*(kg|kgs|kgm|kilos?|kilograms?)\.?\s*$/i.test(String(v ?? '').replace(/[\d.,\s]+/, ''));
+    const kilos =
+      /\b(kg|kgs|kilos?)\b/.test(heavy) ||
+      (!/\b(lb|lbs|pounds?)\b/.test(heavy) &&
+        [map.weight, ...headers.filter(h => /\b(w ?un|uom|unit)\b/.test(words(h)))].some(
+          h => h && first.filter(r => saysKilos(r[h])).length > first.length / 2,
+        ))
+        ? 1
+        : 0.4536;
+    const kind = map.units ? UNITS.find(([t]) => t.test(words(map.units))) || UNITS[5] : null;
+    // “1.234,50” and “1,234.50” are the same number, written in two ways: the whole file tells which one it uses
+    const shown = ['units', 'weight', 'cost'].map(k => first.map(r => get(r, k)).filter(v => typeof v === 'string'));
+    const comma = shown.flat().some(v => /\d,\d{1,2}\D*$/.test(v));
+    const point = shown.flat().some(v => /\d\.\d{1,2}\D*$/.test(v) || /\d,\d{3}\.\d/.test(v));
+    const dotted = shown[0].filter(v => v.includes('.'));
+    const thousands = (comma && !point) || (dotted.length > 4 && kind && dotted.every(v => /^\d{1,3}(\.\d{3})+$/.test(v.trim()))); // prettier-ignore
+    const read = v => {
+      if (typeof v !== 'string') return num(v);
+      const s = v.replace(/^\s*[A-Za-z$€£]+\s*|\s*[A-Za-z$€£]+\.?\s*$/g, '').replace(/['’]/g, '');
+      return num(thousands ? s.replace(/\./g, '').replace(',', '.') : s);
+    };
     const PALLET = 500; // kg
     const unit = kind ? kind[1] : 'pallets';
-    const amount = row => (kind ? num(get(row, 'units')) : (num(get(row, 'weight')) * kilos) / PALLET);
+    const amount = row => (kind ? read(get(row, 'units')) : (read(get(row, 'weight')) * kilos) / PALLET);
     const day = dates(table.rows.slice(0, 5000).map(r => get(r, 'date')));
 
     /* row by row */
+    const calledIn = row => tidy(get(row, 'from')) || ['fromCity', 'fromState', 'fromZip'].map(k => tidy(get(row, k))).filter(Boolean).join(' '); // prettier-ignore
     const spots = new Map(); // text -> place, so that every address is looked up once
     const spot = (row, names) => {
       const v = names.map(k => tidy(get(row, k)));
       const id = v.join('|');
       if (!spots.has(id)) {
         const [line, city, state, zip, country] = v;
-        let q = { city, state, zip, country };
-        let p = city || zip ? WHERE.find(q) : null;
-        if (!p && line) {
+        const told = names === FROM && Object.hasOwn(where, calledIn(row)) && String(where[calledIn(row)]).trim();
+        let q = told ? WHERE.line(told) : { city, state, zip, country };
+        let p = q.city || q.zip ? WHERE.find(q) : null;
+        if (!p && names === FROM) p = WHERE.warehouse(line);
+        else if (!p && line) {
           q = { ...WHERE.line(line), ...(country && { country }), ...(state && { state }) };
           p = WHERE.find(q);
         }
@@ -9587,6 +9667,7 @@ const SHIPMENTS = (() => {
     const good = [];
     const lost = { amount: 0, place: 0, units: 0, names: {} };
     const leaves = FROM.slice(0, 4).some(k => map[k]);
+    const sums = row => Object.values(row).some(v => typeof v === 'string' && /^\s*(grand |sub ?)?totals?\b/i.test(v));
     for (const row of table.rows) {
       const units = amount(row);
       if (!(units > 0)) {
@@ -9595,6 +9676,7 @@ const SHIPMENTS = (() => {
       }
       const to = spot(row, TO);
       if (!to) {
+        if (sums(row)) continue; // the line that adds up the file is no shipment
         lost.place++;
         lost.units += units;
         const name = TO.slice(0, 4).map(k => tidy(get(row, k))).filter(Boolean).join(' ') || 'an empty row'; // prettier-ignore
@@ -9602,9 +9684,18 @@ const SHIPMENTS = (() => {
         continue;
       }
       const at = leaves ? spot(row, FROM) : null;
-      const cost = num(get(row, 'cost'));
-      const weight = map.weight ? num(get(row, 'weight')) * kilos : NaN;
-      good.push({ units, to, at, name: tidy(get(row, 'from')), day: day(get(row, 'date')), cost, weight });
+      const cost = read(get(row, 'cost'));
+      const weight = map.weight ? read(get(row, 'weight')) * kilos : NaN;
+      good.push({
+        units,
+        to,
+        at,
+        name: tidy(get(row, 'from')),
+        origin: leaves ? calledIn(row) : '',
+        day: day(get(row, 'date')),
+        cost,
+        weight,
+      });
     }
     const all = sum(good, g => g.units);
     if (!good.length) {
@@ -9668,9 +9759,24 @@ const SHIPMENTS = (() => {
         if (p) homes.set(text, { ...p, units: 0, name: '', label: proper(WHERE.line(text).city) });
         else R.warn('origin', `“${text}” was not found on the map.`, 'Use a city with its state or country, or a ZIP code.'); // prettier-ignore
       }
+    // warehouses the file only has a code for: the one thing to ask is where they are
+    const codes = new Map(); // name -> { units without a place, the city it was taken for }
+    for (const g of kept) {
+      if (!g.origin) continue;
+      const c = codes.get(g.origin) || codes.set(g.origin, { units: 0, as: '' }).get(g.origin);
+      if (!g.at) c.units += g.units;
+      else if (g.at.as) c.as = g.at.as;
+    }
+    facts.unplaced = [...codes]
+      .filter(([name, c]) => c.units || c.as || Object.hasOwn(where, name))
+      .sort((x, y) => y[1].units - x[1].units)
+      .slice(0, 12)
+      .map(([name, { as }]) => ({ name, as }));
     if (!homes.size) {
-      R.error('origins', 'The file does not say which warehouse the shipments left from.', 'Type the cities of the warehouses that run today below, or pick the column.'); // prettier-ignore
-      return { ...fail(), needsFrom: true };
+      const some = facts.unplaced.slice(0, 4).map(x => `“${x.name}”`).join(', '); // prettier-ignore
+      if (some) R.error('origins', `The file says the shipments left from ${some}, which ${facts.unplaced.length > 1 ? 'are' : 'is'} not on the map.`, `Type ${facts.unplaced.length > 1 ? 'the city of each' : 'its city'} below.`); // prettier-ignore
+      else R.error('origins', 'The file does not say which warehouse the shipments left from.', 'Type the cities of the warehouses that run today below, or pick the column.'); // prettier-ignore
+      return { ...fail(), needsFrom: !some };
     }
     // the same place under two names, and places that hardly count, become one with the nearest large one
     let sites = [...homes.values()].sort((a, b) => b.units - a.units);
@@ -9706,7 +9812,7 @@ const SHIPMENTS = (() => {
     const markets = group([...byPlace.values()], most);
     const r2 = v => Math.round(v * 100) / 100;
     const taken = new Set();
-    const called = (name, more = '') => {
+    const naming = (name, more = '') => {
       let id = name;
       for (let i = 2; taken.has(id); i++) id = `${name} ${i}${more}`;
       taken.add(id);
@@ -9716,15 +9822,15 @@ const SHIPMENTS = (() => {
       const big = m.parts.reduce((a, b) => (b.units > a.units ? b : a));
       const known = Object.entries(big.names).sort((a, b) => b[1] - a[1])[0];
       const close = known ? null : WHERE.near(big.lat, big.lon);
-      m.name = called(known ? known[0] : close ? close.name + (close.state ? ' ' + close.state : '') : 'Market');
+      m.name = naming(known ? known[0] : close ? close.name + (close.state ? ' ' + close.state : '') : 'Market');
       m.drops = sum(m.parts, p => p.drops);
       m.homes = new Map();
       for (const p of m.parts) for (const [h, u] of p.homes) m.homes.set(h, (m.homes.get(h) || 0) + u);
     }
     for (const s of sites) {
       const close = s.label || (WHERE.near(s.lat, s.lon) || {}).name || 'Site';
-      s.id = called(s.name ? proper(s.name) : 'DC ' + s.label || close);
-      if (!s.name && !s.label) s.id = called('DC ' + close);
+      s.id = naming(s.name ? named(s.name) : 'DC ' + s.label || close);
+      if (!s.name && !s.label) s.id = naming('DC ' + close);
       s.units = sum(markets, m => m.homes.get(s) || 0);
     }
     const volume = sum(markets, m => m.units);
@@ -9761,7 +9867,7 @@ const SHIPMENTS = (() => {
           runs_today: 'yes',
         })),
         ...fresh.map(c => ({
-          site: called('DC ' + c.name),
+          site: naming('DC ' + c.name),
           capacity: size,
           lat: c.lat,
           lon: c.lon,
@@ -9775,11 +9881,11 @@ const SHIPMENTS = (() => {
     for (const text of places) {
       const name = text.replace(/^(port|plant|factory|supplier) (of |in )?/i, '');
       const p = WHERE.find(WHERE.line(name)) || METROS.find(c => c.name.toLowerCase() === name.toLowerCase());
-      if (p) gates.push({ source: called(proper(text)), lat: p.lat, lon: p.lon, country: p.nation || p.country });
+      if (p) gates.push({ source: naming(proper(text)), lat: p.lat, lon: p.lon, country: p.nation || p.country });
       else R.warn('inbound', `“${text}” was not found on the map.`, 'Use a city with its state or country.');
     }
     const guess = !gates.length;
-    rows.sources = guess ? sites.map(s => ({ source: called('Supply at ' + s.id.replace(/^DC /, '')), lat: s.lat, lon: s.lon, country: s.nation })) : gates; // prettier-ignore
+    rows.sources = guess ? sites.map(s => ({ source: naming('Supply at ' + s.id.replace(/^DC /, '')), lat: s.lat, lon: s.lon, country: s.nation })) : gates; // prettier-ignore
     if (span > 330 && facts.last) {
       const months = Array(12).fill(0);
       for (const g of kept) if (Number.isFinite(g.day)) months[new Date(g.day).getUTCMonth()] += g.units;
@@ -9820,6 +9926,7 @@ const SHIPMENTS = (() => {
     const assumed = [
       ...(!kind ? [`One pallet is ${PALLET} kg (about 1,100 lb)`] : []),
       ...(yearly > 1.02 && span <= 350 ? [`The file covers ${span} days; volumes are scaled to a full year`] : []),
+      ...facts.unplaced.filter(x => x.as).map(x => `“${x.name}” is a warehouse in ${x.as}`),
       `Today’s sites are ${Math.round(busy * 100)}% full`,
       ...(guess ? ['Goods arrive at the sites that run today, and moving them on to a new site costs freight'] : []),
       ...(fresh.length ? [`Places looked at for a new site: ${fresh.map(c => c.name).join(', ')}`] : []),
@@ -17305,11 +17412,16 @@ APP.data = (() => {
   }
   const field = (k, text, hint, more = '') =>
     `<label class="ask"><b>${text}</b><input type="text" data-ship="${k}" value="${escape(ship.options[k] || '')}" ${more}><span>${hint}</span></label>`;
+  // warehouses the file calls by a code nobody else knows
+  const codes = () =>
+    ship.made.facts.unplaced
+      .map(({ name: n, as }) => `<label class="ask"><b>Where is “${escape(n)}”?</b><input type="text" data-where="${escape(n)}" value="${escape((ship.options.where || {})[n] || '')}" placeholder="${escape(as || 'City and state')}"><span>${as ? `Taken for ${escape(as)}, by its airport code.` : (ship.options.where || {})[n] ? '' : 'Until you say, its shipments count for the nearest warehouse.'}</span></label>`)
+      .join(''); // prettier-ignore
   // what a list of shipments cannot say
   function questions() {
     if (!ship) return '';
     const f = ship.made.facts;
-    return `<h4>What the file cannot say</h4><div class="asks">
+    return `<h4>What the file cannot say</h4><div class="asks">${codes()}
       ${field('inbound', 'Where do the goods come from?', f.guess ? 'Ports, plants or suppliers. Until you say, they arrive at today’s sites, which makes a new site look a little dearer than it is.' : 'Each customer’s goods come from the best placed of these.', 'placeholder="Los Angeles, CA; Savannah, GA"')}
       <label class="ask"><b>How full are today’s sites?</b><select data-ship="full">${[60, 70, 80, 85, 90, 95, 100].map(v => `<option value="${v}"${v === +(ship.options.full || 85) ? ' selected' : ''}>${v}%</option>`).join('')}</select><span>Sets how much they can grow before you need space.</span></label></div>`;
   }
@@ -17347,7 +17459,7 @@ APP.data = (() => {
         ? `<details><summary>${R.warnings.length + R.notes.length === 1 ? 'One thing' : R.warnings.length + R.notes.length + ' things'} adjusted</summary>${issues([...R.warnings, ...R.notes.map(text => ({ text }))], 'issues soft')}</details>`
         : '';
     if (!n)
-      return `<div class="outcome bad"><h3>${R.errors.length === 1 ? 'One thing' : R.errors.length + ' things'} to fix</h3><p class="hint">${seen} ${ship ? 'Correct it here, or fix the file and drop it again.' : 'Fix the file and drop it again; tables that were fine are kept.'}</p>${issues(R.errors, 'issues')}${ship && ship.made.needsFrom ? `<div class="asks">${field('from', 'Which warehouses run today?', 'Cities, separated by semicolons. Every shipment is taken to come from the nearest one.', 'placeholder="Chicago, IL; Atlanta, GA"')}</div>` : ''}${columns(true)}${adjusted}</div>`;
+      return `<div class="outcome bad"><h3>${R.errors.length === 1 ? 'One thing' : R.errors.length + ' things'} to fix</h3><p class="hint">${seen} ${ship ? 'Correct it here, or fix the file and drop it again.' : 'Fix the file and drop it again; tables that were fine are kept.'}</p>${issues(R.errors, 'issues')}${ship && ship.made.needsFrom ? `<div class="asks">${field('from', 'Which warehouses run today?', 'Cities, separated by semicolons. Every shipment is taken to come from the nearest one.', 'placeholder="Chicago, IL; Atlanta, GA"')}</div>` : ''}${ship && ship.made.facts.unplaced && ship.made.facts.unplaced.length ? `<div class="asks">${codes()}</div>` : ''}${columns(true)}${adjusted}</div>`;
     const of = type => n.nodes.filter(x => x.type === type).length;
     const f = ship && ship.made.facts;
     const day = t => new Date(t).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' }); // prettier-ignore
@@ -17360,7 +17472,7 @@ APP.data = (() => {
           : `markets, out of ${number(f.points)} places${f.spread >= 1 ? `, ${number(f.spread)} km away on average` : ''}`,
       ],
       [number(of('W')), `sites, ${n.facilities.filter(f => f.existing).length} running today`],
-      [number(of('S')), 'sources'],
+      [number(of('S')), of('S') === 1 ? 'source' : 'sources'],
       [number(sum(n.demand, d => d.qty)), `${escape(unit)} of demand a year`],
       [number(sum(n.facilities, f => f.capacity)), 'capacity a year'],
     ];
@@ -17454,8 +17566,8 @@ APP.data = (() => {
     const at = box.scrollTop;
     // the field the person has moved on to keeps the cursor
     const { dataset = {} } = document.activeElement || {};
-    const kind = ['ship', 'bill', 'column', 'unit', 'per'].find(k => dataset[k] != null);
-    const spot = kind && `[data-${kind}${dataset[kind] ? `="${dataset[kind]}"` : ''}]`;
+    const kind = ['ship', 'bill', 'column', 'where', 'unit', 'per'].find(k => dataset[k] != null);
+    const spot = kind && `[data-${kind}${dataset[kind] ? `="${CSS.escape(dataset[kind])}"` : ''}]`;
     render();
     if (stay && spot && box.querySelector(spot)) box.querySelector(spot).focus({ preventScroll: true });
     const panel = box.querySelector('#outcome');
@@ -17476,7 +17588,7 @@ APP.data = (() => {
           name = base;
           const sheets = await XLSX_MIN.read(await file.arrayBuffer());
           for (const [k, v] of Object.entries(sheets)) keepTable(k, v);
-        } else keepTable(base, TEMPLATE.csv(await file.text()));
+        } else keepTable(base, TEMPLATE.csv(TEMPLATE.decode(await file.arrayBuffer())));
       } catch (err) {
         CHECK.unreadable(R, file.name, err);
       }
@@ -17585,7 +17697,7 @@ APP.data = (() => {
       take([...t.files]);
       return;
     }
-    const { column, ship: option, bill } = t.dataset;
+    const { column, ship: option, bill, where } = t.dataset;
     if (t.dataset.unit != null) unit = t.value.trim() || 'units';
     if (t.dataset.per != null) perVehicle = Math.max(1, Math.round(+t.value) || 26);
     if (ship && t.dataset.unit != null) ship.unit = true;
@@ -17593,8 +17705,9 @@ APP.data = (() => {
     if (column) ship.options.map = { ...ship.options.map, [column]: t.value };
     if (column) bills = {};
     if (option) ship.options[option] = t.value;
+    if (where) ship.options.where = { ...ship.options.where, [where]: t.value };
     if (bill) bills[bill] = Math.max(0, CHECK.num(t.value) || 0);
-    if (column || option || bill || t.dataset.unit != null || t.dataset.per != null) soon();
+    if (column || option || bill || where || t.dataset.unit != null || t.dataset.per != null) soon();
   });
   for (const type of ['dragover', 'dragleave', 'drop'])
     box.addEventListener(type, e => {

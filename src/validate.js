@@ -179,6 +179,13 @@ const UPLOAD_CHECK = (() => {
       n = Number(s.replace(/%$/, '').replace(',', '.'));
     return pc ? n / 100 : n;
   }
-  return { report, file, unreadable, columns, num, blank, norm };
+  // Exports often start with a title and a few lines about the report. The column names are in the first row that is about
+  // as wide as the table. rows: lists of cells -> the index of that row, or -1
+  function heading(rows) {
+    const filled = rows.slice(0, 30).map(r => (r || []).filter(v => !blank(v)).length);
+    const at = filled.findIndex(n => n >= Math.max(2, Math.max(...filled) / 2));
+    return at < 0 ? filled.findIndex(n => n) : at;
+  }
+  return { report, file, unreadable, columns, num, blank, norm, heading };
 })();
 if (typeof module !== 'undefined') module.exports = UPLOAD_CHECK;

@@ -125,3 +125,53 @@ test('many addresses become a manageable number of markets, close to where they 
   const far = markets.reduce((t, m) => t + m.parts.reduce((s, p) => s + p.units * Math.hypot(p.lat - m.lat, p.lon - m.lon), 0), 0) / units(points); // prettier-ignore
   assert.ok(far < 1.6, String(far)); // degrees, on a map 17 by 45 degrees large
 });
+
+/* files as real systems write them */
+const file = (head, line, count = 40) =>
+  TEMPLATE.csv(head + Array.from({ length: count }, (_, i) => line(i)).join('\n'));
+const two = i => (i % 2 ? ['Dallas', 'TX', '75201'] : ['Denver', 'CO', '80202']);
+const day = i => `2026-${String((i % 12) + 1).padStart(2, '0')}-15`;
+
+test('a report with a title above and a total below is read', () => {
+  const head = 'Shipment Detail\nPrinted 01/05/2026\n\nLoad #,Ship From City,Ship From State,Ship To City,Ship To State,Ship Date,Pallets,Total Charge\n'; // prettier-ignore
+  const table = file(head, i => `L${i},Memphis,TN,${two(i)[0]},${two(i)[1]},${day(i)},4,"$1,250.50"`);
+  table.rows.push({ 'Load #': 'Total', Pallets: '160', 'Total Charge': '$50,020.00' });
+  assert.ok(SHIPMENTS.looks(table.headers));
+  const r = SHIPMENTS.read(table);
+  assert.deepEqual([errors(r), r.report.warnings, r.facts.used], ['', [], 40]);
+  close(r.facts.bill / r.facts.volume, 1250.5 / 4, 1e-6);
+});
+
+test('column names in one word, and numbers with a comma for the cents, are read', () => {
+  const table = file('WhseID;ShipDate;ShipToCity;ShipToPostalCode;TotalCartons;GrossWeight;WUn;FreightAmt\n', i => `DC-RENO;${day(i)};${two(i)[0]};${two(i)[2]};1.200;4.800,5;KG;1.312,40`); // prettier-ignore
+  const r = SHIPMENTS.read(table);
+  assert.equal(r.map.zip, 'ShipToPostalCode');
+  assert.equal(r.map.from, 'WhseID');
+  assert.equal(r.tables.sites.rows[0].site, 'DC-Reno');
+  close(r.facts.volume, 40 * 1200, 0.1); // a few days short of a year
+  close(r.facts.bill / r.facts.volume, 1312.4 / 1200, 1e-6);
+  assert.equal(r.perVehicle, Math.round(20000 / (4800.5 / 1200))); // kilos, as the column next to it says
+});
+
+test('warehouses that only have a code are placed by it or asked for', () => {
+  const codes = ['ATL1', 'WEST', 'CENTRAL'];
+  const table = file(
+    'WH,Dest City,Dest ST,Ship Dt,Plts\n',
+    i => `${codes[i % 3]},${two(i)[0]},${two(i)[1]},${day(i)},3`,
+  );
+  const r = SHIPMENTS.read(table);
+  assert.deepEqual(r.facts.unplaced.map(x => [x.name, x.as]).sort(), [['ATL1', 'Atlanta GA'], ['CENTRAL', ''], ['WEST', '']]); // prettier-ignore
+  const told = SHIPMENTS.read(table, { where: { WEST: 'Reno, NV', CENTRAL: 'Chicago' } });
+  assert.deepEqual(told.tables.sites.rows.filter(s => s.runs_today === 'yes').map(s => s.site).sort(), ['ATL1', 'Central', 'West']); // prettier-ignore
+  assert.equal(told.facts.unplaced.length, 3); // the answers stay on the page, to be changed
+  // nothing but unknown codes: that is the one thing to ask
+  const none = SHIPMENTS.read(file('WH,Dest City,Dest ST,Ship Dt,Plts\n', i => `WEST,Dallas,TX,${day(i)},3`));
+  assert.match(errors(none), /“WEST”, which is not on the map/);
+});
+
+test('letters such as é survive every way a file may be stored', () => {
+  const text = 'Montréal';
+  const utf16 = Uint8Array.from([0xff, 0xfe, ...[...text].flatMap(c => [c.charCodeAt(0) & 255, c.charCodeAt(0) >> 8])]);
+  for (const bytes of [Buffer.from(text), Buffer.from(text, 'latin1'), utf16])
+    assert.equal(TEMPLATE.decode(bytes).replace('\uFEFF', ''), text);
+});

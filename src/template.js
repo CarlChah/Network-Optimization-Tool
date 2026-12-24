@@ -489,8 +489,13 @@ const TEMPLATE = (() => {
   // CSV or cells pasted from a spreadsheet: the separator is found, quotes are respected
   function csv(text) {
     const s = String(text).replace(/^\uFEFF/, '');
-    const head = s.split(/\r?\n/, 1)[0];
-    const by = ['\t', ';', ','].reduce((a, b) => (head.split(b).length > head.split(a).length ? b : a));
+    // the separator that cuts the most of the first lines into the same number of cells
+    const start = s.slice(0, 20000).split(/\r?\n/).slice(0, 25).map(l => l.replace(/"[^"]*"/g, '')); // prettier-ignore
+    const even = b => {
+      const counts = start.map(l => l.split(b).length - 1).filter(Boolean);
+      return Math.max(0, ...counts.map(n => n * counts.filter(m => m === n).length));
+    };
+    const by = ['\t', ';', '|', ','].reduce((a, b) => (even(b) > even(a) ? b : a), ',');
     const lines = [[]];
     let cell = '';
     let quoted = false;
@@ -510,10 +515,22 @@ const TEMPLATE = (() => {
       } else if (c !== '\r') cell += c;
     }
     lines[lines.length - 1].push(cell.trim());
-    const [headers = [], ...rows] = lines.filter(l => l.some(v => v !== ''));
+    const full = lines.filter(l => l.some(v => v !== ''));
+    const [headers = [], ...rows] = full.slice(Math.max(0, CHECK.heading(full)));
     // a name that comes twice stays readable: the second “City” is “City #2”
     const keys = headers.map((h, i) => (h && headers.indexOf(h) < i ? `${h} #${headers.slice(0, i + 1).filter(x => x === h).length}` : h)); // prettier-ignore
     return { headers, rows: rows.map(r => Object.fromEntries(keys.map((h, i) => [h, r[i] ?? '']))) };
+  }
+  // the text of a file, whichever way the program that wrote it stores letters such as é
+  function decode(buffer) {
+    const b = new Uint8Array(buffer);
+    if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b);
+    if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder('utf-16be').decode(b);
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(b);
+    } catch {
+      return new TextDecoder('windows-1252').decode(b);
+    }
   }
   // which table a sheet or file is: by its name, otherwise by its headers
   function identify(name, headers) {
@@ -987,6 +1004,6 @@ const TEMPLATE = (() => {
       },
     };
   }
-  return { TABLES, REQUIRED, COSTS, sheets, blank, csv, identify, read, city, country };
+  return { TABLES, REQUIRED, COSTS, sheets, blank, csv, decode, identify, read, city, country };
 })();
 if (typeof module !== 'undefined') module.exports = TEMPLATE;

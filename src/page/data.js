@@ -82,11 +82,16 @@ APP.data = (() => {
   }
   const field = (k, text, hint, more = '') =>
     `<label class="ask"><b>${text}</b><input type="text" data-ship="${k}" value="${escape(ship.options[k] || '')}" ${more}><span>${hint}</span></label>`;
+  // warehouses the file calls by a code nobody else knows
+  const codes = () =>
+    ship.made.facts.unplaced
+      .map(({ name: n, as }) => `<label class="ask"><b>Where is “${escape(n)}”?</b><input type="text" data-where="${escape(n)}" value="${escape((ship.options.where || {})[n] || '')}" placeholder="${escape(as || 'City and state')}"><span>${as ? `Taken for ${escape(as)}, by its airport code.` : (ship.options.where || {})[n] ? '' : 'Until you say, its shipments count for the nearest warehouse.'}</span></label>`)
+      .join(''); // prettier-ignore
   // what a list of shipments cannot say
   function questions() {
     if (!ship) return '';
     const f = ship.made.facts;
-    return `<h4>What the file cannot say</h4><div class="asks">
+    return `<h4>What the file cannot say</h4><div class="asks">${codes()}
       ${field('inbound', 'Where do the goods come from?', f.guess ? 'Ports, plants or suppliers. Until you say, they arrive at today’s sites, which makes a new site look a little dearer than it is.' : 'Each customer’s goods come from the best placed of these.', 'placeholder="Los Angeles, CA; Savannah, GA"')}
       <label class="ask"><b>How full are today’s sites?</b><select data-ship="full">${[60, 70, 80, 85, 90, 95, 100].map(v => `<option value="${v}"${v === +(ship.options.full || 85) ? ' selected' : ''}>${v}%</option>`).join('')}</select><span>Sets how much they can grow before you need space.</span></label></div>`;
   }
@@ -124,7 +129,7 @@ APP.data = (() => {
         ? `<details><summary>${R.warnings.length + R.notes.length === 1 ? 'One thing' : R.warnings.length + R.notes.length + ' things'} adjusted</summary>${issues([...R.warnings, ...R.notes.map(text => ({ text }))], 'issues soft')}</details>`
         : '';
     if (!n)
-      return `<div class="outcome bad"><h3>${R.errors.length === 1 ? 'One thing' : R.errors.length + ' things'} to fix</h3><p class="hint">${seen} ${ship ? 'Correct it here, or fix the file and drop it again.' : 'Fix the file and drop it again; tables that were fine are kept.'}</p>${issues(R.errors, 'issues')}${ship && ship.made.needsFrom ? `<div class="asks">${field('from', 'Which warehouses run today?', 'Cities, separated by semicolons. Every shipment is taken to come from the nearest one.', 'placeholder="Chicago, IL; Atlanta, GA"')}</div>` : ''}${columns(true)}${adjusted}</div>`;
+      return `<div class="outcome bad"><h3>${R.errors.length === 1 ? 'One thing' : R.errors.length + ' things'} to fix</h3><p class="hint">${seen} ${ship ? 'Correct it here, or fix the file and drop it again.' : 'Fix the file and drop it again; tables that were fine are kept.'}</p>${issues(R.errors, 'issues')}${ship && ship.made.needsFrom ? `<div class="asks">${field('from', 'Which warehouses run today?', 'Cities, separated by semicolons. Every shipment is taken to come from the nearest one.', 'placeholder="Chicago, IL; Atlanta, GA"')}</div>` : ''}${ship && ship.made.facts.unplaced && ship.made.facts.unplaced.length ? `<div class="asks">${codes()}</div>` : ''}${columns(true)}${adjusted}</div>`;
     const of = type => n.nodes.filter(x => x.type === type).length;
     const f = ship && ship.made.facts;
     const day = t => new Date(t).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' }); // prettier-ignore
@@ -137,7 +142,7 @@ APP.data = (() => {
           : `markets, out of ${number(f.points)} places${f.spread >= 1 ? `, ${number(f.spread)} km away on average` : ''}`,
       ],
       [number(of('W')), `sites, ${n.facilities.filter(f => f.existing).length} running today`],
-      [number(of('S')), 'sources'],
+      [number(of('S')), of('S') === 1 ? 'source' : 'sources'],
       [number(sum(n.demand, d => d.qty)), `${escape(unit)} of demand a year`],
       [number(sum(n.facilities, f => f.capacity)), 'capacity a year'],
     ];
@@ -231,8 +236,8 @@ APP.data = (() => {
     const at = box.scrollTop;
     // the field the person has moved on to keeps the cursor
     const { dataset = {} } = document.activeElement || {};
-    const kind = ['ship', 'bill', 'column', 'unit', 'per'].find(k => dataset[k] != null);
-    const spot = kind && `[data-${kind}${dataset[kind] ? `="${dataset[kind]}"` : ''}]`;
+    const kind = ['ship', 'bill', 'column', 'where', 'unit', 'per'].find(k => dataset[k] != null);
+    const spot = kind && `[data-${kind}${dataset[kind] ? `="${CSS.escape(dataset[kind])}"` : ''}]`;
     render();
     if (stay && spot && box.querySelector(spot)) box.querySelector(spot).focus({ preventScroll: true });
     const panel = box.querySelector('#outcome');
@@ -253,7 +258,7 @@ APP.data = (() => {
           name = base;
           const sheets = await XLSX_MIN.read(await file.arrayBuffer());
           for (const [k, v] of Object.entries(sheets)) keepTable(k, v);
-        } else keepTable(base, TEMPLATE.csv(await file.text()));
+        } else keepTable(base, TEMPLATE.csv(TEMPLATE.decode(await file.arrayBuffer())));
       } catch (err) {
         CHECK.unreadable(R, file.name, err);
       }
@@ -362,7 +367,7 @@ APP.data = (() => {
       take([...t.files]);
       return;
     }
-    const { column, ship: option, bill } = t.dataset;
+    const { column, ship: option, bill, where } = t.dataset;
     if (t.dataset.unit != null) unit = t.value.trim() || 'units';
     if (t.dataset.per != null) perVehicle = Math.max(1, Math.round(+t.value) || 26);
     if (ship && t.dataset.unit != null) ship.unit = true;
@@ -370,8 +375,9 @@ APP.data = (() => {
     if (column) ship.options.map = { ...ship.options.map, [column]: t.value };
     if (column) bills = {};
     if (option) ship.options[option] = t.value;
+    if (where) ship.options.where = { ...ship.options.where, [where]: t.value };
     if (bill) bills[bill] = Math.max(0, CHECK.num(t.value) || 0);
-    if (column || option || bill || t.dataset.unit != null || t.dataset.per != null) soon();
+    if (column || option || bill || where || t.dataset.unit != null || t.dataset.per != null) soon();
   });
   for (const type of ['dragover', 'dragleave', 'drop'])
     box.addEventListener(type, e => {

@@ -147,6 +147,22 @@ const PLACES = (() => {
     return state && !country && nation(state) !== '?' ? find({ city, zip, country: state }) : null;
   }
 
+  // Where a warehouse is that only has a name: “Reno DC”, “DC-RENO”, or the airport many companies call theirs after, such
+  // as “ATL1”
+  const KINDS = /\b(dc|rdc|cdc|ndc|fc|wh|whs|whse|warehouse|distribution|fulfillment|fulfilment|center|centre|ctr|hub|plant|site|depot|terminal|crossdock|cross dock|main|new|old|bldg|building|no|north|south|east|west|central|national|regional|\d+)\b/gi; // prettier-ignore
+  const AIRPORTS =
+    'ABQ:Albuquerque NM,ATL:Atlanta GA,AUS:Austin TX,BDL:Hartford CT,BHM:Birmingham AL,BNA:Nashville TN,BOI:Boise ID,BOS:Boston MA,BUF:Buffalo NY,BWI:Baltimore MD,CHS:Charleston SC,CLE:Cleveland OH,CLT:Charlotte NC,CMH:Columbus OH,CVG:Cincinnati OH,DAL:Dallas TX,DEN:Denver CO,DFW:Dallas TX,DSM:Des Moines IA,DTW:Detroit MI,ELP:El Paso TX,EWR:Newark NJ,FAT:Fresno CA,GRR:Grand Rapids MI,GSO:Greensboro NC,GSP:Greenville SC,HOU:Houston TX,IAH:Houston TX,IND:Indianapolis IN,JAX:Jacksonville FL,JFK:New York NY,LAS:Las Vegas NV,LAX:Los Angeles CA,LGB:Long Beach CA,LIT:Little Rock AR,MCI:Kansas City MO,MCO:Orlando FL,MDT:Harrisburg PA,MDW:Chicago IL,MEM:Memphis TN,MIA:Miami FL,MKE:Milwaukee WI,MSP:Minneapolis MN,MSY:New Orleans LA,OAK:Oakland CA,OKC:Oklahoma City OK,OMA:Omaha NE,ONT:Ontario CA,ORD:Chicago IL,PDX:Portland OR,PHL:Philadelphia PA,PHX:Phoenix AZ,PIT:Pittsburgh PA,RDU:Raleigh NC,RIC:Richmond VA,RNO:Reno NV,SAN:San Diego CA,SAT:San Antonio TX,SAV:Savannah GA,SDF:Louisville KY,SEA:Seattle WA,SFO:San Francisco CA,SLC:Salt Lake City UT,SMF:Sacramento CA,STL:St. Louis MO,TOL:Toledo OH,TPA:Tampa FL,TUL:Tulsa OK,TUS:Tucson AZ,YEG:Edmonton AB,YHZ:Halifax NS,YOW:Ottawa ON,YUL:Montreal QC,YVR:Vancouver BC,YWG:Winnipeg MB,YYC:Calgary AB,YYZ:Toronto ON';
+  const airports = Object.fromEntries(AIRPORTS.split(',').map(x => x.split(':')));
+  function warehouse(name) {
+    const text = String(name ?? '').trim();
+    const words = text.replace(/[-_/#.]+/g, ' ').replace(/\s+/g, ' ');
+    const bare = words.replace(KINDS, ' ').replace(/\s+/g, ' ').trim();
+    const code = /^([A-Z]{3})\d{0,3}$/.exec(bare.replace(/ /g, ''));
+    if (!bare) return null; // “Central” is no town in Louisiana
+    const as = code && airports[code[1]];
+    return find(line(text)) || (as && { ...find(line(as)), as }) || (bare.length > 2 && find(line(bare))) || null;
+  }
+
   // the known city closest to a point; larger ones win against a small one next to them
   function near(lat, lon) {
     let best = null;
@@ -157,6 +173,6 @@ const PLACES = (() => {
     }
     return best;
   }
-  return { use, find, line, near, nation, region, count: () => ready().list.length };
+  return { use, find, line, warehouse, near, nation, region, count: () => ready().list.length };
 })();
 if (typeof module !== 'undefined') module.exports = PLACES;

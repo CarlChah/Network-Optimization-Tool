@@ -9,6 +9,8 @@ const SHIPMENTS = (() => {
   const { norm, num, blank } = CHECK;
   const sum = (list, f = x => x) => list.reduce((t, x) => t + f(x), 0);
   const DAY = 864e5;
+  // “ShipToCity” reads as “ship to city”
+  const words = h => norm(String(h ?? '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2')); // prettier-ignore
 
   /* ---------------- the columns ---------------- */
   // [name, required, what it is, example, what happens without it]
@@ -30,11 +32,11 @@ const SHIPMENTS = (() => {
   };
   const PLACE = {
     City: /\b(city|town)\b/,
-    State: /\b(state|st|province|prov|region)\b/,
-    Zip: /\b(zip|zipcode|postal|postcode|zip3|zip5|plz)\b/,
-    Country: /\b(country|ctry|nation)\b/,
+    State: /\b(state|st|province|prov|region|rg)\b/,
+    Zip: /\b(zip|zipcode|postal|postcode|post code|zip3|zip5|plz)\b/,
+    Country: /\b(country|ctry|cty|nation)\b/,
   };
-  const ORIGIN = /\b(orig|origin|from|shipper|pickup|pick up|sender|warehouse|whse|dc|plant|ship point|shipping point|departure)\b/; // prettier-ignore
+  const ORIGIN = /\b(orig|origin|from|shipper|pickup|pick up|sender|warehouse|whse|whs|wh|dc|plant|collection|loading|ship point|shipping point|departure)\b/; // prettier-ignore
   const GOAL = /\b(dest|destination|to|ship to|shipto|consignee|cnee|receiver|recipient|customer|cust|delivery|deliver|drop|arrival|sold to)\b/; // prettier-ignore
   const NOT = /\b(id|number|no|num|nbr|code|type|class|phone|email|contact|ref|reference|currency|status|name 2|address 2|terms)\b/; // prettier-ignore
   // the best header for a quantity: earlier patterns win
@@ -49,10 +51,10 @@ const SHIPMENTS = (() => {
   ];
   const WEIGHT = /\b(weight|wt|wgt|lbs?|kgs?|kilos?|pounds)\b/;
   const COST = [
-    /\btotal\b.*\b(freight|charges?|cost|amount|paid|spend)\b/,
-    /\b(net|invoiced?|billed?|paid)\b.*\b(charges?|cost|amount|freight)\b/,
-    /\b(freight|shipping|carrier|transport|linehaul)\b.*\b(charges?|cost|amount|spend|bill|paid)\b/,
-    /^(charges?|cost|amount|spend|freight|total|price|rate)( usd| dollars)?$/,
+    /\btotal\b.*\b(freight|frt|charges?|cost|amount|amt|paid|spend)\b/,
+    /\b(net|invoiced?|billed?|paid)\b.*\b(charges?|cost|amount|amt|freight|frt)\b/,
+    /\b(freight|frt|shipping|carrier|transport|linehaul)\b.*\b(charges?|cost|amount|amt|spend|bill|paid)\b/,
+    /^(charges?|cost|amount|amt|spend|freight|frt|total|price|rate)( usd| dollars| gbp| eur| cad)?$/,
     /\b(charges?|cost|spend)\b/,
   ];
   const DATE = [
@@ -77,7 +79,7 @@ const SHIPMENTS = (() => {
   function match(headers) {
     const list = titles(headers)
       .filter(Boolean)
-      .map(h => ({ h, n: norm(h.replace(/ #\d+$/, '')), copy: / #\d+$/.test(h) }));
+      .map(h => ({ h, n: words(h.replace(/ #\d+$/, '')), copy: / #\d+$/.test(h) }));
     const map = {};
     const used = new Set();
     const take = (field, x) => {
@@ -121,6 +123,10 @@ const SHIPMENTS = (() => {
     take(
       'from',
       free(x => ORIGIN.test(x.n) && !/\bship to\b/.test(x.n) && plainName(x)),
+    );
+    take(
+      'from',
+      free(x => /\b(warehouse|whse|whs|wh|dc|plant|site)\b/.test(x.n) && /\b(id|code|no|num|number)\b/.test(x.n)),
     );
     take(
       'to',
@@ -172,6 +178,12 @@ const SHIPMENTS = (() => {
       .replace(/\s+/g, ' ');
   const proper = s => (s === s.toUpperCase() ? s.toLowerCase().replace(/(^|[\s-])\p{L}/gu, c => c.toUpperCase()) : s);
 
+  // the name of a warehouse: “RENO DC” is easier to read as “Reno DC”, but “ATL1” is a code
+  const named = s =>
+    s === s.toUpperCase()
+      ? s.replace(/[\p{L}\d]+/gu, w => (/\d/.test(w) || w.length < 4 ? w : w[0] + w.slice(1).toLowerCase()))
+      : s;
+
   // Delivery points that lie close together become one market, until no more than "most" are left. The two that add the
   // least distance when they are joined go first, so large ones stay by themselves and small ones find a neighbor.
   function group(points, most) {
@@ -221,7 +233,10 @@ const SHIPMENTS = (() => {
   // hour or two: goods for New York are not stored in Brooklyn.
   function candidates(markets, today, count) {
     const nations = new Set(markets.map(m => m.nation));
-    const cities = METROS.filter(c => c.pop >= 0.4 && nations.has(c.country) && !today.some(s => km(s, c) < 90));
+    const nation = c => (c.country === 'EU' ? (WHERE.near(c.lat, c.lon) || {}).nation : c.country);
+    const cities = METROS.filter(c => c.pop >= 0.4 && !today.some(s => km(s, c) < 90))
+      .map(c => ({ ...c, country: nation(c) }))
+      .filter(c => nations.has(c.country));
     const least = markets.map(m => Math.min(...today.map(s => km(s, m)), 5000));
     const out = [];
     while (out.length < count && cities.length) {
@@ -245,7 +260,7 @@ const SHIPMENTS = (() => {
   // options: map (field -> header, where the guess was corrected), from (cities, if the file does not say where
   //   shipments leave), inbound (places the goods come from), full (how full today's sites are, %), most (markets)
   // -> { report, map, unit, perVehicle, parcel, facts, assumed: [text], tables } with the tables of template.js
-  function read(table, { map: fixed = {}, from = '', inbound = '', full = 85, most = 80, extra = 7 } = {}) {
+  function read(table, { map: fixed = {}, from = '', where = {}, inbound = '', full = 85, most = 80, extra = 7 } = {}) {
     const R = CHECK.report('shipments');
     const map = { ...match(table.headers), ...fixed };
     for (const k of Object.keys(map)) if (!map[k]) delete map[k];
@@ -262,24 +277,48 @@ const SHIPMENTS = (() => {
 
     /* how much one row counts */
     const get = (row, k) => (map[k] ? row[map[k]] : '');
-    const heavy = map.weight ? norm(map.weight) : '';
-    const kilos = /\b(kg|kgs|kilos?)\b/.test(heavy) ? 1 : 0.4536;
-    const kind = map.units ? UNITS.find(([t]) => t.test(norm(map.units))) || UNITS[5] : null;
+    const heavy = map.weight ? words(map.weight) : '';
+    const first = table.rows.slice(0, 3000);
+    // the unit of weight: in the name of its column, behind the number, or in a column of its own
+    const saysKilos = v => /^\s*(kg|kgs|kgm|kilos?|kilograms?)\.?\s*$/i.test(String(v ?? '').replace(/[\d.,\s]+/, ''));
+    const kilos =
+      /\b(kg|kgs|kilos?)\b/.test(heavy) ||
+      (!/\b(lb|lbs|pounds?)\b/.test(heavy) &&
+        [map.weight, ...headers.filter(h => /\b(w ?un|uom|unit)\b/.test(words(h)))].some(
+          h => h && first.filter(r => saysKilos(r[h])).length > first.length / 2,
+        ))
+        ? 1
+        : 0.4536;
+    const kind = map.units ? UNITS.find(([t]) => t.test(words(map.units))) || UNITS[5] : null;
+    // “1.234,50” and “1,234.50” are the same number, written in two ways: the whole file tells which one it uses
+    const shown = ['units', 'weight', 'cost'].map(k => first.map(r => get(r, k)).filter(v => typeof v === 'string'));
+    const comma = shown.flat().some(v => /\d,\d{1,2}\D*$/.test(v));
+    const point = shown.flat().some(v => /\d\.\d{1,2}\D*$/.test(v) || /\d,\d{3}\.\d/.test(v));
+    const dotted = shown[0].filter(v => v.includes('.'));
+    const thousands = (comma && !point) || (dotted.length > 4 && kind && dotted.every(v => /^\d{1,3}(\.\d{3})+$/.test(v.trim()))); // prettier-ignore
+    const read = v => {
+      if (typeof v !== 'string') return num(v);
+      const s = v.replace(/^\s*[A-Za-z$€£]+\s*|\s*[A-Za-z$€£]+\.?\s*$/g, '').replace(/['’]/g, '');
+      return num(thousands ? s.replace(/\./g, '').replace(',', '.') : s);
+    };
     const PALLET = 500; // kg
     const unit = kind ? kind[1] : 'pallets';
-    const amount = row => (kind ? num(get(row, 'units')) : (num(get(row, 'weight')) * kilos) / PALLET);
+    const amount = row => (kind ? read(get(row, 'units')) : (read(get(row, 'weight')) * kilos) / PALLET);
     const day = dates(table.rows.slice(0, 5000).map(r => get(r, 'date')));
 
     /* row by row */
+    const calledIn = row => tidy(get(row, 'from')) || ['fromCity', 'fromState', 'fromZip'].map(k => tidy(get(row, k))).filter(Boolean).join(' '); // prettier-ignore
     const spots = new Map(); // text -> place, so that every address is looked up once
     const spot = (row, names) => {
       const v = names.map(k => tidy(get(row, k)));
       const id = v.join('|');
       if (!spots.has(id)) {
         const [line, city, state, zip, country] = v;
-        let q = { city, state, zip, country };
-        let p = city || zip ? WHERE.find(q) : null;
-        if (!p && line) {
+        const told = names === FROM && Object.hasOwn(where, calledIn(row)) && String(where[calledIn(row)]).trim();
+        let q = told ? WHERE.line(told) : { city, state, zip, country };
+        let p = q.city || q.zip ? WHERE.find(q) : null;
+        if (!p && names === FROM) p = WHERE.warehouse(line);
+        else if (!p && line) {
           q = { ...WHERE.line(line), ...(country && { country }), ...(state && { state }) };
           p = WHERE.find(q);
         }
@@ -292,6 +331,7 @@ const SHIPMENTS = (() => {
     const good = [];
     const lost = { amount: 0, place: 0, units: 0, names: {} };
     const leaves = FROM.slice(0, 4).some(k => map[k]);
+    const sums = row => Object.values(row).some(v => typeof v === 'string' && /^\s*(grand |sub ?)?totals?\b/i.test(v));
     for (const row of table.rows) {
       const units = amount(row);
       if (!(units > 0)) {
@@ -300,6 +340,7 @@ const SHIPMENTS = (() => {
       }
       const to = spot(row, TO);
       if (!to) {
+        if (sums(row)) continue; // the line that adds up the file is no shipment
         lost.place++;
         lost.units += units;
         const name = TO.slice(0, 4).map(k => tidy(get(row, k))).filter(Boolean).join(' ') || 'an empty row'; // prettier-ignore
@@ -307,9 +348,18 @@ const SHIPMENTS = (() => {
         continue;
       }
       const at = leaves ? spot(row, FROM) : null;
-      const cost = num(get(row, 'cost'));
-      const weight = map.weight ? num(get(row, 'weight')) * kilos : NaN;
-      good.push({ units, to, at, name: tidy(get(row, 'from')), day: day(get(row, 'date')), cost, weight });
+      const cost = read(get(row, 'cost'));
+      const weight = map.weight ? read(get(row, 'weight')) * kilos : NaN;
+      good.push({
+        units,
+        to,
+        at,
+        name: tidy(get(row, 'from')),
+        origin: leaves ? calledIn(row) : '',
+        day: day(get(row, 'date')),
+        cost,
+        weight,
+      });
     }
     const all = sum(good, g => g.units);
     if (!good.length) {
@@ -373,9 +423,24 @@ const SHIPMENTS = (() => {
         if (p) homes.set(text, { ...p, units: 0, name: '', label: proper(WHERE.line(text).city) });
         else R.warn('origin', `“${text}” was not found on the map.`, 'Use a city with its state or country, or a ZIP code.'); // prettier-ignore
       }
+    // warehouses the file only has a code for: the one thing to ask is where they are
+    const codes = new Map(); // name -> { units without a place, the city it was taken for }
+    for (const g of kept) {
+      if (!g.origin) continue;
+      const c = codes.get(g.origin) || codes.set(g.origin, { units: 0, as: '' }).get(g.origin);
+      if (!g.at) c.units += g.units;
+      else if (g.at.as) c.as = g.at.as;
+    }
+    facts.unplaced = [...codes]
+      .filter(([name, c]) => c.units || c.as || Object.hasOwn(where, name))
+      .sort((x, y) => y[1].units - x[1].units)
+      .slice(0, 12)
+      .map(([name, { as }]) => ({ name, as }));
     if (!homes.size) {
-      R.error('origins', 'The file does not say which warehouse the shipments left from.', 'Type the cities of the warehouses that run today below, or pick the column.'); // prettier-ignore
-      return { ...fail(), needsFrom: true };
+      const some = facts.unplaced.slice(0, 4).map(x => `“${x.name}”`).join(', '); // prettier-ignore
+      if (some) R.error('origins', `The file says the shipments left from ${some}, which ${facts.unplaced.length > 1 ? 'are' : 'is'} not on the map.`, `Type ${facts.unplaced.length > 1 ? 'the city of each' : 'its city'} below.`); // prettier-ignore
+      else R.error('origins', 'The file does not say which warehouse the shipments left from.', 'Type the cities of the warehouses that run today below, or pick the column.'); // prettier-ignore
+      return { ...fail(), needsFrom: !some };
     }
     // the same place under two names, and places that hardly count, become one with the nearest large one
     let sites = [...homes.values()].sort((a, b) => b.units - a.units);
@@ -411,7 +476,7 @@ const SHIPMENTS = (() => {
     const markets = group([...byPlace.values()], most);
     const r2 = v => Math.round(v * 100) / 100;
     const taken = new Set();
-    const called = (name, more = '') => {
+    const naming = (name, more = '') => {
       let id = name;
       for (let i = 2; taken.has(id); i++) id = `${name} ${i}${more}`;
       taken.add(id);
@@ -421,15 +486,15 @@ const SHIPMENTS = (() => {
       const big = m.parts.reduce((a, b) => (b.units > a.units ? b : a));
       const known = Object.entries(big.names).sort((a, b) => b[1] - a[1])[0];
       const close = known ? null : WHERE.near(big.lat, big.lon);
-      m.name = called(known ? known[0] : close ? close.name + (close.state ? ' ' + close.state : '') : 'Market');
+      m.name = naming(known ? known[0] : close ? close.name + (close.state ? ' ' + close.state : '') : 'Market');
       m.drops = sum(m.parts, p => p.drops);
       m.homes = new Map();
       for (const p of m.parts) for (const [h, u] of p.homes) m.homes.set(h, (m.homes.get(h) || 0) + u);
     }
     for (const s of sites) {
       const close = s.label || (WHERE.near(s.lat, s.lon) || {}).name || 'Site';
-      s.id = called(s.name ? proper(s.name) : 'DC ' + s.label || close);
-      if (!s.name && !s.label) s.id = called('DC ' + close);
+      s.id = naming(s.name ? named(s.name) : 'DC ' + s.label || close);
+      if (!s.name && !s.label) s.id = naming('DC ' + close);
       s.units = sum(markets, m => m.homes.get(s) || 0);
     }
     const volume = sum(markets, m => m.units);
@@ -466,7 +531,7 @@ const SHIPMENTS = (() => {
           runs_today: 'yes',
         })),
         ...fresh.map(c => ({
-          site: called('DC ' + c.name),
+          site: naming('DC ' + c.name),
           capacity: size,
           lat: c.lat,
           lon: c.lon,
@@ -480,11 +545,11 @@ const SHIPMENTS = (() => {
     for (const text of places) {
       const name = text.replace(/^(port|plant|factory|supplier) (of |in )?/i, '');
       const p = WHERE.find(WHERE.line(name)) || METROS.find(c => c.name.toLowerCase() === name.toLowerCase());
-      if (p) gates.push({ source: called(proper(text)), lat: p.lat, lon: p.lon, country: p.nation || p.country });
+      if (p) gates.push({ source: naming(proper(text)), lat: p.lat, lon: p.lon, country: p.nation || p.country });
       else R.warn('inbound', `“${text}” was not found on the map.`, 'Use a city with its state or country.');
     }
     const guess = !gates.length;
-    rows.sources = guess ? sites.map(s => ({ source: called('Supply at ' + s.id.replace(/^DC /, '')), lat: s.lat, lon: s.lon, country: s.nation })) : gates; // prettier-ignore
+    rows.sources = guess ? sites.map(s => ({ source: naming('Supply at ' + s.id.replace(/^DC /, '')), lat: s.lat, lon: s.lon, country: s.nation })) : gates; // prettier-ignore
     if (span > 330 && facts.last) {
       const months = Array(12).fill(0);
       for (const g of kept) if (Number.isFinite(g.day)) months[new Date(g.day).getUTCMonth()] += g.units;
@@ -525,6 +590,7 @@ const SHIPMENTS = (() => {
     const assumed = [
       ...(!kind ? [`One pallet is ${PALLET} kg (about 1,100 lb)`] : []),
       ...(yearly > 1.02 && span <= 350 ? [`The file covers ${span} days; volumes are scaled to a full year`] : []),
+      ...facts.unplaced.filter(x => x.as).map(x => `“${x.name}” is a warehouse in ${x.as}`),
       `Today’s sites are ${Math.round(busy * 100)}% full`,
       ...(guess ? ['Goods arrive at the sites that run today, and moving them on to a new site costs freight'] : []),
       ...(fresh.length ? [`Places looked at for a new site: ${fresh.map(c => c.name).join(', ')}`] : []),
