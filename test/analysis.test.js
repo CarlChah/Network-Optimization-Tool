@@ -31,12 +31,27 @@ test('random futures are the same for every network and repeat with the same see
   close(ANALYSIS.futures(scenario, networks, { count: 25 })[0].mean, a.mean, 1e-9);
 });
 
+test('in a random future today does not chase the goals of the new network', () => {
+  const plain = sample();
+  const strict = sample({ goals: { fastDays: 1, fastShare: 95 } });
+  const today = [{ name: 'Today', keep: MODEL.keep(MODEL.today(plain)), today: true }];
+  const [a, b] = [plain, strict].map(s => ANALYSIS.futures(s, today, { count: 5 })[0]);
+  close(a.mean, b.mean, 1e-9);
+  assert.deepEqual(
+    [...a.byRun].sort((x, y) => x - y),
+    a.costs,
+  );
+});
+
 test('losing a site or a source never makes the plan cheaper', () => {
   const scenario = sample();
   const { rows, risk } = ANALYSIS.knockouts(scenario, MODEL.solve(scenario));
   assert.ok(rows.length >= 3);
   assert.ok(rows.every(r => r.week > -1 && r.lost >= 0 && r.lost <= 1));
   assert.ok(risk.score >= 0 && risk.score <= 100);
+  // a new site is paid for while it is down, so losing it cannot look like a saving
+  const three = MODEL.solve(scenario, { fixed: scenario.net.facilities.slice(0, 5).map(f => f.id) });
+  assert.ok(ANALYSIS.knockouts(scenario, three).rows.every(r => r.week > -1));
 });
 
 test('each way to run a site is cheapest at the volume where the comparison says so', () => {

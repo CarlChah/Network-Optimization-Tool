@@ -214,7 +214,7 @@ const ANALYSIS = (() => {
   /* ---------------- which network holds up? ---------------- */
   // Every network faces the same random futures: demand overall and by customer, freight prices, and sites or sources
   // that go down for a while. The flows adapt to each future, the sites do not.
-  //   networks = [{ name, keep }]   keep comes from MODEL.keep(plan)
+  //   networks = [{ name, keep }]   keep comes from MODEL.keep(plan); today: true if the goals do not bind it
   //              [{ name, goals }]  or the best network for these goals, tested if it differs from the others
   const FUTURES = { count: 200, seed: 1, demand: 15, local: 10, freight: 20, outage: 5, months: 2 };
   function futures(scenario, networks, options = {}, each) {
@@ -250,7 +250,8 @@ const ANALYSIS = (() => {
         ...down.map(target => ({ kind: 'outage', target, size: (100 * o.months) / 12, from: 1, to: 12, on: true })),
       ];
       networks.forEach((n, i) => {
-        const p = M.solve({ ...base, net, goals, events }, { fixed: { ...n.keep, sources: null }, rounds: 1 });
+        const mine = n.today ? { ...goals, ...M.AS_IT_IS } : goals;
+        const p = M.solve({ ...base, net, goals: mine, events }, { fixed: { ...n.keep, sources: null }, rounds: 1 });
         rows[i].push({ cost: p.cost, lost: p.demand ? p.unmet / p.demand : 0 });
       });
       if (each && (run % 10 === 9 || run === o.count - 1)) each(judge(networks, rows), run + 1, o.count);
@@ -269,6 +270,7 @@ const ANALYSIS = (() => {
         name: n.name,
         use: n.use,
         costs,
+        byRun: rows[i].map(x => x.cost), // future by future, so that two networks can be compared in the same one
         mean: sum(costs) / runs,
         low: at(0.05),
         median: at(0.5),
@@ -283,6 +285,13 @@ const ANALYSIS = (() => {
   }
 
   /* ---------------- what if one of them goes down? ---------------- */
+  // a site that is down for a while still has to be paid for, and so does the stock in it
+  const STAYS = ['Running the sites', 'Site changes', 'Stock at the sites'];
+  const moving = p =>
+    sum(
+      p.terms.filter(t => !STAYS.includes(t.label)),
+      t => t.cost,
+    );
   function knockouts(scenario, plan, each) {
     const base = withGoals(scenario, { spare: 0, single: 0 });
     const fixed = M.keep(plan, false);
@@ -306,7 +315,7 @@ const ANALYSIS = (() => {
           t.type === 'W'
             ? plan.sites[t.id].units / Math.max(1, plan.served)
             : plan.sources[t.id].units / Math.max(1, plan.served),
-        week: (p.cost - normal.cost) / M.WEEKS, // what one week without it costs
+        week: (moving(p) - moving(normal)) / M.WEEKS, // what one week without it costs
         lost: p.demand ? Math.max(0, p.unmet - normal.unmet) / p.demand : 0,
       });
       if (each) each(rows);

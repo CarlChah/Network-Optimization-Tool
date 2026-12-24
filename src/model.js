@@ -1410,6 +1410,19 @@ const MODEL = (() => {
     ].join('\n');
   }
 
+  // today's network does not follow the rules and goals that were set for a new one
+  const AS_IT_IS = {
+    spare: 0,
+    maxShare: 100,
+    maxCountry: 100,
+    sizes: 0,
+    automate: 0,
+    rent: 0,
+    direct: 0,
+    fastShare: 0,
+    dayValue: 0,
+    carbonPrice: 0,
+  };
   // what "do nothing" costs under the same conditions: the sites that run today, at the size they have. If the data
   // says who serves whom today, those lanes are kept too.
   function today(scenario) {
@@ -1420,9 +1433,7 @@ const MODEL = (() => {
     const elsewhere = Object.entries(now).flatMap(([j, from]) =>
       scenario.net.nodes.filter(n => n.type !== 'C' && !from.has(n.id)).map(n => key(n.id, j)),
     );
-    // today's network does not follow the rules that were set for a new one
-    const free = { spare: 0, maxShare: 100, maxCountry: 100, sizes: 0, automate: 0, rent: 0, direct: 0 };
-    const goals = { ...scenario.goals, ...free, fastShare: 0, dayValue: 0, carbonPrice: 0 };
+    const goals = { ...scenario.goals, ...AS_IT_IS };
     return solve({ ...scenario, goals, blocked: [...(scenario.blocked || []), ...elsewhere] }, { fixed: ids });
   }
   function year(scenario, plan, each) {
@@ -1453,6 +1464,7 @@ const MODEL = (() => {
 
   return {
     GOALS,
+    AS_IT_IS,
     SEASON,
     WEEKS,
     solve,

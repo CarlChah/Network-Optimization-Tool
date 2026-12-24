@@ -387,7 +387,7 @@ APP.dashboard = (() => {
   // the networks worth testing: the plan, today, one site fewer and more, and the saved ones
   function contenders() {
     const out = [{ name: 'This plan', keep: MODEL.keep(S.plan) }];
-    if (S.today && S.today.lanes) out.push({ name: 'Today', keep: MODEL.keep(S.today) });
+    if (S.today && S.today.lanes) out.push({ name: 'Today', keep: MODEL.keep(S.today), today: true });
     for (const p of S.points || [])
       if (!p.unmet && Math.abs(p.n - S.plan.open.length) === 1)
         out.push({ name: count(p.n, 'site'), keep: p.keep, use: { count: p.n } });
