@@ -366,7 +366,7 @@ APP.panels = (() => {
               .nodes.map(n => n.country)
               .filter(Boolean),
           ),
-        ].map(c => [c, 'Goods from ' + c]),
+        ].map(c => [c, 'Goods from ' + APP.nation(c)]),
     },
   };
   function defaultTarget(kind) {

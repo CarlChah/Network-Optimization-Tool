@@ -565,9 +565,11 @@ const SHIPMENTS = (() => {
     const places = String(inbound).split(/[;\n]|,(?!\s*[A-Za-z]{2}\b)/).map(tidy).filter(Boolean); // prettier-ignore
     const gates = [];
     for (const text of places) {
-      const name = text.replace(/^(port|plant|factory|supplier) (of |in )?/i, '');
+      // “Long Beach, CA from China”: they enter there, and were made elsewhere
+      const [, at, made] = /^(.*?)\s+(?:from|\()\s*([^()]+)\)?$/i.exec(text) || [, text, ''];
+      const name = at.replace(/^(port|plant|factory|supplier) (of |in )?/i, '');
       const p = WHERE.find(WHERE.line(name)) || METROS.find(c => c.name.toLowerCase() === name.toLowerCase());
-      if (p) gates.push({ source: naming(proper(text)), lat: p.lat, lon: p.lon, country: p.nation || p.country });
+      if (p) gates.push({ source: naming(proper(at)), lat: p.lat, lon: p.lon, country: made || p.nation || p.country });
       else R.warn('inbound', `“${text}” was not found on the map.`, 'Use a city with its state or country.');
     }
     const guess = !gates.length;

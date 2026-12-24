@@ -127,6 +127,10 @@ test('what is missing is asked for', () => {
   const open = SHIPMENTS.read(table);
   assert.ok(open.needsFrom);
   const said = SHIPMENTS.read(table, { from: 'Chicago, IL; Reno, NV', inbound: 'Port of Savannah; Los Angeles, CA' });
+  // where the goods were made decides the duties, not the port they come through
+  const made = SHIPMENTS.read(table, { from: 'Chicago, IL; Reno, NV', inbound: 'Long Beach, CA from China; Savannah, GA (Vietnam)' }); // prettier-ignore
+  assert.deepEqual(made.tables.sources.rows.map(s => [s.source, TEMPLATE.country(s.country)]), [['Long Beach, CA', 'CN'], ['Savannah, GA', 'VN']]); // prettier-ignore
+  assert.deepEqual(['Cambodia', 'Hong Kong', 'Atlantis', 'fr'].map(TEMPLATE.country), ['KH', 'HK', 'Atlantis', 'EU']);
   assert.deepEqual(said.report.errors, []);
   assert.deepEqual(said.tables.sites.rows.filter(s => s.runs_today === 'yes').map(s => s.site).sort(), ['DC Chicago', 'DC Reno']); // prettier-ignore
   assert.equal(said.tables.sources.rows.length, 2);

@@ -421,7 +421,7 @@ APP.place = (() => {
         `<div class="grid2">${rows.join('')}
         <label for="i-contract">Contract cost a year ($)</label><input type="number" id="i-contract" data-terms="fixed_cost" min="0" step="50000" value="${terms.fixed_cost || 0}">
         <label for="i-least">Least we must take (%)</label><input type="number" id="i-least" data-terms="min_share" min="0" max="100" step="5" value="${terms.min_share || 0}">
-        <label for="i-country">Goods come from (country)</label><input type="text" id="i-country" data-do="country" maxlength="20" value="${escape(n.country)}"></div>` +
+        <label for="i-country">Goods come from (country)</label><input type="text" id="i-country" data-do="country" maxlength="20" value="${escape(APP.nation(n.country))}"></div>` +
         foot('<button class="btn small" data-do="outage">Take it down</button>');
     }
     liveInspector();
@@ -476,9 +476,9 @@ APP.place = (() => {
     const v = Math.max(0, +t.value || 0);
     if (t.dataset.do === 'rename') return rename(id, t.value);
     if (t.dataset.do === 'country') {
-      const country = t.value.trim();
+      const country = TEMPLATE.country(t.value);
       return change(
-        `${short(id)} now ships from ${country || 'an unnamed country'}`,
+        `${short(id)} now ships from ${country ? APP.nation(country) : 'an unnamed country'}`,
         () => (node(id).country = country),
         { panels: true },
       );

@@ -62,9 +62,15 @@ APP.decision = (() => {
     const alike = on.length && on.every(e => e.kind === on[0].kind && e.size === on[0].size);
     const market = ['demand', 'freight', 'fixed', 'labor'].some(k => (goals[k] ?? 1) !== 1);
     if (market || !alike) return on.length ? 'What you switched on under What if' : 'The market you set';
-    const { kind, target } = on[0];
-    if (kind === 'tariff')
-      return `A tariff of ${read(on[0])} on goods from ${on.length > 1 ? `${on.length} countries` : target}`;
+    if (on[0].kind === 'tariff')
+      return `A tariff of ${read(on[0])} on goods from ${
+        on.length > 3
+          ? `${on.length} countries`
+          : on
+              .map(e => APP.nation(e.target))
+              .join(', ')
+              .replace(/, ([^,]*)$/, ' and $1')
+      }`;
     return on.length > 1 ? 'What you switched on under What if' : `${APP.panels.eventName(on[0])} ${read(on[0])}`;
   }
   function trouble({ trouble: t }) {

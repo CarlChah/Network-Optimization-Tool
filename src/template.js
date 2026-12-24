@@ -382,7 +382,19 @@ const TEMPLATE = (() => {
     const c = plain(v);
     if (!c) return '';
     if (UNION.includes(c) || c === 'european union' || c === 'czech republic') return 'EU';
-    return COUNTRIES[c] || (c.length <= 3 ? c.toUpperCase() : String(v).trim());
+    return COUNTRIES[c] || (c.length <= 3 ? c.toUpperCase() : named(c) || String(v).trim());
+  }
+  // any other country by its English name
+  let world = null;
+  function named(text) {
+    if (!world) {
+      world = Object.create(null);
+      const names = new Intl.DisplayNames(['en'], { type: 'region' });
+      const letters = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+      for (const code of letters.flatMap(a => letters.map(b => a + b))) world[plain(names.of(code))] ||= code;
+      world['hong kong'] = 'HK';
+    }
+    return world[text];
   }
   // A city by name, with or without its state or country behind a comma. The country and the state decide between two of
   // one name, and a city that is only known in another state is not taken for the one that is meant.

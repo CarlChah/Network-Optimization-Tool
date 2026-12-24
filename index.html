@@ -9671,7 +9671,19 @@ const TEMPLATE = (() => {
     const c = plain(v);
     if (!c) return '';
     if (UNION.includes(c) || c === 'european union' || c === 'czech republic') return 'EU';
-    return COUNTRIES[c] || (c.length <= 3 ? c.toUpperCase() : String(v).trim());
+    return COUNTRIES[c] || (c.length <= 3 ? c.toUpperCase() : named(c) || String(v).trim());
+  }
+  // any other country by its English name
+  let world = null;
+  function named(text) {
+    if (!world) {
+      world = Object.create(null);
+      const names = new Intl.DisplayNames(['en'], { type: 'region' });
+      const letters = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+      for (const code of letters.flatMap(a => letters.map(b => a + b))) world[plain(names.of(code))] ||= code;
+      world['hong kong'] = 'HK';
+    }
+    return world[text];
   }
   // A city by name, with or without its state or country behind a comma. The country and the state decide between two of
   // one name, and a city that is only known in another state is not taken for the one that is meant.
@@ -10923,9 +10935,11 @@ const SHIPMENTS = (() => {
     const places = String(inbound).split(/[;\n]|,(?!\s*[A-Za-z]{2}\b)/).map(tidy).filter(Boolean); // prettier-ignore
     const gates = [];
     for (const text of places) {
-      const name = text.replace(/^(port|plant|factory|supplier) (of |in )?/i, '');
+      // “Long Beach, CA from China”: they enter there, and were made elsewhere
+      const [, at, made] = /^(.*?)\s+(?:from|\()\s*([^()]+)\)?$/i.exec(text) || [, text, ''];
+      const name = at.replace(/^(port|plant|factory|supplier) (of |in )?/i, '');
       const p = WHERE.find(WHERE.line(name)) || METROS.find(c => c.name.toLowerCase() === name.toLowerCase());
-      if (p) gates.push({ source: naming(proper(text)), lat: p.lat, lon: p.lon, country: p.nation || p.country });
+      if (p) gates.push({ source: naming(proper(at)), lat: p.lat, lon: p.lon, country: made || p.nation || p.country });
       else R.warn('inbound', `“${text}” was not found on the map.`, 'Use a city with its state or country.');
     }
     const guess = !gates.length;
@@ -15112,6 +15126,15 @@ const APP = (() => {
   const emit = (event, data) => (listeners[event] || []).forEach(f => f(data));
 
   /* ---------------- looking things up ---------------- */
+  const countries = new Intl.DisplayNames(['en'], { type: 'region' });
+  // “CN” as China; “EU” is one of them, and a name typed by the user stays what it is
+  function nation(code) {
+    try {
+      return countries.of(code) || code;
+    } catch {
+      return code;
+    }
+  }
   const net = () => S.scenario.net;
   const goals = () => S.scenario.goals;
   const node = id => net().nodes.find(n => n.id === id);
@@ -15529,6 +15552,7 @@ const APP = (() => {
     demandOf,
     modeOf,
     unit,
+    nation,
     far,
     speak,
     ready,
@@ -15977,7 +16001,7 @@ APP.place = (() => {
         `<div class="grid2">${rows.join('')}
         <label for="i-contract">Contract cost a year ($)</label><input type="number" id="i-contract" data-terms="fixed_cost" min="0" step="50000" value="${terms.fixed_cost || 0}">
         <label for="i-least">Least we must take (%)</label><input type="number" id="i-least" data-terms="min_share" min="0" max="100" step="5" value="${terms.min_share || 0}">
-        <label for="i-country">Goods come from (country)</label><input type="text" id="i-country" data-do="country" maxlength="20" value="${escape(n.country)}"></div>` +
+        <label for="i-country">Goods come from (country)</label><input type="text" id="i-country" data-do="country" maxlength="20" value="${escape(APP.nation(n.country))}"></div>` +
         foot('<button class="btn small" data-do="outage">Take it down</button>');
     }
     liveInspector();
@@ -16032,9 +16056,9 @@ APP.place = (() => {
     const v = Math.max(0, +t.value || 0);
     if (t.dataset.do === 'rename') return rename(id, t.value);
     if (t.dataset.do === 'country') {
-      const country = t.value.trim();
+      const country = TEMPLATE.country(t.value);
       return change(
-        `${short(id)} now ships from ${country || 'an unnamed country'}`,
+        `${short(id)} now ships from ${country ? APP.nation(country) : 'an unnamed country'}`,
         () => (node(id).country = country),
         { panels: true },
       );
@@ -16512,7 +16536,7 @@ APP.panels = (() => {
               .nodes.map(n => n.country)
               .filter(Boolean),
           ),
-        ].map(c => [c, 'Goods from ' + c]),
+        ].map(c => [c, 'Goods from ' + APP.nation(c)]),
     },
   };
   function defaultTarget(kind) {
@@ -17935,9 +17959,15 @@ APP.decision = (() => {
     const alike = on.length && on.every(e => e.kind === on[0].kind && e.size === on[0].size);
     const market = ['demand', 'freight', 'fixed', 'labor'].some(k => (goals[k] ?? 1) !== 1);
     if (market || !alike) return on.length ? 'What you switched on under What if' : 'The market you set';
-    const { kind, target } = on[0];
-    if (kind === 'tariff')
-      return `A tariff of ${read(on[0])} on goods from ${on.length > 1 ? `${on.length} countries` : target}`;
+    if (on[0].kind === 'tariff')
+      return `A tariff of ${read(on[0])} on goods from ${
+        on.length > 3
+          ? `${on.length} countries`
+          : on
+              .map(e => APP.nation(e.target))
+              .join(', ')
+              .replace(/, ([^,]*)$/, ' and $1')
+      }`;
     return on.length > 1 ? 'What you switched on under What if' : `${APP.panels.eventName(on[0])} ${read(on[0])}`;
   }
   function trouble({ trouble: t }) {
@@ -19146,14 +19176,6 @@ APP.questions = (() => {
   const plot = body => body.querySelector('[data-left]');
 
   const stop = { months: 3, every: 10 }; // how long the largest foreign origin stops, and how often
-  const names = new Intl.DisplayNames(['en'], { type: 'region' });
-  function nation(code) {
-    try {
-      return names.of(code) || code;
-    } catch {
-      return code; // a name typed by the user instead of a two-letter code
-    }
-  }
   const setCountry = cap =>
     change(
       cap >= 100 ? 'No limit on buying abroad' : `At most ${cap}% bought in one foreign country`,
@@ -19581,7 +19603,7 @@ APP.questions = (() => {
         return (body.innerHTML = say(
           '<b>No. This plan buys nothing abroad.</b> Its sources are all in the country where most of the demand is.',
         ));
-      const from = nation(r.country);
+      const from = APP.nation(r.country);
       const [free] = r.rows;
       const now = r.rows.find(x => x.cap === r.now) || free;
       const short = r.products.filter(p => p.cover < 0.95).sort((x, y) => x.cover - y.cover);
@@ -20317,12 +20339,18 @@ APP.data = (() => {
     ship.made.facts.unplaced
       .map(({ name: n, as }) => `<label class="ask"><b>Where is “${escape(n)}”?</b><input type="text" data-where="${escape(n)}" value="${escape((ship.options.where || {})[n] || '')}" placeholder="${escape(as || 'City and state')}"><span>${as ? `Taken for ${escape(as)}, by its airport code.` : (ship.options.where || {})[n] ? '' : 'Until you say, its shipments count for the nearest warehouse.'}</span></label>`)
       .join(''); // prettier-ignore
+  // everything comes from the countries it is sold in
+  const home = () => {
+    const at = type => new Set(result.net ? result.net.nodes.filter(n => n.type === type).map(n => n.country) : []);
+    const sold = at('C');
+    return [...at('S')].every(c => sold.has(c));
+  };
   // what a list of shipments cannot say
   function questions() {
     if (!ship) return '';
     const f = ship.made.facts;
     return `<h4>What the file cannot say</h4><div class="asks">${codes()}
-      ${field('inbound', 'Where do the goods come from?', f.guess ? 'Ports, plants or suppliers. This can change the answer: until you say, they arrive at today’s sites, and a new site pays for moving them on.' : 'Each customer’s goods come from the best placed of these.', 'placeholder="Los Angeles, CA; Savannah, GA"')}
+      ${field('inbound', 'Where do the goods come from?', settings.tariffs && home() ? '<b>Tariffs only touch goods from abroad.</b> If they come in through a port, say where they were made: “Long Beach, CA from China”.' : f.guess ? 'Ports, plants or suppliers. This can change the answer: until you say, they arrive at today’s sites, and a new site pays for moving them on.' : 'Each customer’s goods come from the best placed of these.', 'placeholder="Los Angeles, CA from China; Savannah, GA"')}
       <label class="ask"><b>How full are today’s sites?</b><select data-ship="full">${[60, 70, 80, 85, 90, 95, 100].map(v => `<option value="${v}"${v === +(ship.options.full || 85) ? ' selected' : ''}>${v}%</option>`).join('')}</select><span>Sets how much they can grow before you need space.</span></label></div>`;
   }
   // last year's bills next to what the model gets for the same year
@@ -20765,7 +20793,7 @@ APP.data = (() => {
     if (b.dataset.use != null && result && result.net) {
       box.close();
       const chosen = APP.panels.goalsOf(settings.goals || {}, result.net);
-      const { run, ask = result.net.facilities.some(f => f.existing) ? 'decide' : '', ...more } = settings;
+      const { run, ask = result.net.facilities.some(f => f.existing) ? 'decide' : '', tariffs, ...more } = settings; // prettier-ignore
       const goals = { ...MODEL.GOALS, ...chosen, lostSale: lostSale(result.net) };
       if (ship) goals.sizes = 1; // the file says nothing about how large a new site should be
       result.net.assumed = assumed();
@@ -21680,7 +21708,8 @@ APP.start = (() => {
     const { run = () => {}, ask = 'decide' } = problem();
     S.first = false;
     box.close();
-    if (pick.network === 'own') return APP.data.open({ ...settings(), run, ask: ask || undefined });
+    if (pick.network === 'own')
+      return APP.data.open({ ...settings(), run, ask: ask || undefined, tariffs: pick.problem === 'tariffs' });
     const net = SAMPLES.templates[pick.network]();
     const scenario = APP.fresh(net, settings(net));
     if (pick.network !== 'blank') run(scenario);
@@ -22184,12 +22213,15 @@ APP.tour = (() => {
             .filter(Boolean),
         ),
       ];
-      const names = { china: 'CN', canada: 'CA', mexico: 'MX', turkey: 'TR', europe: 'EU', uk: 'GB', us: 'US' };
       const said =
         countries.find(c => new RegExp(`\\b${plain(c)}\\b`).test(s)) ||
-        countries.find(c => Object.entries(names).some(([n, code]) => code === c && s.includes(n)));
+        countries.find(
+          c =>
+            s.includes(plain(APP.nation(c))) ||
+            s.split(' ').some(w => /^(usa?|uk|eu|\w{4,})$/.test(w) && TEMPLATE.country(w) === c),
+        );
       out.push({
-        text: `New tariff of ${v} points${said ? ` on goods from ${said}` : ''}`,
+        text: `New tariff of ${v} points${said ? ` on goods from ${APP.nation(said)}` : ''}`,
         run: () => APP.panels.addEvent('tariff', said, { size: Math.min(100, v) }),
       });
     }

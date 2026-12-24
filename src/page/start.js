@@ -139,7 +139,8 @@ APP.start = (() => {
     const { run = () => {}, ask = 'decide' } = problem();
     S.first = false;
     box.close();
-    if (pick.network === 'own') return APP.data.open({ ...settings(), run, ask: ask || undefined });
+    if (pick.network === 'own')
+      return APP.data.open({ ...settings(), run, ask: ask || undefined, tariffs: pick.problem === 'tariffs' });
     const net = SAMPLES.templates[pick.network]();
     const scenario = APP.fresh(net, settings(net));
     if (pick.network !== 'blank') run(scenario);

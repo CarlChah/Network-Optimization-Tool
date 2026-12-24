@@ -128,14 +128,6 @@ APP.questions = (() => {
   const plot = body => body.querySelector('[data-left]');
 
   const stop = { months: 3, every: 10 }; // how long the largest foreign origin stops, and how often
-  const names = new Intl.DisplayNames(['en'], { type: 'region' });
-  function nation(code) {
-    try {
-      return names.of(code) || code;
-    } catch {
-      return code; // a name typed by the user instead of a two-letter code
-    }
-  }
   const setCountry = cap =>
     change(
       cap >= 100 ? 'No limit on buying abroad' : `At most ${cap}% bought in one foreign country`,
@@ -563,7 +555,7 @@ APP.questions = (() => {
         return (body.innerHTML = say(
           '<b>No. This plan buys nothing abroad.</b> Its sources are all in the country where most of the demand is.',
         ));
-      const from = nation(r.country);
+      const from = APP.nation(r.country);
       const [free] = r.rows;
       const now = r.rows.find(x => x.cap === r.now) || free;
       const short = r.products.filter(p => p.cover < 0.95).sort((x, y) => x.cover - y.cover);

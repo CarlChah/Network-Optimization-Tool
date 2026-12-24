@@ -138,12 +138,15 @@
             .filter(Boolean),
         ),
       ];
-      const names = { china: 'CN', canada: 'CA', mexico: 'MX', turkey: 'TR', europe: 'EU', uk: 'GB', us: 'US' };
       const said =
         countries.find(c => new RegExp(`\\b${plain(c)}\\b`).test(s)) ||
-        countries.find(c => Object.entries(names).some(([n, code]) => code === c && s.includes(n)));
+        countries.find(
+          c =>
+            s.includes(plain(APP.nation(c))) ||
+            s.split(' ').some(w => /^(usa?|uk|eu|\w{4,})$/.test(w) && TEMPLATE.country(w) === c),
+        );
       out.push({
-        text: `New tariff of ${v} points${said ? ` on goods from ${said}` : ''}`,
+        text: `New tariff of ${v} points${said ? ` on goods from ${APP.nation(said)}` : ''}`,
         run: () => APP.panels.addEvent('tariff', said, { size: Math.min(100, v) }),
       });
     }

@@ -76,6 +76,15 @@ const APP = (() => {
   const emit = (event, data) => (listeners[event] || []).forEach(f => f(data));
 
   /* ---------------- looking things up ---------------- */
+  const countries = new Intl.DisplayNames(['en'], { type: 'region' });
+  // “CN” as China; “EU” is one of them, and a name typed by the user stays what it is
+  function nation(code) {
+    try {
+      return countries.of(code) || code;
+    } catch {
+      return code;
+    }
+  }
   const net = () => S.scenario.net;
   const goals = () => S.scenario.goals;
   const node = id => net().nodes.find(n => n.id === id);
@@ -493,6 +502,7 @@ const APP = (() => {
     demandOf,
     modeOf,
     unit,
+    nation,
     far,
     speak,
     ready,

@@ -88,12 +88,18 @@ APP.data = (() => {
     ship.made.facts.unplaced
       .map(({ name: n, as }) => `<label class="ask"><b>Where is “${escape(n)}”?</b><input type="text" data-where="${escape(n)}" value="${escape((ship.options.where || {})[n] || '')}" placeholder="${escape(as || 'City and state')}"><span>${as ? `Taken for ${escape(as)}, by its airport code.` : (ship.options.where || {})[n] ? '' : 'Until you say, its shipments count for the nearest warehouse.'}</span></label>`)
       .join(''); // prettier-ignore
+  // everything comes from the countries it is sold in
+  const home = () => {
+    const at = type => new Set(result.net ? result.net.nodes.filter(n => n.type === type).map(n => n.country) : []);
+    const sold = at('C');
+    return [...at('S')].every(c => sold.has(c));
+  };
   // what a list of shipments cannot say
   function questions() {
     if (!ship) return '';
     const f = ship.made.facts;
     return `<h4>What the file cannot say</h4><div class="asks">${codes()}
-      ${field('inbound', 'Where do the goods come from?', f.guess ? 'Ports, plants or suppliers. This can change the answer: until you say, they arrive at today’s sites, and a new site pays for moving them on.' : 'Each customer’s goods come from the best placed of these.', 'placeholder="Los Angeles, CA; Savannah, GA"')}
+      ${field('inbound', 'Where do the goods come from?', settings.tariffs && home() ? '<b>Tariffs only touch goods from abroad.</b> If they come in through a port, say where they were made: “Long Beach, CA from China”.' : f.guess ? 'Ports, plants or suppliers. This can change the answer: until you say, they arrive at today’s sites, and a new site pays for moving them on.' : 'Each customer’s goods come from the best placed of these.', 'placeholder="Los Angeles, CA from China; Savannah, GA"')}
       <label class="ask"><b>How full are today’s sites?</b><select data-ship="full">${[60, 70, 80, 85, 90, 95, 100].map(v => `<option value="${v}"${v === +(ship.options.full || 85) ? ' selected' : ''}>${v}%</option>`).join('')}</select><span>Sets how much they can grow before you need space.</span></label></div>`;
   }
   // last year's bills next to what the model gets for the same year
@@ -536,7 +542,7 @@ APP.data = (() => {
     if (b.dataset.use != null && result && result.net) {
       box.close();
       const chosen = APP.panels.goalsOf(settings.goals || {}, result.net);
-      const { run, ask = result.net.facilities.some(f => f.existing) ? 'decide' : '', ...more } = settings;
+      const { run, ask = result.net.facilities.some(f => f.existing) ? 'decide' : '', tariffs, ...more } = settings; // prettier-ignore
       const goals = { ...MODEL.GOALS, ...chosen, lostSale: lostSale(result.net) };
       if (ship) goals.sizes = 1; // the file says nothing about how large a new site should be
       result.net.assumed = assumed();
