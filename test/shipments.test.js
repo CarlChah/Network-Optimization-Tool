@@ -175,3 +175,12 @@ test('letters such as é survive every way a file may be stored', () => {
   for (const bytes of [Buffer.from(text), Buffer.from(text, 'latin1'), utf16])
     assert.equal(TEMPLATE.decode(bytes).replace('\uFEFF', ''), text);
 });
+
+test('it is known whether anyone said where the goods come from', () => {
+  const net = options => {
+    const made = SHIPMENTS.read(example(), options);
+    return TEMPLATE.read(made.tables, { unit: made.unit, perVehicle: made.perVehicle }).net;
+  };
+  assert.ok(SHIPMENTS.guessed(net({})));
+  assert.ok(!SHIPMENTS.guessed(net({ inbound: 'Los Angeles, CA; Savannah, GA' })));
+});

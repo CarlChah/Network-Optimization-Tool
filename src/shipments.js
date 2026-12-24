@@ -13,6 +13,7 @@ const SHIPMENTS = (() => {
   const words = h => norm(String(h ?? '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2')); // prettier-ignore
 
   /* ---------------- the columns ---------------- */
+  const STAND_IN = 'Supply at '; // a source next to every site of today, until the real ones are given
   // [name, required, what it is, example, what happens without it]
   const FIELDS = {
     date: ['date', 0, 'Day it was shipped', '2026-03-14', 'The file is taken for one full year'],
@@ -550,7 +551,7 @@ const SHIPMENTS = (() => {
       else R.warn('inbound', `“${text}” was not found on the map.`, 'Use a city with its state or country.');
     }
     const guess = !gates.length;
-    rows.sources = guess ? sites.map(s => ({ source: naming('Supply at ' + s.id.replace(/^DC /, '')), lat: s.lat, lon: s.lon, country: s.nation })) : gates; // prettier-ignore
+    rows.sources = guess ? sites.map(s => ({ source: naming(STAND_IN + s.id.replace(/^DC /, '')), lat: s.lat, lon: s.lon, country: s.nation })) : gates; // prettier-ignore
     if (span > 330 && facts.last) {
       const months = Array(12).fill(0);
       for (const g of kept) if (Number.isFinite(g.day)) months[new Date(g.day).getUTCMonth()] += g.units;
@@ -642,6 +643,12 @@ const SHIPMENTS = (() => {
     rows.sort((a, b) => (a[0] < b[0] ? -1 : 1));
     return { headers, rows };
   }
-  return { FIELDS, titles, match, looks, read, example, group, candidates };
+  // nobody has said yet where the goods come from
+  const guessed = net => {
+    const sources = net.nodes.filter(n => n.type === 'S');
+    return sources.length > 0 && sources.every(n => n.id.startsWith(STAND_IN));
+  };
+
+  return { FIELDS, titles, match, looks, read, example, group, candidates, guessed };
 })();
 if (typeof module !== 'undefined') module.exports = SHIPMENTS;

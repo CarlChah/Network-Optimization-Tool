@@ -17,6 +17,7 @@ const scenario = net => ({
 });
 const study = () => {
   const now = scenario(SAMPLES.templates.growing());
+  now.net.assumed = ['Handling: $7 a unit'];
   const plan = MODEL.solve(now);
   const { cost, served, days, fast, co2, unmet, demand, open, terms } = plan;
   const summary = { cost, served, days, fast, co2, unmet, demand, open, terms, invest: 5, keep: MODEL.keep(plan) };

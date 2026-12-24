@@ -380,6 +380,7 @@ APP.decision = (() => {
             `<tr${x === p ? ' class="now"' : ''}><td><button class="link" data-option="${x.id}" aria-pressed="${shown === x.id}" title="Show it on the map">${escape(name(x))}</button>${why(x) ? ` <small class="hint">${why(x)}</small>` : ''}</td><td class="num">${x.invest ? money(x.invest) : '–'}</td><td class="num">${x.id === 'stay' ? '–' : pays(x.payback)}</td><td class="num">${x.id === 'stay' ? '–' : money(x.value, true)}</td><td class="num">${money(x.end.cost)}</td><td class="num">${percent(x.end.fast)}</td></tr>`,
         )
         .join('')}</tbody></table>
+        ${SHIPMENTS.guessed(APP.net()) ? `<p class="hint">The goods are taken to arrive at today’s sites, which holds back new ones. ${APP.data.asks() ? '<button class="btn small" data-inbound>Say where they come from</button>' : 'Put your ports, plants or suppliers on the map to change that.'}</p>` : ''}
         ${cheap ? `<p class="hint">${escape(cheap)} <button class="btn small" data-allow-rent>Let the plan rent</button></p>` : ''}
         ${leftOut(r) ? `<p class="hint">${escape(leftOut(r))}</p>` : ''}
         <p class="hint">Worth is the saving against changing nothing, less the one-off costs, in today’s money at ${r.options.discount}% a year. Costs rise ${r.options.inflation}% a year. On time: within ${+S.scenario.goals.fastDays} days.</p>`;
@@ -452,6 +453,7 @@ APP.decision = (() => {
     }
     if (b.dataset.memo !== undefined) APP.brief.open();
     if (b.dataset.finance !== undefined) excel();
+    if (b.dataset.inbound !== undefined) return APP.data.again('inbound');
     if (b.dataset.allowRent !== undefined)
       APP.change('The plan may rent space', s => (s.goals.rent = 1), { panels: true });
     if (b.dataset.option) {

@@ -92,7 +92,7 @@ APP.data = (() => {
     if (!ship) return '';
     const f = ship.made.facts;
     return `<h4>What the file cannot say</h4><div class="asks">${codes()}
-      ${field('inbound', 'Where do the goods come from?', f.guess ? 'Ports, plants or suppliers. Until you say, they arrive at today’s sites, which makes a new site look a little dearer than it is.' : 'Each customer’s goods come from the best placed of these.', 'placeholder="Los Angeles, CA; Savannah, GA"')}
+      ${field('inbound', 'Where do the goods come from?', f.guess ? 'Ports, plants or suppliers. This can change the answer: until you say, they arrive at today’s sites, and a new site pays for moving them on.' : 'Each customer’s goods come from the best placed of these.', 'placeholder="Los Angeles, CA; Savannah, GA"')}
       <label class="ask"><b>How full are today’s sites?</b><select data-ship="full">${[60, 70, 80, 85, 90, 95, 100].map(v => `<option value="${v}"${v === +(ship.options.full || 85) ? ' selected' : ''}>${v}%</option>`).join('')}</select><span>Sets how much they can grow before you need space.</span></label></div>`;
   }
   // last year's bills next to what the model gets for the same year
@@ -115,9 +115,11 @@ APP.data = (() => {
       ${row('warehouses', 'Warehouses', 'Rent, labor and overhead of the sites that run today')}</tbody></table>
       ${far.length ? `<p class="warn">That is far from typical. Check what one unit is and how many fill a truck.</p>` : ''}${b.before.unmet > 0.001 ? `<p class="warn">Today’s sites cannot carry ${percent(b.before.unmet, 1)} of the demand, so the figures are too low. Check their capacity.</p>` : ''}`;
   }
+  // what was filled in because the data did not say
+  const assumed = () => [...((ship && ship.made.assumed) || []), ...result.defaults];
   function report() {
     if (!result) return '';
-    const { report: R, net: n, defaults } = result;
+    const { report: R, net: n } = result;
     const names = Object.keys(given);
     const read = [
       ...(ship ? [`shipments (${number(ship.table.rows.length)} rows)`] : []),
@@ -146,7 +148,7 @@ APP.data = (() => {
       [number(sum(n.demand, d => d.qty)), `${escape(unit)} of demand a year`],
       [number(sum(n.facilities, f => f.capacity)), 'capacity a year'],
     ];
-    const filled = [...((ship && ship.made.assumed) || []), ...defaults];
+    const filled = assumed();
     return `<div class="outcome good"><h3>Your network is ready</h3><div class="look"><canvas data-preview></canvas><div>
         <div class="tiles">${facts.map(([v, t]) => `<div class="tile"><span class="value">${v}</span><span class="sub">${t}</span></div>`).join('')}</div>
         </div></div>${questions()}${books()}<div class="knobs"><label>One unit is a <input type="text" data-unit value="${escape(unit)}" maxlength="20" aria-label="Unit"></label><label>Units on a full truck <input type="number" data-per min="1" step="1" value="${perVehicle}"></label></div>
@@ -172,6 +174,16 @@ APP.data = (() => {
     startOver();
     if (!box.open) box.showModal();
     render();
+  }
+
+  // back to the shipments on screen, to answer a question about them that was left open
+  const asks = () => !!(ship && result && result.net && result.net.name === net().name);
+  function again(option) {
+    if (!box.open) box.showModal();
+    render();
+    const field = box.querySelector(`[data-ship="${option}"]`);
+    if (field) field.scrollIntoView({ block: 'center' });
+    if (field) field.focus({ preventScroll: true });
   }
 
   function startOver() {
@@ -350,6 +362,7 @@ APP.data = (() => {
       startOver();
       given = {};
       ship = { table: { headers, rows: rows.map(r => Object.fromEntries(headers.map((h, i) => [h, r[i]]))) }, options: {} }; // prettier-ignore
+      ship.options.inbound = 'Los Angeles, CA; Savannah, GA';
       understand('Example distributor');
     }
     if (b.dataset.again != null) {
@@ -362,6 +375,7 @@ APP.data = (() => {
       const { run, ask = result.net.facilities.some(f => f.existing) ? 'decide' : '', ...more } = settings;
       const goals = { ...MODEL.GOALS, ...chosen, lostSale: lostSale(result.net) };
       if (ship) goals.sizes = 1; // the file says nothing about how large a new site should be
+      result.net.assumed = assumed();
       const scenario = APP.fresh(result.net, { ...more, goals });
       if (run) run(scenario); // the problem picked on the first screen
       APP.today.open(ask);
@@ -600,5 +614,5 @@ APP.data = (() => {
       },
     ]);
   }
-  return { open, save, workbook, exportPlan };
+  return { open, save, workbook, exportPlan, asks, again };
 })();

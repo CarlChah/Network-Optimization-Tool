@@ -57,6 +57,8 @@ APP.brief = (() => {
           .filter(Boolean)
           .join(' and ')}.`,
       );
+    const filled = net().assumed || [];
+    if (filled.length) out.push(`Assumed, because the data did not say: ${filled.join('. ')}.`);
     const bound = net().facilities.filter(f => +f.existing && +f.lease > 0);
     if (r && bound.length)
       out.push(`Leases that still run: ${bound.map(f => `${short(f.id)} ${count(+f.lease, 'year')}`).join(', ')}.`);
