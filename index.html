@@ -10638,6 +10638,9 @@ const SHIPMENTS = (() => {
   // options: map (field -> header, where the guess was corrected), from (cities, if the file does not say where
   //   shipments leave), inbound (places the goods come from), full (how full today's sites are, %), most (markets)
   // -> { report, map, unit, perVehicle, parcel, facts, assumed: [text], tables } with the tables of template.js
+  // the rows as last read: an answer that changes nothing about them does not read a long file again
+  const done = new WeakMap(); // table -> { key, good, lost }
+
   function read(
     table,
     { map: fixed = {}, from = '', where = {}, inbound = '', full = 85, most = 80, extra = 7, sites: known = [] } = {},
@@ -10718,11 +10721,15 @@ const SHIPMENTS = (() => {
     };
     const TO = ['to', 'city', 'state', 'zip', 'country'];
     const FROM = ['from', 'fromCity', 'fromState', 'fromZip', 'fromCountry'];
-    const good = [];
-    const lost = { amount: 0, place: 0, units: 0, names: Object.create(null) };
     const leaves = FROM.slice(0, 4).some(k => map[k]);
+    const key = JSON.stringify([map, where, known]);
+    const again = done.get(table)?.key === key;
+    const { good, lost } = again
+      ? done.get(table)
+      : { good: [], lost: { amount: 0, place: 0, units: 0, names: Object.create(null) } };
+    if (again) for (const g of good) g.home = null;
     const sums = row => Object.values(row).some(v => typeof v === 'string' && /^\s*(grand |sub ?)?totals?\b/i.test(v));
-    for (const row of table.rows) {
+    for (const row of again ? [] : table.rows) {
       const units = amount(row);
       if (!(units > 0)) {
         lost.amount++;
@@ -10751,6 +10758,7 @@ const SHIPMENTS = (() => {
         weight,
       });
     }
+    done.set(table, { key, good, lost });
     const all = sum(good, g => g.units);
     if (!good.length) {
       const names = Object.keys(lost.names).slice(0, 4);

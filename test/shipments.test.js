@@ -214,3 +214,19 @@ test('it is known whether anyone said where the goods come from', () => {
   assert.ok(SHIPMENTS.guessed(net({})));
   assert.ok(!SHIPMENTS.guessed(net({ inbound: 'Los Angeles, CA; Savannah, GA' })));
 });
+
+test('an answer on the same file gives what a fresh reading gives', () => {
+  const options = [
+    {},
+    { full: 60 },
+    { inbound: 'Savannah, GA' },
+    { most: 20, extra: 2 },
+    { from: 'Reno, NV' },
+    { where: { Nowhere: 'Dallas, TX' } },
+    {},
+  ];
+  const table = example();
+  const said = (t, o) => JSON.stringify(SHIPMENTS.read(t, o));
+  for (const o of options) assert.equal(said(table, o), said({ ...table }, o), JSON.stringify(o));
+  assert.ok(said(table, {}).length > 5000);
+});
