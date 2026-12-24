@@ -278,9 +278,10 @@ APP.decision = (() => {
     else plot.innerHTML = '<p class="wait">There is no other network that would be better in any of these years.</p>';
     PART[tab](body.querySelector('[data-part]'), r, a);
     // the map shows the recommended network as soon as it is known
-    if (seen !== r.rows[0].plan && p.id !== 'stay') {
+    if (seen !== r.rows[0].plan) {
       seen = r.rows[0].plan;
-      put(p);
+      if (p.id !== 'stay') put(p);
+      APP.dashboard.headline();
     }
   }
   function put(row) {
@@ -307,6 +308,16 @@ APP.decision = (() => {
     return what.length
       ? `The best network for a single year also has you ${what.join(' and ')}. With the months a move takes and at most ${count(r.options.pace, 'move')} a year, that does not earn its money back within ${r.options.years} years.`
       : '';
+  }
+  // why the sentence above the map asks for more than the steps recommended below it
+  function apart() {
+    const { result: r } = APP.answerTo('decide') || {};
+    if (!seen || APP.questions.asked() !== 'decide' || !r || !r.rows) return '';
+    return best(r).id === 'stay'
+      ? 'Best for a single year. Over the years the change does not earn its money back, see below.'
+      : leftOut(r)
+        ? 'Best for a single year, with every move at once. The steps worth taking are below.'
+        : '';
   }
   // contract space in the same places, where that is as good for much less money up front
   function renting(r) {
@@ -411,10 +422,11 @@ APP.decision = (() => {
     shown = '';
     for (const x of document.querySelectorAll('[data-option]')) x.setAttribute('aria-pressed', false);
   });
-  APP.on('leave', () => {
+  function leave() {
     seen = null;
     if (shown) put(null);
-  });
+  }
+  APP.on('leave', leave);
 
-  return { draw, ask, trouble, forBrief, name, best };
+  return { draw, ask, trouble, forBrief, name, best, apart, leave };
 })();

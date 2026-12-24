@@ -591,7 +591,7 @@ APP.dashboard = (() => {
           : `Best found in ${number(p.time / 1000)} s, at most ${number(p.gap * 100, 1)}% above the best possible.`;
     el.innerHTML =
       `<p class="main"><b>${escape(what)}: ${count(p.open.length, 'site')} in all.</b>${worth}</p>` +
-      `<p class="last">${S.trouble && t ? escape(APP.decision.trouble(S)) + ' ' : ''}${S.told ? escape(S.told) + ' ' : ''}<span class="hint">${proof}</span></p>` +
+      `<p class="last">${S.trouble && t ? escape(APP.decision.trouble(S)) + ' ' : ''}${S.told ? escape(S.told) + ' ' : ''}<span class="hint">${escape((special && APP.decision.apart()) || proof)}</span></p>` +
       shown()
         .notes.map(n => `<p class="note ${n.level}">${escape(n.text)}</p>`)
         .join('');
@@ -606,10 +606,12 @@ APP.dashboard = (() => {
     APP.emit('leave');
     APP.keep();
     render();
+    headline();
   }
   function open(answer) {
     special = answer;
     render();
+    headline();
   }
   function setMonth(m) {
     S.month = m;

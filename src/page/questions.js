@@ -45,6 +45,7 @@ APP.questions = (() => {
     place.map.ghosts([]);
     showRounds(null);
     showYear(0);
+    if (id !== 'decide') APP.decision.leave();
     mark(id);
     if (id === 'best') return APP.dashboard.show('strategy');
     if (id === 'daily') return APP.live.begin();
