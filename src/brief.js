@@ -1,4 +1,4 @@
-// The decision brief: two printed pages with what to do, why, when, what could go wrong and what else was looked at.
+// The decision brief: printed pages with what to do, what it is worth, how to do it and what could go wrong.
 // It gets finished numbers and only lays them out, so the same pages serve the screen and the PDF.
 const BRIEF = (() => {
   const { money, number, percent, short } = CHARTS;
@@ -33,100 +33,238 @@ const BRIEF = (() => {
     ].filter(([, ids]) => ids.length);
   }
 
+  // With d.decision, the first page is the one to decide on, the second says how to do it and the third how sure it is.
+  // Without it (nothing runs today, so there is nothing to compare with) two pages describe the plan.
   function pages(d) {
-    const { plan, today } = d;
+    const { plan, today, decision: D } = d;
     const [W, H] = d.a4 ? [595, 842] : [612, 792];
     const wide = W - 2 * LEFT;
     const right = W - LEFT;
+    const half = (wide - 26) / 2;
+    const mid = LEFT + half + 26;
     const list = [];
     let p;
     let y;
+    const small = (x, at, s, align = 'left') => p.text(x, at, s, { size: 8, color: SOFT, align });
     const newPage = () => {
       p = PAPER.page(W, H);
       list.push(p);
       p.text(LEFT, 40, 'NETWORK BRIEF', { size: 7.5, heavy: true, color: SOFT });
       p.text(right, 40, `${d.name}, ${d.date}`, { size: 7.5, color: SOFT, align: 'right' });
-      p.text(right, H - 26, `Page ${list.length} of 2`, { size: 7.5, color: SOFT, align: 'right' });
-      p.text(
-        LEFT,
-        H - 26,
-        `Costs are per year in US dollars unless stated. ${capital(d.unit)} are the unit of demand.`,
-        {
-          size: 7.5,
-          color: SOFT,
-        },
-      );
       y = 66;
     };
+    const footers = () =>
+      list.forEach((page, i) => {
+        const look = { size: 7.5, color: SOFT };
+        page.text(right, H - 26, `Page ${i + 1} of ${list.length}`, { ...look, align: 'right' });
+        page.text(
+          LEFT,
+          H - 26,
+          `Costs are per year in US dollars unless stated. ${capital(d.unit)} are the unit of demand.`,
+          look,
+        );
+      });
+    // a part that would run off the page starts a new one
+    const fits = h => y + h > H - 48 && newPage();
     const heading = (x, at, s) => p.text(x, at, s, { size: 10.5, heavy: true });
-
-    /* ---- the first page: the decision ---- */
-    newPage();
-    const act = moves(plan);
-    const title = act.length
-      ? capital(act.map(([what, ids]) => `${what} ${names(ids)}`).join(', ').replace(/, (close|extend|automate|rent space in) (?!.*, (?:close|extend|automate|rent space in) )/, ', and $1 ')) // prettier-ignore
-      : `Keep the ${count(plan.open.length, 'site')} running today`;
-    y = p.lines(LEFT, y + 4, wide, [[title, true]], { size: 17, gap: 1.22 });
-    const saving = today ? today.cost - plan.cost : 0;
-    const worth = !today
-      ? `The network costs ${money(plan.cost)} a year with ${count(plan.open.length, 'site')}.`
-      : saving > 0
-        ? `That saves ${money(saving)} a year against today, ${percent(saving / today.cost, 1)} of the cost.`
-        : `That costs ${money(-saving)} a year more than today, because of the goals set for it.`;
-    const once = d.invest
-      ? ` It takes ${money(d.invest)} once${d.payback ? ` and pays back in ${d.payback}` : ''}.`
-      : ' It needs no investment.';
-    const reach =
-      today && Math.abs(today.fast - plan.fast) > 0.005
-        ? ` ${percent(plan.fast)} of demand arrives within ${d.fastDays} days, against ${percent(today.fast)} today.`
-        : ` ${percent(plan.fast)} of demand arrives within ${d.fastDays} days.`;
-    const short0 =
-      today && today.unmet > 1 && !(plan.unmet > 1)
-        ? ` Today’s network cannot deliver ${percent(today.unmet / today.demand)} of it.`
-        : plan.unmet > 1
-          ? ` ${percent(plan.unmet / plan.demand, 1)} of demand is still not delivered.`
-          : '';
-    y = p.lines(LEFT, y + 1, wide, [[worth, true], once + reach + short0], { size: 10.5, color: '#2c3138' }) + 2;
-
-    // map on the left, today against the plan on the right
-    const [mapW, mapH] = [Math.round(wide * 0.6), 214];
-    map(p, d, LEFT, y, mapW, mapH);
-    const tx = LEFT + mapW + 18;
-    const col = (right - tx) / 100;
-    const at = [tx + col * 74, right];
-    let ty = y + 8;
-    if (today) p.text(at[0], ty, 'Today', { size: 8, color: SOFT, align: 'right' });
-    p.text(at[1], ty, 'Plan', { size: 8, color: SOFT, align: 'right' });
-    const facts = [
-      ['Cost a year', v => money(v.cost)],
-      ['Cost per unit', v => '$' + number(v.cost / Math.max(1, v.served), 2)],
-      ['Sites running', v => number(v.open.length)],
-      [`Within ${d.fastDays} days`, v => percent(v.fast)],
-      ['Days to customers', v => number(v.days, 1)],
-      ['Demand delivered', v => percent(v.demand ? v.served / v.demand : 1, v.unmet > 1 ? 1 : 0)],
-      ['Capacity used', v => percent(total(v.open, id => v.sites[id].load) / Math.max(1, total(v.open, id => v.sites[id].capacity)))], // prettier-ignore
-      ['Largest site carries', v => percent(v.topShare)],
-      ['Freight CO2, tonnes', v => number(v.co2)],
-    ];
-    for (const [label, of] of facts) {
-      ty += 6;
-      p.line(tx, ty, right, ty);
-      ty += 14.5;
-      p.text(tx, ty, label, { size: 9 });
-      if (today) p.text(at[0], ty, of(today), { size: 9, color: SOFT, align: 'right' });
-      p.text(at[1], ty, of(plan), { size: 9, heavy: true, align: 'right' });
+    // a table: columns are [title, x, align], rows are lists of [text, look] or plain text
+    function table(at, columns, rows, { from = LEFT, to = right, gap = 18 } = {}) {
+      for (const [title, x, align] of columns) small(x, at, title, align);
+      for (const { cells, strong } of rows) {
+        at += gap * 0.28;
+        if (strong) p.rect(from - 4, at, to - from + 8, gap, '#eaf2fb');
+        p.line(from, at, to, at);
+        at += gap * 0.72;
+        cells.forEach((cell, i) => {
+          const [text, look] = Array.isArray(cell) ? cell : [cell, {}];
+          p.text(columns[i][1], at, text, { size: 9, heavy: strong, align: columns[i][2], ...look });
+        });
+      }
+      return at;
     }
-    y += mapH + 36;
 
+    /* ---- the parts of the first page ---- */
+    const saving = today ? today.cost - plan.cost : 0;
+    const title = s => (y = p.lines(LEFT, y + 4, wide, [[s, true]], { size: 17, gap: 1.22 }));
+    function inWords() {
+      const act = moves(plan);
+      title(
+        act.length
+          ? capital(act.map(([what, ids]) => `${what} ${names(ids)}`).join(', ').replace(/, (close|extend|automate|rent space in) (?!.*, (?:close|extend|automate|rent space in) )/, ', and $1 ')) // prettier-ignore
+          : `Keep the ${count(plan.open.length, 'site')} running today`,
+      );
+      const worth = !today
+        ? `The network costs ${money(plan.cost)} a year with ${count(plan.open.length, 'site')}.`
+        : saving > 0
+          ? `That saves ${money(saving)} a year against today, ${percent(saving / today.cost, 1)} of the cost.`
+          : `That costs ${money(-saving)} a year more than today, because of the goals set for it.`;
+      const once = d.invest
+        ? ` It takes ${money(d.invest)} once${d.payback ? ` and pays back in ${d.payback}` : ''}.`
+        : ' It needs no investment.';
+      const reach =
+        today && Math.abs(today.fast - plan.fast) > 0.005
+          ? ` ${percent(plan.fast)} of demand arrives within ${d.fastDays} days, against ${percent(today.fast)} today.`
+          : ` ${percent(plan.fast)} of demand arrives within ${d.fastDays} days.`;
+      const short0 =
+        today && today.unmet > 1 && !(plan.unmet > 1)
+          ? ` Today’s network cannot deliver ${percent(today.unmet / today.demand)} of it.`
+          : plan.unmet > 1
+            ? ` ${percent(plan.unmet / plan.demand, 1)} of demand is still not delivered.`
+            : '';
+      y = p.lines(LEFT, y + 1, wide, [[worth, true], once + reach + short0], { size: 10.5, color: '#2c3138' }) + 2;
+    }
+    // the four numbers the decision hangs on
+    function figures() {
+      if (!D.figures.length) return (y += 6);
+      const w = wide / D.figures.length;
+      y += 6;
+      p.line(LEFT, y, right, y);
+      D.figures.forEach(([value, label], i) => {
+        p.text(LEFT + i * w, y + 24, value, { size: 17, heavy: true });
+        small(LEFT + i * w, y + 37, label);
+      });
+      y += 46;
+      p.line(LEFT, y, right, y);
+      y += 14;
+    }
+    // map on the left, today against the plan on the right
+    function mapAndFacts(mapH) {
+      const mapW = Math.round(wide * 0.6);
+      map(p, d, LEFT, y, mapW, mapH);
+      const tx = LEFT + mapW + 18;
+      const at = [tx + (right - tx) * 0.74, right];
+      const facts = [
+        ['Cost a year', v => money(v.cost)],
+        ['Cost per unit', v => '$' + number(v.cost / Math.max(1, v.served), 2)],
+        ['Sites running', v => number(v.open.length)],
+        [`Within ${d.fastDays} days`, v => percent(v.fast)],
+        ['Days to customers', v => number(v.days, 1)],
+        ['Demand delivered', v => percent(v.demand ? v.served / v.demand : 1, v.unmet > 1 ? 1 : 0)],
+        ['Capacity used', v => percent(total(v.open, id => v.sites[id].load) / Math.max(1, total(v.open, id => v.sites[id].capacity)))], // prettier-ignore
+        ['Largest site carries', v => percent(v.topShare)],
+        ['Freight CO2, tonnes', v => number(v.co2)],
+      ];
+      const step = (mapH - 29.5) / facts.length;
+      let ty = y + 8;
+      if (today) small(at[0], ty, 'Today', 'right');
+      small(at[1], ty, 'Plan', 'right');
+      for (const [label, of] of facts) {
+        ty += step * 0.3;
+        p.line(tx, ty, right, ty);
+        ty += step * 0.7;
+        p.text(tx, ty, label, { size: 9 });
+        if (today) p.text(at[0], ty, of(today), { size: 9, color: SOFT, align: 'right' });
+        p.text(at[1], ty, of(plan), { size: 9, heavy: true, align: 'right' });
+      }
+      y += mapH + 36;
+    }
+    function options() {
+      heading(LEFT, y, 'The options');
+      y =
+        table(
+          y + 15,
+          [
+            ['against changing nothing', LEFT],
+            ['one-off', right - 290, 'right'],
+            ['pays back', right - 214, 'right'],
+            [`worth over ${D.years} years`, right - 128, 'right'],
+            [`cost in year ${D.years}`, right - 54, 'right'],
+            ['on time', right, 'right'],
+          ],
+          D.options.map(o => ({
+            strong: o.mine,
+            cells: [
+              clipped(o.name + (o.note ? `, ${o.note}` : ''), wide - 336, 9),
+              o.invest,
+              o.pays,
+              o.value,
+              o.cost,
+              o.fast,
+            ],
+          })),
+          { gap: 17 },
+        ) + 26;
+      if (D.hint) y = p.lines(LEFT, y - 9, wide, D.hint, { size: 9, color: SOFT }) + 14;
+    }
+    // money in and out of every option, added up month by month
+    function cash(h) {
+      heading(LEFT, y, 'Money in and out against changing nothing, added up');
+      y += 10;
+      const lines = [...D.cash].sort((a, b) => (a.mine ? 1 : 0) - (b.mine ? 1 : 0));
+      const all = lines.flatMap(l => l.values);
+      const [low, high] = [Math.min(0, ...all), Math.max(1, ...all)];
+      const months = lines[0].values.length - 1;
+      const [x0, x1] = [LEFT + 40, right - 118];
+      const X = m => x0 + ((x1 - x0) * m) / months;
+      const Y = v => y + 6 + ((h - 20) * (high - v)) / (high - low);
+      const edge = (high - low) * 0.06;
+      for (const v of [high, low].filter(v => Math.abs(v) > edge)) {
+        p.line(x0, Y(v), x1, Y(v), RULE, 0.5);
+        small(x0 - 6, Y(v) + 3, money(v), 'right');
+      }
+      p.line(x0, Y(0), x1, Y(0), SOFT, 0.7);
+      small(x0 - 6, Y(0) + 3, '$0', 'right');
+      for (let i = 0; i < months / 12; i++) small(X(i * 12 + 6), y + h, `year ${i + 1}`, 'center');
+      for (const l of lines)
+        p.path(
+          l.values.map((v, m) => [m ? 'L' : 'M', X(m), Y(v)]),
+          { stroke: l.mine ? BLUE : '#a9b3bf', w: l.mine ? 2 : 1.1 },
+        );
+      const mine = lines[lines.length - 1];
+      if (mine.back) {
+        p.circle(X(mine.back), Y(0), 3.4, { fill: '#ffffff', stroke: BLUE, w: 1.6 });
+        p.text(X(mine.back) + 6, Y(0) + 11, `back after ${count(mine.back, 'month')}`, { size: 8, heavy: true });
+      }
+      const ends = lines.map(l => ({ l, at: Y(l.values[months]) })).sort((a, b) => a.at - b.at);
+      for (let i = 1; i < ends.length; i++) ends[i].at = Math.max(ends[i].at, ends[i - 1].at + 11);
+      const over = Math.max(0, ends[ends.length - 1].at - (y + h - 8));
+      for (const { l, at } of ends)
+        p.text(x1 + 6, at - over + 3, clipped(l.name, 110, 8), { size: 8, heavy: l.mine, color: l.mine ? INK : SOFT });
+      y += h + 18;
+    }
+
+    /* ---- how to do it ---- */
+    function agenda() {
+      heading(LEFT, y, 'What to do, and when');
+      y += 6;
+      for (const [when, what, more] of D.agenda) {
+        fits(30);
+        p.line(LEFT, y, right, y);
+        p.text(LEFT, y + 13, when, { size: 9, color: SOFT });
+        y = p.lines(LEFT + 92, y + 13, wide - 92, [[what + '  ', true], more], { size: 9, gap: 1.3 }) - 5.5;
+      }
+      y += 26;
+    }
+    function limits() {
+      if (!D.limits.length) return;
+      fits(20 + 15 * D.limits.length);
+      heading(LEFT, y, 'What a new site may cost to run');
+      small(right, y, 'above the last number another choice is better', 'right');
+      const most = Math.max(...D.limits.map(l => l.most));
+      const x0 = LEFT + 128;
+      const room = right - 118 - x0;
+      y += 8;
+      for (const l of D.limits) {
+        p.text(LEFT, y + 9, clipped(short(l.id), 120, 9), { size: 9 });
+        p.rect(x0, y + 2, (room * l.most) / most, 8.5, PALE);
+        p.rect(x0, y + 2, (room * l.cost) / most, 8.5, BLUE);
+        p.text(right - 52, y + 9, `${money(l.cost)} planned`, { size: 9, align: 'right' });
+        p.text(right, y + 9, money(l.most), { size: 9, heavy: true, align: 'right' });
+        y += 15;
+      }
+      y += 20;
+    }
     // where the money changes
-    const rows = (today ? plan.terms : [])
-      .map(t => [t.label, t.cost - (today.terms.find(x => x.label === t.label) || { cost: 0 }).cost, t.cost])
-      .filter(r => Math.abs(r[1]) > Math.max(500, plan.cost * 2e-4))
-      .sort((a, b) => a[1] - b[1])
-      .slice(0, 9);
-    if (rows.length) {
+    function change() {
+      const rows = (today ? plan.terms : [])
+        .map(t => [t.label, t.cost - (today.terms.find(x => x.label === t.label) || { cost: 0 }).cost, t.cost])
+        .filter(r => Math.abs(r[1]) > Math.max(500, plan.cost * 2e-4))
+        .sort((a, b) => a[1] - b[1])
+        .slice(0, 9);
+      if (!rows.length) return;
+      fits(24 + 13.5 * rows.length);
       heading(LEFT, y, saving > 0 ? 'Where the saving comes from' : 'What changes in the cost');
-      p.text(right, y, 'change a year, and the cost under the plan', { size: 8, color: SOFT, align: 'right' });
+      small(right, y, `change a year${D ? ' once all moves are made' : ''}, and the cost under the plan`, 'right');
       y += 9;
       const most = Math.max(...rows.map(r => Math.abs(r[1])));
       const low = Math.max(0, ...rows.map(r => -r[1]));
@@ -134,11 +272,11 @@ const BRIEF = (() => {
       const room = right - 100 - x0;
       const span = low + Math.max(0, ...rows.map(r => r[1]));
       const zero = x0 + (room * low) / span;
-      for (const [label, change, cost] of rows) {
-        const w = Math.max(0.8, (room * Math.abs(change)) / span);
+      for (const [label, by, cost] of rows) {
+        const w = Math.max(0.8, (room * Math.abs(by)) / span);
         p.text(LEFT, y + 9, label, { size: 9 });
-        p.rect(change < 0 ? zero - w : zero, y + 2, w, 8.5, change < 0 ? GOOD : BAD);
-        p.text(right - 52, y + 9, signed(change), { size: 9, heavy: Math.abs(change) > most / 3, align: 'right' });
+        p.rect(by < 0 ? zero - w : zero, y + 2, w, 8.5, by < 0 ? GOOD : BAD);
+        p.text(right - 52, y + 9, signed(by), { size: 9, heavy: Math.abs(by) > most / 3, align: 'right' });
         p.text(right, y + 9, money(cost), { size: 9, color: SOFT, align: 'right' });
         y += 13.5;
       }
@@ -149,57 +287,86 @@ const BRIEF = (() => {
       p.text(right, y + 12, money(plan.cost), { size: 9, heavy: true, align: 'right' });
       y += 32;
     }
-
-    // the years
-    const r = d.roadmap;
-    if (r) {
+    // the years: a row is { year, moves, cost (one-off), run, last: the last column }
+    const doing = { open: 'open', rent: 'rent space in', build: 'own instead of rent in', automate: 'automate', extend: 'extend', close: 'close' }; // prettier-ignore
+    function years(name, note, last, rows) {
+      heading(LEFT, y, name);
+      small(right, y, note, 'right');
+      y = table(
+        y + 15,
+        [
+          ['Year', LEFT],
+          ['Moves', LEFT + 40],
+          ['Investment', right - 142, 'right'],
+          ['Cost to run', right - 72, 'right'],
+          [last, right, 'right'],
+        ],
+        rows.map(s => {
+          const parts = Object.entries(doing)
+            .map(([k, verb]) => [verb, s.moves.filter(m => m[0] === k).map(m => m[1])])
+            .filter(m => m[1].length)
+            .map(([verb, ids]) => `${verb} ${names(ids)}`);
+          return {
+            cells: [
+              [String(s.year), { heavy: true }],
+              [
+                clipped(parts.length ? capital(parts.join(', ')) : 'No moves', wide - 240, 9),
+                { color: parts.length ? INK : SOFT },
+              ],
+              s.cost ? money(s.cost) : '–',
+              money(s.run),
+              s.last,
+            ],
+          };
+        }),
+      );
+    }
+    const pace = o =>
+      `with demand ${o.growth < 0 ? 'falling' : 'growing'} ${Math.abs(o.growth)}% and prices ${o.inflation}% a year${o.pace < 90 ? `, at most ${count(o.pace, 'move')} a year` : ''}`;
+    function roadmap() {
+      const r = d.roadmap;
+      if (!r) return;
       const o = d.longTerm;
-      heading(LEFT, y, 'What to do, and when');
-      p.text(right, y, `with demand ${o.growth < 0 ? 'falling' : 'growing'} ${Math.abs(o.growth)}% and prices ${o.inflation}% a year${o.pace < 90 ? `, at most ${count(o.pace, 'move')} a year` : ''}`, { size: 8, color: SOFT, align: 'right' }); // prettier-ignore
-      const xs = [LEFT, LEFT + 40, right - 142, right - 72, right];
-      y += 15;
-      for (const [i, s] of [
-        [0, 'Year'],
-        [1, 'Moves'],
-        [2, 'Investment'],
-        [3, 'Cost to run'],
-        [4, 'How full'],
-      ])
-        // prettier-ignore
-        p.text(xs[i], y, s, { size: 8, color: SOFT, align: i > 1 ? 'right' : 'left' });
-      const doing = { open: 'open', rent: 'rent space in', build: 'own instead of rent in', automate: 'automate', extend: 'extend', close: 'close' }; // prettier-ignore
-      const room = Math.floor((H - 62 - y) / 19);
-      const steps = r.steps.slice(0, Math.max(3, room));
-      for (const s of steps) {
-        const parts = Object.entries(doing)
-          .map(([k, verb]) => [verb, s.moves.filter(m => m[0] === k).map(m => m[1])])
-          .filter(m => m[1].length)
-          .map(([verb, ids]) => `${verb} ${names(ids)}`);
-        y += 5;
-        p.line(LEFT, y, right, y);
-        y += 13;
-        p.text(xs[0], y, String(s.year), { size: 9, heavy: true });
-        p.text(xs[1], y, parts.length ? capital(parts.join(', ')) : 'No moves', { size: 9, color: parts.length ? INK : SOFT }); // prettier-ignore
-        p.text(xs[2], y, s.cost ? money(s.cost) : '–', { size: 9, align: 'right' });
-        p.text(xs[3], y, money(s.run), { size: 9, align: 'right' });
-        p.text(xs[4], y, percent(s.used), { size: 9, align: 'right' });
-      }
+      const room = Math.floor((H - 62 - y - 15) / 19);
+      years(
+        'What to do, and when',
+        pace(o),
+        'How full',
+        r.steps.slice(0, Math.max(3, room)).map(s => ({ ...s, last: percent(s.used) })),
+      );
       if (r.stay && r.stay.total > r.total && H - 40 - y > 24)
         p.lines(LEFT, y + 18, wide, `Over ${o.years} years this is worth ${money(r.stay.total - r.total)} in today’s money against keeping today’s sites${r.stay.over[o.years - 1] > 0.002 ? `, which would need rented space for ${percent(r.stay.over[o.years - 1])} of the volume by year ${o.years}` : ''}.`, { size: 9 }); // prettier-ignore
     }
 
-    /* ---- the second page: how sure ---- */
-    newPage();
-    const half = (wide - 26) / 2;
-    const mid = LEFT + half + 26;
-    if (d.futures && d.futures.length) {
+    /* ---- how sure ---- */
+    function wrong(at) {
+      heading(LEFT, at, 'If we are wrong');
+      return table(
+        at + 15,
+        [
+          ['', LEFT],
+          [`worth over ${D.years} years`, LEFT + half - 62, 'right'],
+          ['pays back', LEFT + half, 'right'],
+        ],
+        D.wrong.map((w, i) => ({
+          cells: [
+            [w.name, { heavy: !i }],
+            [money(w.value, true), { heavy: !i, color: w.value < 0 ? BAD : INK }],
+            [w.pays, { color: SOFT }],
+          ],
+        })),
+        { to: LEFT + half },
+      );
+    }
+    function futures() {
+      if (!d.futures || !d.futures.length) return;
       const rows = d.futures.slice(0, 5);
       const [mine] = rows;
-      const old = rows.find(x => x.name === 'Today');
+      const old = rows.find(x => x.name === 'Today' && x !== mine);
       heading(LEFT, y, 'Will it hold up?');
       y = p.lines(LEFT, y + 16, wide, [
         `In ${number(mine.costs.length)} random futures, with other demand, freight prices and outages, the plan costs between ${money(mine.low)} and ${money(mine.high)} in 9 out of 10. `,
-        old ? [`It is cheaper than today’s network in ${percent(mine.costs.filter((c, i) => c < old.costs[i]).length / mine.costs.length)} of them`, true] : '', // prettier-ignore
+        old ? [`It is cheaper than today’s network in ${percent(mine.byRun.filter((c, i) => c < old.byRun[i]).length / mine.byRun.length)} of them`, true] : '', // prettier-ignore
         old ? `, and ${mine.misses ? `misses orders in ${percent(mine.misses)}` : 'never misses orders'}${old.misses ? ` where today’s network does in ${percent(old.misses)}` : ''}.` : '', // prettier-ignore
       ].filter(s => s.length)); // prettier-ignore
       const [lo, hi] = [Math.min(...rows.map(x => x.low)), Math.max(...rows.map(x => x.high))];
@@ -213,53 +380,62 @@ const BRIEF = (() => {
         p.circle(x(row.median), y + 6, 3.4, { fill: '#ffffff', stroke: i ? '#7d95b0' : BLUE, w: 1.6 });
         y += 17;
       }
-      p.text(x(lo), y + 6, money(lo), { size: 8, color: SOFT, align: 'left' });
-      p.text(x(hi), y + 6, money(hi), { size: 8, color: SOFT, align: 'right' });
-      p.text((x(lo) + x(hi)) / 2, y + 6, 'cost a year: 9 in 10 futures, and the middle one', { size: 8, color: SOFT, align: 'center' }); // prettier-ignore
+      small(x(lo), y + 6, money(lo));
+      small(x(hi), y + 6, money(hi), 'right');
+      small((x(lo) + x(hi)) / 2, y + 6, 'cost a year: 9 in 10 futures, and the middle one', 'center');
       y += 32;
     }
-    const top = y;
-    let left = y;
-    if (d.knock && d.knock.rows.length) {
-      heading(LEFT, left, 'If one of them goes down');
-      left += 15;
-      p.text(LEFT + half - 74, left, 'a week costs', { size: 8, color: SOFT, align: 'right' });
-      p.text(LEFT + half, left, 'cannot be served', { size: 8, color: SOFT, align: 'right' });
-      for (const row of d.knock.rows.slice(0, 6)) {
-        left += 5;
-        p.line(LEFT, left, LEFT + half, left);
-        left += 13;
-        p.text(LEFT, left, clipped(short(row.id), half - 140, 9), { size: 9 });
-        p.text(LEFT + half - 74, left, money(row.week), { size: 9, align: 'right' });
-        p.text(LEFT + half, left, row.lost > 0.005 ? percent(row.lost) : 'nothing', { size: 9, color: row.lost > 0.005 ? BAD : SOFT, align: 'right' }); // prettier-ignore
-      }
+    function knock(x, at) {
+      if (!d.knock || !d.knock.rows.length) return at;
+      heading(x, at, 'If one of them goes down');
+      return table(
+        at + 15,
+        [
+          ['', x],
+          ['a week costs', x + half - 74, 'right'],
+          ['cannot be served', x + half, 'right'],
+        ],
+        d.knock.rows.slice(0, 6).map(row => ({
+          cells: [
+            clipped(short(row.id), half - 140, 9),
+            money(row.week),
+            row.lost > 0.005 ? [percent(row.lost), { color: BAD }] : ['nothing', { color: SOFT }],
+          ],
+        })),
+        { from: x, to: x + half },
+      );
     }
-    let other = top;
-    if (d.points && d.points.length) {
+    function points(at) {
+      if (!d.points || !d.points.length) return at;
       const fine = d.points.filter(x => !x.unmet);
       const rows = fine.length ? fine : d.points;
       const best = Math.min(...rows.map(x => x.cost));
       const here = rows.findIndex(x => x.n === plan.open.length);
       const from = Math.max(0, Math.min(rows.length - 6, here - 2));
-      heading(mid, other, 'What else was looked at');
-      other += 15;
-      p.text(mid, other, 'sites', { size: 8, color: SOFT });
-      p.text(mid + half - 74, other, 'cost a year', { size: 8, color: SOFT, align: 'right' });
-      p.text(mid + half, other, 'above the lowest', { size: 8, color: SOFT, align: 'right' });
-      for (const row of rows.slice(from, from + 6)) {
-        const mine = row.n === plan.open.length;
-        other += 5;
-        p.line(mid, other, mid + half, other);
-        other += 13;
-        p.text(mid, other, `${row.n}${mine ? ', this plan' : ''}`, { size: 9, heavy: mine });
-        p.text(mid + half - 74, other, money(row.cost), { size: 9, heavy: mine, align: 'right' });
-        p.text(mid + half, other, row.cost > best + 1 ? signed(row.cost - best) : 'lowest', { size: 9, heavy: mine, align: 'right' }); // prettier-ignore
-      }
+      heading(mid, at, 'What else was looked at');
+      return table(
+        at + 15,
+        [
+          ['sites', mid],
+          ['cost a year', mid + half - 74, 'right'],
+          ['above the lowest', mid + half, 'right'],
+        ],
+        rows.slice(from, from + 6).map(row => {
+          const heavy = row.n === plan.open.length;
+          return {
+            cells: [
+              [`${row.n}${heavy ? ', this plan' : ''}`, { heavy }],
+              [money(row.cost), { heavy }],
+              [row.cost > best + 1 ? signed(row.cost - best) : 'lowest', { heavy }],
+            ],
+          };
+        }),
+        { from: mid },
+      );
     }
-    y = Math.max(left, other) + 30;
-
-    const s = d.sensitivity;
-    if (s && s.rows.length) {
+    function sensitivity() {
+      const s = d.sensitivity;
+      if (!s || !s.rows.length) return;
       const rows = s.rows.slice(0, 6);
       const turns = s.rows.filter(x => Math.max(x.low.stick, x.high.stick) > s.base * 1e-3);
       heading(LEFT, y, 'What could change the answer?');
@@ -279,29 +455,74 @@ const BRIEF = (() => {
           [row.low.cost, PALE],
           [row.high.cost, BLUE],
         ]) {
-          // prettier-ignore
           const w = (reach * Math.abs(v)) / most;
           p.rect(v < 0 ? zero - w : zero, y + 2, Math.max(0.6, w), 8.5, color);
-          p.text(v < 0 ? zero - w - 4 : zero + w + 4, y + 9, signed(v), { size: 8, color: SOFT, align: v < 0 ? 'right' : 'left' }); // prettier-ignore
+          small(v < 0 ? zero - w - 4 : zero + w + 4, y + 9, signed(v), v < 0 ? 'right' : 'left');
         }
         y += 14;
       }
       p.line(zero, y - rows.length * 14, zero, y, SOFT, 0.6);
       p.rect(x0, y + 5, 8, 6, PALE);
-      const w = p.text(x0 + 11, y + 11, `${s.by}% lower`, { size: 8, color: SOFT });
+      const w = small(x0 + 11, y + 11, `${s.by}% lower`);
       p.rect(x0 + 24 + w, y + 5, 8, 6, BLUE);
-      p.text(x0 + 35 + w, y + 11, `${s.by}% higher`, { size: 8, color: SOFT });
-      p.text(right, y + 11, 'change in cost a year', { size: 8, color: SOFT, align: 'right' });
+      small(x0 + 35 + w, y + 11, `${s.by}% higher`);
+      small(right, y + 11, 'change in cost a year', 'right');
       y += 34;
     }
-
-    heading(LEFT, y, 'What this rests on');
-    y += 16;
-    for (const line of d.basis) {
-      if (y > H - 48) break;
-      p.circle(LEFT + 2, y - 3, 1.3, { fill: SOFT });
-      y = p.lines(LEFT + 10, y, wide - 10, line, { size: 9, color: '#2c3138', gap: 1.3 }) + 2;
+    function basis() {
+      heading(LEFT, y, 'What this rests on');
+      y += 16;
+      for (const line of d.basis) {
+        if (y > H - 48) break;
+        p.circle(LEFT + 2, y - 3, 1.3, { fill: SOFT });
+        y = p.lines(LEFT + 10, y, wide - 10, line, { size: 9, color: '#2c3138', gap: 1.3 }) + 2;
+      }
     }
+
+    newPage();
+    if (D) {
+      title(D.title);
+      y = p.lines(LEFT, y + 1, wide, [D.problem ? D.problem + ' ' : '', D.text].filter(Boolean), { size: 10.5, color: '#2c3138' }); // prettier-ignore
+      figures();
+      mapAndFacts(188);
+      if (D.options.length > 1) options();
+      if (D.cash.length) {
+        fits(100);
+        cash(Math.min(150, H - 62 - y));
+      }
+      // nothing to do takes no page of its own
+      const busy = D.steps.some(s => s.moves.length);
+      if (busy) newPage();
+      else fits(80);
+      agenda();
+      if (busy) {
+        limits();
+        change();
+        fits(50 + 18 * D.steps.length);
+        years(
+          'Year by year',
+          pace(d.longTerm),
+          'Changing nothing',
+          D.steps.map(s => ({ ...s, last: money(s.stay) })),
+        );
+      } else y -= 18;
+      p.lines(LEFT, y + 18, wide, D.nothing, { size: 9 });
+      newPage();
+      const bottom = D.wrong.length ? wrong(y) : y;
+      y = Math.max(bottom, knock(D.wrong.length ? mid : LEFT, y)) + 30;
+      futures();
+    } else {
+      inWords();
+      mapAndFacts(214);
+      change();
+      roadmap();
+      newPage();
+      futures();
+      y = Math.max(knock(LEFT, y), points(y)) + 30;
+      sensitivity();
+    }
+    basis();
+    footers();
     return list;
   }
   const total = (list, f) => list.reduce((t, x) => t + f(x), 0);

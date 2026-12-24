@@ -188,6 +188,55 @@ APP.decision = (() => {
     return out;
   }
 
+  // everything the first pages of the brief need, already in words
+  function forBrief(r) {
+    const p = best(r);
+    const { years } = r.options;
+    const [bold, rest] = verdict(r);
+    const wait = waiting(r);
+    const paying = p.value >= 0;
+    return {
+      years,
+      title: bold.replace(/\.$/, ''),
+      problem: trouble(r),
+      text: rest + (p.id === 'stay' || (!paying && aims(r)) ? '' : ` ${percent(p.end.fast)} of demand arrives within ${+S.scenario.goals.fastDays} days, against ${percent(r.rows[0].end.fast)} if nothing changes.`), // prettier-ignore
+      nothing: nothing(r),
+      figures:
+        p.id === 'stay'
+          ? []
+          : [
+              [money(p.invest), 'to invest, once'],
+              ...(paying ? [[pays(p.payback), 'until the money is back']] : []),
+              [money(Math.abs(p.value)), `${paying ? 'worth' : 'more'} over ${years} years`],
+              ...(wait > 1000 ? [[money(wait), 'lost with every month of waiting']] : []),
+            ],
+      options: r.rows.map(x => ({
+        mine: x === p,
+        name: name(x),
+        note: x === p ? 'recommended' : x.id !== 'rent' && x.moves > r.options.pace ? `${x.moves} moves a year` : '',
+        invest: x.invest ? money(x.invest) : '–',
+        pays: x.id === 'stay' ? '–' : pays(x.payback),
+        value: x.id === 'stay' ? '–' : money(x.value, true),
+        cost: money(x.end.cost),
+        fast: percent(x.end.fast),
+      })),
+      hint: renting(r),
+      cash: r.rows
+        .filter(x => x.id !== 'stay')
+        .map(x => ({ name: name(x), values: x.cash, mine: x === p, back: x === p && x.payback })),
+      steps: p.steps.map((s, i) => ({ ...s, stay: r.stay[i].cost })),
+      agenda: next(r),
+      limits: (r.limits || []).filter(l => l.most > l.cost * 1.02),
+      wrong:
+        r.wrong && paying
+          ? [
+              { name: 'As planned', value: p.value, pays: pays(p.payback) },
+              ...r.wrong.map(w => ({ name: WRONG[w.id][0], value: w.value, pays: pays(w.payback) })),
+            ]
+          : [],
+    };
+  }
+
   /* ---------------- on the dashboard ---------------- */
   const TABS = { options: 'Options', stay: 'If nothing changes', wrong: 'If we are wrong', next: 'Next steps' };
   function draw(body) {
@@ -212,7 +261,7 @@ APP.decision = (() => {
     body.innerHTML = `<p class="say">${escape(trouble(r))} <b>${escape(bold)}</b> ${escape(rest)} ${
       wait > 1000
         ? `<b>Every month of waiting costs ${money(wait)}.</b>`
-        : a.state === 'busy'
+        : a.state === 'busy' && p.id !== 'stay'
           ? 'Pricing the wait…'
           : ''
     }</p>
@@ -221,13 +270,12 @@ APP.decision = (() => {
       <div class="facts"><div class="seg small" role="tablist" aria-label="Details">${Object.entries(TABS)
         .map(([k, text]) => `<button role="tab" data-decide="${k}" aria-selected="${tab === k}">${text}</button>`)
         .join('')}</div><div data-part></div></div></div>`;
-    CHARTS.cash(
-      body.querySelector('.stack > .plot'),
-      r.rows
-        .filter(x => x.id !== 'stay')
-        .map(x => ({ id: x.id, name: name(x), values: x.cash, strong: x === p, back: x.payback })),
-      { start: later(0) },
-    );
+    const lines = r.rows
+      .filter(x => x.id !== 'stay')
+      .map(x => ({ id: x.id, name: name(x), values: x.cash, strong: x === p, back: x.payback }));
+    const plot = body.querySelector('.stack > .plot');
+    if (lines.length) CHARTS.cash(plot, lines, { start: later(0) });
+    else plot.innerHTML = '<p class="wait">There is no other network that would be better in any of these years.</p>';
     PART[tab](body.querySelector('[data-part]'), r, a);
     // the map shows the recommended network as soon as it is known
     if (seen !== r.rows[0].plan && p.id !== 'stay') {
@@ -260,12 +308,19 @@ APP.decision = (() => {
       ? `The best network for a single year also has you ${what.join(' and ')}. With the months a move takes and at most ${count(r.options.pace, 'move')} a year, that does not earn its money back within ${r.options.years} years.`
       : '';
   }
+  // contract space in the same places, where that is as good for much less money up front
+  function renting(r) {
+    const p = best(r);
+    const rent = r.rows.find(x => x.id === 'rent');
+    return rent && p.id !== 'stay' && rent.value > p.value * 0.95 && rent.invest < p.invest * 0.6
+      ? `Renting the same places needs ${money(rent.invest)} instead of ${money(p.invest)} and is worth about as much, so it deserves a quote.`
+      : '';
+  }
   const PART = {
     options(el, r) {
       const p = best(r);
       const { years, pace } = r.options;
-      const rent = r.rows.find(x => x.id === 'rent');
-      const cheap = rent && p.id !== 'stay' && rent.value > p.value * 0.95 && rent.invest < p.invest * 0.6;
+      const cheap = renting(r);
       const why = x =>
         x === p ? 'recommended' : x.id !== 'rent' && x.moves > pace ? `${x.moves} moves in one year` : '';
       el.innerHTML = `<table class="pick"><thead><tr><th>Option</th><th class="num">One-off</th><th class="num">Pays back</th><th class="num">Worth over ${years} years</th><th class="num">Cost in year ${years}</th><th class="num">On time</th></tr></thead><tbody>${r.rows
@@ -274,7 +329,7 @@ APP.decision = (() => {
             `<tr${x === p ? ' class="now"' : ''}><td><button class="link" data-option="${x.id}" aria-pressed="${shown === x.id}" title="Show it on the map">${escape(name(x))}</button>${why(x) ? ` <small class="hint">${why(x)}</small>` : ''}</td><td class="num">${x.invest ? money(x.invest) : '–'}</td><td class="num">${x.id === 'stay' ? '–' : pays(x.payback)}</td><td class="num">${x.id === 'stay' ? '–' : money(x.value, true)}</td><td class="num">${money(x.end.cost)}</td><td class="num">${percent(x.end.fast)}</td></tr>`,
         )
         .join('')}</tbody></table>
-        ${cheap ? `<p class="hint">Renting the same places needs ${money(rent.invest)} instead of ${money(p.invest)} and is worth about as much, so it deserves a quote. <button class="btn small" data-allow-rent>Let the plan rent</button></p>` : ''}
+        ${cheap ? `<p class="hint">${escape(cheap)} <button class="btn small" data-allow-rent>Let the plan rent</button></p>` : ''}
         ${leftOut(r) ? `<p class="hint">${escape(leftOut(r))}</p>` : ''}
         <p class="hint">Worth is the saving against changing nothing, less the one-off costs, in today’s money at ${r.options.discount}% a year. Costs rise ${r.options.inflation}% a year. On time: within ${+S.scenario.goals.fastDays} days.</p>`;
     },
@@ -361,5 +416,5 @@ APP.decision = (() => {
     if (shown) put(null);
   });
 
-  return { draw, ask, verdict, trouble, cause, waiting, nothing, next, name, pays, best, WRONG };
+  return { draw, ask, trouble, forBrief, name, best };
 })();

@@ -44,20 +44,63 @@ function brief(goals, more = {}) {
   return { plan, pages: BRIEF.pages(data) };
 }
 
+// nothing broken in the words, and nothing outside the paper
+function sound(pages) {
+  for (const page of pages) {
+    assert.ok(!/NaN|undefined|Infinity|null/.test(words(page)));
+    for (const m of page.marks.filter(m => m.t === 'text')) {
+      assert.ok(m.x >= 0 && m.x + PAPER.width(m.s, m.size, m.heavy) <= page.W, m.s);
+      assert.ok(m.y > 0 && m.y < page.H, m.s);
+      // the last lines are the footer; nothing else comes near it
+      assert.ok(m.y < page.H - 40 || m.y === page.H - 26, m.s);
+    }
+  }
+}
+
 test('the brief names every move and stays on its two pages', () => {
   for (const goals of [{}, { automate: 1, rent: 1 }]) {
     const { plan, pages } = brief(goals);
     assert.equal(pages.length, 2);
     const first = words(pages[0]);
     for (const id of plan.open.filter(id => !plan.sites[id].existing)) assert.ok(first.includes(CHARTS.short(id)), id);
-    for (const page of pages) {
-      assert.ok(!/NaN|undefined|Infinity|null/.test(words(page)));
-      for (const m of page.marks.filter(m => m.t === 'text')) {
-        assert.ok(m.x >= 0 && m.x + PAPER.width(m.s, m.size, m.heavy) <= page.W, m.s);
-        assert.ok(m.y > 0 && m.y < page.H, m.s);
-      }
-    }
+    sound(pages);
   }
+});
+
+test('with a decision to make, it is on the first page and the rest backs it up', () => {
+  const many = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+  const decision = (years, moves) => ({
+    years,
+    title: 'Open Harrisburg now, open Indianapolis and close Chicago in year 2',
+    problem: 'Freight price +20% adds $6.6M a year to the cost of today’s network.',
+    text: 'It takes $3.8M, pays back in 22 months and is worth $8.8M over 5 years in today’s money.',
+    nothing: 'If nothing changes, the network costs $62.7M in year 1 and $75.0M in year 5.',
+    figures: many(4, i => ['$1.2M', 'figure ' + i]),
+    options: many(5, i => ({ name: 'Option ' + i, note: i ? '' : 'recommended', invest: '$1M', pays: '9 months', value: '+$8M', cost: '$60M', fast: '90%', mine: !i })), // prettier-ignore
+    hint: 'Renting the same places deserves a quote.',
+    cash: many(4, i => ({ name: 'Option ' + i, values: many(12 * years + 1, m => (m - 9) * 1e5 * (i + 1)), mine: !i, back: !i && 9 })), // prettier-ignore
+    steps: many(years, i => ({ year: i + 1, moves: i ? [] : [['open', 'DC Harrisburg']], cost: 1e6, run: 5e7, stay: 6e7 })), // prettier-ignore
+    agenda: many(moves, i => ['January 2027', 'Do this first ' + i, 'because it takes the longest']),
+    limits: many(Math.min(8, moves), i => ({ id: 'DC ' + i, cost: 1e6, most: 2e6 })),
+    wrong: many(6, i => ({ name: 'World ' + i, value: 1e6 * (3 - i), pays: '12 months' })),
+  });
+  const { pages } = brief({}, { decision: decision(5, 6) });
+  assert.equal(pages.length, 3);
+  sound(pages);
+  const first = words(pages[0]);
+  for (const s of ['Open Harrisburg now', 'adds $6.6M', 'pays back in 22 months', 'Option 4', 'back after 9 months'])
+    assert.ok(first.includes(s), s);
+  assert.ok(words(pages[2]).includes('Page 3 of 3'));
+  // nothing to do fits on one page, and the second says how sure that is
+  const calm = { ...decision(5, 1), figures: [], options: [], cash: [], limits: [], wrong: [] };
+  calm.steps = calm.steps.map(s => ({ ...s, moves: [] }));
+  const none = brief({}, { decision: calm }).pages;
+  assert.equal(none.length, 2);
+  sound(none);
+  // a long plan takes more pages instead of running off them
+  const long = brief({}, { decision: decision(10, 24) }).pages;
+  assert.ok(long.length > 3);
+  sound(long);
 });
 
 test('the brief leaves out what was not worked out', () => {

@@ -1,5 +1,5 @@
-// The decision brief on screen: runs the analyses it needs, shows the two pages and saves them as a PDF. Also the menu
-// that offers it next to the workbook.
+// The decision brief on screen: runs the analyses it needs, shows the pages and saves them as a PDF. Also the menu that
+// offers it next to the workbook.
 APP.brief = (() => {
   const { $, S, BASEMAP, goals, net, ofType, ready, short, unit } = APP;
   const { escape, number, percent } = CHARTS;
@@ -8,9 +8,10 @@ APP.brief = (() => {
   let pages = null;
 
   /* ---------------- what the plan rests on, in sentences ---------------- */
-  function basis() {
+  function basis(r) {
     const G = { ...MODEL.GOALS, ...goals() };
     const p = S.plan;
+    const o = r && r.options;
     const count = dashboard.count;
     const out = [
       `${count(ofType('C').length, 'customer')}, ${count(ofType('W').length, 'possible site')} and ${count(ofType('S').length, 'source')}, with a demand of ${number(p.demand)} ${unit()} a year.${SAMPLES.list.some(s => s.name === net().name) ? ' This is a sample network with made-up data.' : ''}`,
@@ -49,8 +50,16 @@ APP.brief = (() => {
       out.push(
         `Counted in: ${events.map(e => `${panels.eventName(e).replace(/^./, c => c.toLowerCase())}, ${panels.EVENTS[e.kind].read(e.size)}${MODEL.allYear(e) ? '' : `, ${CHARTS.MONTHS[e.from - 1]} to ${CHARTS.MONTHS[e.to - 1]}`}`).join('; ')}.`,
       );
+    if (r)
+      out.push(
+        `Looking ahead: demand ${o.growth < 0 ? '' : '+'}${o.growth}% and prices ${o.inflation < 0 ? '' : '+'}${o.inflation}% a year, future money discounted at ${o.discount}%. A new site runs after ${count(o.lead, 'month')}${o.overlap ? `, and for ${count(o.overlap, 'month')} old and new are paid side by side` : ''}. A full site rents space next door at ${o.overflow}% more a unit.`,
+        `Freight distances are straight lines times 1.2, not road routes. Each network was priced at its lowest cost; the order of the moves is the best mix of the up to eight moves that matter most${o.pace < 90 ? `, at most ${o.pace} a year` : ''}.`,
+      );
+    else
+      out.push(
+        `Opening and closing costs are spread over ${G.years} years. Freight distances are straight lines times 1.2, not road routes.`,
+      );
     out.push(
-      `Opening and closing costs are spread over ${G.years} years. Freight distances are straight lines times 1.2, not road routes.`,
       p.sharing
         ? 'Which customers share a truck was worked out together with the network, by a search that does not prove that nothing cheaper exists.'
         : p.status === 'optimal'
@@ -62,11 +71,32 @@ APP.brief = (() => {
 
   /* ---------------- the dialog ---------------- */
   // each part, and what still has to be worked out for it
+  const get = (name, job, options) => {
+    const a = APP.ask(name, job, options);
+    return { busy: a.state === 'busy', result: a.state === 'done' ? a.result : null };
+  };
+  // with a today to compare with, the brief is about the recommended option
+  let about = ''; // the network its outages and futures were asked for
   function parts() {
-    const get = (name, job) => {
-      const a = APP.ask(name, job);
-      return { busy: a.state === 'busy', result: a.state === 'done' ? a.result : null };
+    const a = APP.decision.ask();
+    const r = a.state === 'done' ? a.result : null;
+    if (a.state === 'busy') return { decision: { busy: true }, knock: { busy: true }, futures: { busy: true } };
+    if (!r || !r.rows) return plain();
+    const p = APP.decision.best(r);
+    const keep = MODEL.keep(p.plan);
+    const again = about !== JSON.stringify(keep);
+    about = JSON.stringify(keep);
+    const networks = [{ name: p.id === 'stay' ? 'Today' : 'This plan', keep }];
+    if (p.id !== 'stay') networks.push({ name: 'Today', keep: MODEL.keep(S.today), today: true });
+    for (const x of r.rows)
+      if (x.id === 'one' && x !== p) networks.push({ name: APP.decision.name(x), keep: MODEL.keep(x.plan) });
+    return {
+      decision: { result: r },
+      knock: get('briefKnock', { kind: 'knock', plan: p.plan }, { again }),
+      futures: get('briefFutures', { kind: 'futures', networks, options: {} }, { again }),
     };
+  }
+  function plain() {
     const list = {
       points: { busy: !S.points || S.stale, result: S.points },
       knock: { busy: !S.knock, result: S.knock },
@@ -87,14 +117,16 @@ APP.brief = (() => {
     const { length: all } = Object.values(list);
     pages = null;
     if (!left) {
-      const plain = Object.fromEntries(Object.entries(list).map(([k, x]) => [k, x.result]));
+      const { decision: r, ...rest } = Object.fromEntries(Object.entries(list).map(([k, x]) => [k, x.result]));
+      const p = r ? APP.decision.best(r).plan : S.plan;
       pages = BRIEF.pages({
-        ...plain,
+        ...rest,
+        decision: r && APP.decision.forBrief(r),
         name: net().name || 'My network',
         date: new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }),
         a4: !net().nodes.some(n => ['US', 'CA', 'MX'].includes(n.country)),
         unit: unit(),
-        plan: S.plan,
+        plan: p,
         today: S.today && S.today.lanes ? S.today : null,
         net: net(),
         basemap: BASEMAP,
@@ -102,10 +134,10 @@ APP.brief = (() => {
         payback: dashboard.payback(S.plan),
         fastDays: goals().fastDays,
         longTerm: S.scenario.longTerm,
-        basis: basis(),
+        basis: basis(r),
       });
     }
-    box.innerHTML = `<div class="sheet-in"><header><div><h2 class="big">Decision brief</h2><p>${pages ? 'Two pages to send or print, made from the plan on screen.' : 'Working out the years, the futures and the assumptions…'}</p></div>
+    box.innerHTML = `<div class="sheet-in"><header><div><h2 class="big">Decision brief</h2><p>${!pages ? 'Playing the options through the years and 200 futures…' : pages.length > 2 ? 'The first page to decide on, the others to back it up.' : 'Two pages to send or print, made from the plan on screen.'}</p></div>
       <div class="actions"><button class="btn primary" data-brief="save" ${pages ? '' : 'disabled'}>Save as PDF</button><button class="x" data-brief="close" aria-label="Close">×</button></div></header>
       ${pages ? `<div class="papers">${pages.map((p, i) => `<div class="paper" role="img" aria-label="Page ${i + 1} of the brief">${PAPER.svg(p)}</div>`).join('')}</div>` : `<div class="progress"><i style="width:${(100 * (all - left)) / all}%"></i></div>`}</div>`;
   }

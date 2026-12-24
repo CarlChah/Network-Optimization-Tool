@@ -119,6 +119,7 @@ const APP = (() => {
     }
     if (kind === 'curve') return MODEL.curve(scenario);
     if (kind === 'greenfield') return ANALYSIS.greenfield(scenario, options, post);
+    if (kind === 'knock') return ANALYSIS.knockouts(scenario, plan);
     if (kind === 'futures')
       return ANALYSIS.futures(scenario, job.networks, options, (r, n, of) => post({ rows: r, n, of }));
     if (kind === 'sensitivity')
@@ -262,11 +263,12 @@ const APP = (() => {
         S.today = S.months = S.points = S.knock = null;
         S.month = 0;
       }
-      if (r.today) {
+      const known = 'today' in r; // null if nothing runs today
+      if (known) {
         S.today = r.today;
         S.trouble = r.trouble;
       }
-      S.behind = !r.today; // the comparison with today still belongs to the plan before this one
+      S.behind = !known; // the comparison with today still belongs to the plan before this one
       if (r.months) {
         S.months = r.months;
         S.knock = r.knock;
