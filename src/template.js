@@ -282,6 +282,7 @@ const TEMPLATE = (() => {
         ['cost_per_unit', 'number', 1, 'Agreed rate per unit ($)', 41, '', ['rate', 'cost']],
         ['mode', 'text', 0, 'Transport mode', 'truck', 'Any mode', []],
         ['days', 'number', 0, 'Days on this lane', 2, 'From the distance', ['transit days', 'lead time']],
+        ['carrier', 'text', 0, 'Whose rate it is', 'Carrier A', '', ['name', 'company']],
       ],
     },
     sizes: {
@@ -1030,6 +1031,6 @@ const TEMPLATE = (() => {
       },
     };
   }
-  return { TABLES, REQUIRED, COSTS, sheets, blank, csv, decode, identify, read, city, country };
+  return { TABLES, REQUIRED, COSTS, sheets, blank, csv, decode, identify, rows: rowsOf, read, city, country };
 })();
 if (typeof module !== 'undefined') module.exports = TEMPLATE;

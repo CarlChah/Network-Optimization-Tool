@@ -775,19 +775,20 @@ const ANALYSIS = (() => {
       .map(f => ({ ...f, inPlan: plan.open.includes(f.id), gain: closer(f.id) }))
       .sort((a, b) => b.gain - a.gain);
     const rest = [...free.filter(f => f.inPlan), ...free.filter(f => !f.inPlan).slice(0, 6)];
-    // every offer that is in, on its own: what it saves against a plan without any of them, and the most it may ask
+    // the other offers in the same way: against the best plan that leaves only this one out
     if (all.length) {
-      const none = M.solve({ ...scenario, net: { ...scenario.net, offers: [] } });
       out.quotes = [];
-      for (const o of none.lanes ? all.slice(0, 20) : []) {
-        const p = using(o, undefined, []);
-        const most = p.lanes ? limit(o, none.steered, quick, null, [], []) : null;
+      for (const o of all.slice(0, 20)) {
         const s = plan.sites[o.site];
+        const inPlan = !!s && s.open && s.size === M.offerName(all, o);
+        const base = inPlan ? M.solve({ ...scenario, net: { ...scenario.net, offers: others(o) } }) : plan;
+        const p = using(o);
+        const most = p.lanes && base.lanes ? limit(o, base.steered, quick) : null;
         out.quotes.push({
           ...o,
-          saves: p.lanes ? none.steered - p.steered : null,
+          saves: p.lanes && base.lanes ? base.steered - p.steered : null,
           most: most ? most.price : 0,
-          inPlan: !!s && s.open && s.size === M.offerName(all, o),
+          inPlan,
         });
         if (each) each({ ...out, quotes: [...out.quotes], n: 0, of: 1 });
       }

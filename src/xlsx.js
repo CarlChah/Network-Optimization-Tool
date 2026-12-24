@@ -251,6 +251,10 @@ const XLSX_MIN = (() => {
     factor: [0, 0, 0, 167],
     ratio: [3, 0, 0, 168],
     inputPct: [5, 3, 2, 9],
+    input: [5, 3, 2, 0],
+    inputMoney: [5, 3, 2, 4],
+    count: [0, 0, 0, 3],
+    cents: [0, 0, 0, 168],
     wrap: [0, 0, 0, 0, 'wrap'],
   };
   const styleOf = Object.fromEntries(Object.keys(LOOKS).map((k, i) => [k, i + 6]));

@@ -18,6 +18,7 @@ const PAGE = [
     'template.js',
     'shipments.js',
     'books.js',
+    'quotes.js',
     'case.js',
     'slides.js',
     'study.js',

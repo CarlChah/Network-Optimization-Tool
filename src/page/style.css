@@ -1093,10 +1093,10 @@ td.least {
   display: none;
 }
 .offer input[type='number'] {
-  width: 86px;
+  width: 76px;
 }
 .offer input[type='text'] {
-  width: 112px;
+  width: 100px;
 }
 .offer .step {
   display: inline-flex;

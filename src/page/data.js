@@ -120,12 +120,13 @@ APP.data = (() => {
   function report() {
     if (!result) return '';
     const { report: R, net: n } = result;
-    const names = Object.keys(given);
+    const names = Object.keys(given).filter(x => !result.quotes || ['offers', 'rates'].includes(x));
     const read = [
       ...(ship ? [`shipments (${number(ship.table.rows.length)} rows)`] : []),
-      ...names.map(x => `${escape(x)} (${given[x].rows.length} rows)`),
+      ...names.map(x => `${escape(x)} (${APP.dashboard.count(given[x].rows.length, 'row')})`),
     ];
     const seen = read.length ? `Read: ${read.join(', ')}.` : '';
+    if (result.quotes && R.ok) return quoted(result.quotes, seen);
     const adjusted =
       R.warnings.length || R.notes.length
         ? `<details><summary>${R.warnings.length + R.notes.length === 1 ? 'One thing' : R.warnings.length + R.notes.length + ' things'} adjusted</summary>${issues([...R.warnings, ...R.notes.map(text => ({ text }))], 'issues soft')}</details>`
@@ -154,6 +155,60 @@ APP.data = (() => {
         </div></div>${questions()}${books()}<div class="knobs"><label>One unit is a <input type="text" data-unit value="${escape(unit)}" maxlength="20" aria-label="Unit"></label><label>Units on a full truck <input type="number" data-per min="1" step="1" value="${perVehicle}"></label></div>
         ${filled.length ? `<h4>Assumed for you</h4><ul class="issues soft">${filled.map(d => `<li>${escape(d)}</li>`).join('')}</ul><p class="hint">Everything can be changed in the tables later.</p>` : ''}${columns()}${adjusted}
       <div class="actions go"><span class="hint">${seen}</span><button class="btn" data-again>Start over</button><button class="btn primary large" data-use>Show me the answer</button></div></div>`;
+  }
+  // quotes that came back for the network on screen
+  function quoted({ report: R, offers, rates }, seen) {
+    const by = [...new Set([...offers.map(o => o.name), ...rates.map(r => r.carrier)].filter(Boolean))];
+    const count = APP.dashboard.count;
+    const what = [
+      offers.length && count(offers.length, 'warehouse offer'),
+      rates.length && count(rates.length, 'freight rate'),
+    ].filter(Boolean);
+    return `<div class="outcome good"><h3>${what.join(' and ')} for ${escape(net().name || 'the network on screen')}</h3>
+      <p>${by.length ? `From ${escape(APP.list(by))}. ` : ''}${offers.length ? 'The plan takes an offer only where it is better than your own building and the other offers. ' : ''}${rates.length ? 'On every lane the cheapest rate counts.' : ''}</p>
+      ${R.warnings.length ? issues(R.warnings, 'issues soft') : ''}
+      <div class="actions go"><span class="hint">${seen}</span><button class="btn" data-again>Start over</button><button class="btn primary large" data-add>Add them and compare</button></div></div>`;
+  }
+  function addQuotes({ offers, rates }) {
+    box.close();
+    const n = QUOTES.add(net(), { offers, rates });
+    const what = [
+      offers.length && APP.dashboard.count(offers.length, 'offer'),
+      rates.length && APP.dashboard.count(rates.length, 'freight rate'),
+    ].filter(Boolean);
+    APP.change(
+      `Added ${what.join(' and ')}`,
+      s => {
+        if (n.offers.length) s.net.offers = n.offers;
+        if (n.rates.length) s.net.rates = n.rates;
+      },
+      { panels: true },
+    );
+    if (offers.length) APP.offer.show(offers[0]);
+  }
+  // the workbook that asks for them: for the new sites of the plan, those that run on a contract, and one more place
+  function askForQuotes(extra) {
+    if (!ready()) return;
+    const p = S.plan;
+    const wanted = Object.keys(p.sites).filter(id => p.sites[id].open && (!p.sites[id].existing || p.sites[id].way === 'contract' || id === extra)); // prettier-ignore
+    const where = id => {
+      const n = APP.node(id);
+      const c = PLACES.near(n.lat, n.lon);
+      return c ? `around ${c.name}${c.state ? `, ${c.state}` : ''}` : '';
+    };
+    workbook(
+      'request-for-quotes.xlsx',
+      QUOTES.sheets({
+        net: net(),
+        plan: p,
+        goals: goals(),
+        months: S.months,
+        sites: wanted,
+        unit: APP.unit(),
+        lead: S.scenario.longTerm.lead,
+        where,
+      }),
+    );
   }
   function render() {
     box.innerHTML = `<div class="sheet-in">
@@ -210,6 +265,11 @@ APP.data = (() => {
   function understand(name, { stay = false } = {}) {
     called = name;
     let tables = given;
+    if (!ship && net().nodes.length && QUOTES.only(given)) {
+      result = { quotes: QUOTES.read(given, net()) };
+      result.report = result.quotes.report;
+      return show(stay);
+    }
     if (ship) {
       const made = (ship.made = SHIPMENTS.read(ship.table, ship.options));
       if (!made.tables) {
@@ -276,8 +336,8 @@ APP.data = (() => {
         if (/xlsx/i.test(ext)) {
           name = base;
           const sheets = await XLSX_MIN.read(await file.arrayBuffer());
-          for (const [k, v] of Object.entries(sheets)) keepTable(k, v);
-        } else keepTable(base, TEMPLATE.csv(TEMPLATE.decode(await file.arrayBuffer())));
+          for (const [k, v] of Object.entries(sheets)) keepTable(k, v, base);
+        } else keepTable(base, TEMPLATE.csv(TEMPLATE.decode(await file.arrayBuffer())), base);
       } catch (err) {
         CHECK.unreadable(R, file.name, err);
       }
@@ -289,15 +349,33 @@ APP.data = (() => {
     understand(name);
   }
   // a table that arrives again replaces the earlier one of the same kind
-  function keepTable(name, table) {
+  function keepTable(name, table, file = '') {
     if (!table || !table.headers || !table.headers.some(h => String(h ?? '').trim())) return;
-    if (SHIPMENTS.looks(table.headers)) {
+    let is = TEMPLATE.identify(name, table.headers);
+    // “origin, destination, rate” may be a duty between countries, or a carrier's rate between places on the map
+    if (is === 'duties' && table.rows.some(r => APP.node(r[table.headers[0]]))) is = 'rates';
+    if (is === 'offers' || is === 'rates') table = signed(table, is, file);
+    else if (SHIPMENTS.looks(table.headers)) {
       ship = { table, options: {} };
       bills = {};
       return;
     }
-    const is = TEMPLATE.identify(name, table.headers);
-    given[is && !/^read ?me$/i.test(name.trim()) ? is : name] = table;
+    const kind = is && !/^(read ?me|space)$/i.test(name.trim()) ? is : name;
+    // quotes add up: every provider sends a file of its own
+    const before = given[kind];
+    if (before && (is === 'offers' || is === 'rates') && !given.customers)
+      table = { headers: [...new Set([...before.headers, ...table.headers])], rows: [...before.rows, ...table.rows] };
+    given[kind] = table;
+  }
+  // a quote without a name on it goes by the name of its file
+  function signed(table, kind, file) {
+    const names = { offers: ['provider', 'name', 'bidder', 'company'], rates: ['carrier', 'name', 'company'] }[kind];
+    const by = table.headers.find(h => names.includes(CHECK.norm(h))) || names[0];
+    if (!file || /quotes|offers|rates|network/i.test(file)) return table;
+    return {
+      headers: [...new Set([...table.headers, by])],
+      rows: table.rows.map(r => (CHECK.blank(r[by]) ? { ...r, [by]: file } : r)),
+    };
   }
   function openStudy(text) {
     let study = null;
@@ -369,6 +447,7 @@ APP.data = (() => {
       startOver();
       render();
     }
+    if (b.dataset.add != null && result && result.quotes) addQuotes(result.quotes);
     if (b.dataset.use != null && result && result.net) {
       box.close();
       const chosen = APP.panels.goalsOf(settings.goals || {}, result.net);
@@ -614,5 +693,5 @@ APP.data = (() => {
       },
     ]);
   }
-  return { open, save, workbook, exportPlan, asks, again };
+  return { open, save, workbook, exportPlan, askForQuotes, asks, again };
 })();

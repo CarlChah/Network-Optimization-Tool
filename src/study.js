@@ -32,7 +32,7 @@ const STUDY = (() => {
     sources: ['id', 'fixed_cost min_share'],
     current: ['customer site', ''],
     duties: ['from_country to_country product', 'rate fee'],
-    rates: ['from to mode', 'cost_per_unit days'],
+    rates: ['from to mode carrier', 'cost_per_unit days'],
     sizes: ['site size', 'capacity fixed_cost open_cost handling_cost'],
     offers: ['site name', 'price fee once capacity'],
   };

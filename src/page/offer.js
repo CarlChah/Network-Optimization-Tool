@@ -126,7 +126,7 @@ APP.offer = (() => {
     el.innerHTML = `<p class="say">${words(r)}</p>
       <div class="finding right"><div class="plot stack"><h3>What it saves a year, by its price</h3><div class="plot"></div></div>
       <div class="facts"><table><thead><tr><th>The best network</th><th class="num">Cost a year</th><th class="num">Sites</th><th class="num">Through ${escape(short(r.asked.site))}</th><th class="num">Within ${count(G.fastDays, 'day')}</th></tr></thead><tbody>${row('with this offer', r.used, true)}${row('without it', r.without)}${own ? row(`with your own building in ${escape(short(r.asked.site))}`, r.own) : ''}</tbody></table>
-      ${r.used ? `<div class="knobs"><button class="btn small${r.saves > 0 && !mine ? ' primary' : ''}" data-take="${mine ? 0 : 1}">${mine ? 'Remove this offer' : 'Let the plan use it'}</button></div>` : ''}
+      ${r.used ? `<div class="knobs"><button class="btn small${r.saves > 0 && !mine ? ' primary' : ''}" data-take="${mine ? 0 : 1}">${mine ? 'Remove this offer' : 'Let the plan use it'}</button><button class="btn small" data-quotes title="An Excel file with the volumes, for warehouse providers and carriers to fill in. Drop their answers on this page to compare them">Ask others for a quote</button></div>` : ''}
       ${
         r.quotes && r.quotes.length
           ? `<table class="limits"><thead><tr><th>The offers you have</th><th class="num">Asks, a unit</th><th class="num">Saves, a year</th><th class="num">At most, a unit</th></tr></thead><tbody>${r.quotes
@@ -147,7 +147,7 @@ APP.offer = (() => {
               .join('')}</tbody></table>`
           : ''
       }
-      <p class="hint">${a.state === 'busy' && r.n ? `Pricing the other places, ${percent(r.n / r.of)}. ` : ''}Costs of a full year; what it takes to start is spread over ${G.years} years. ${r.quotes && r.quotes.length ? 'Each offer is compared with the best plan without any of them. ' : ''}Elsewhere: all in, by the unit alone, for at least a quarter of the site’s volume.</p></div></div>`;
+      <p class="hint">${a.state === 'busy' && r.n ? `Pricing the other places, ${percent(r.n / r.of)}. ` : ''}Costs of a full year; what it takes to start is spread over ${G.years} years. ${r.quotes && r.quotes.length ? 'Each offer is compared with the best plan without it. ' : ''}Elsewhere: all in, by the unit alone, for at least a quarter of the site’s volume.</p></div></div>`;
     if (r.points.length > 1)
       CHARTS.offer(el.querySelector('.plot .plot'), r.points, {
         asked: r.asked.price,
@@ -188,6 +188,7 @@ APP.offer = (() => {
       asked = { name: '', ...net().offers[+q.dataset.quote] };
       return APP.dashboard.render();
     }
+    if (e.target.closest('[data-quotes]')) return APP.data.askForQuotes(asked.site);
     const b = e.target.closest('[data-take]');
     if (!b || !asked) return;
     const on = +b.dataset.take;
@@ -198,5 +199,10 @@ APP.offer = (() => {
       { panels: true },
     );
   });
-  return { draw };
+  // the question, about this offer
+  function show(o) {
+    asked = { name: '', ...o };
+    APP.questions.ask('offer');
+  }
+  return { draw, show };
 })();

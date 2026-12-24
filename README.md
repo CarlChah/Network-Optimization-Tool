@@ -34,6 +34,8 @@ The decision is large, hard to undo, and usually waits for a study. This tool gi
 
 The plan itself is also available as a workbook, down to every lane.
 
+**5. Get real prices.** **Request for quotes** writes an Excel file with what warehouse providers and carriers need to know: volumes, stock, trucks and deliveries for each new site, and every lane with its yearly loads. They fill in the yellow cells. Drop their answers on the page, and the plan is worked out again with real prices: which offers to take, the most each one may ask, and the cheapest carrier on every lane.
+
 ![The first page of the decision brief, and two of the slides](docs/brief.jpg)
 
 New to it? Press **Show me around**. Nine short stops let you try each part on a sample network, and put everything back afterwards.
@@ -136,6 +138,7 @@ npm test         # Node 20 or newer, no packages to install
 | `src/simulate.js` | The day-by-day run |
 | `src/shipments.js`, `src/books.js` | A shipment file turned into a network, and the check against last year's bills |
 | `src/case.js` | The business case as a workbook with formulas |
+| `src/quotes.js` | The request for quotes, and reading the answers |
 | `src/template.js`, `src/validate.js`, `src/xlsx.js` | Your own data in tables: columns, checks, Excel and CSV |
 | `src/study.js` | Opening a saved study: rebuilt field by field, so a file from someone else can only bring text and numbers |
 | `src/map.js`, `src/charts.js` | The map and the charts |

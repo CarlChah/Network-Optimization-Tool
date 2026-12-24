@@ -196,6 +196,7 @@ APP.brief = (() => {
     toggle(false);
     if (b.dataset.export === 'brief') open();
     else if (b.dataset.export === 'case') APP.decision.excel();
+    else if (b.dataset.export === 'quotes') APP.data.askForQuotes();
     else APP.data.exportPlan();
   });
   document.addEventListener('pointerdown', e => !e.target.closest('.export') && toggle(false));
