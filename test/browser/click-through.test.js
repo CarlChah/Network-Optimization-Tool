@@ -197,6 +197,19 @@ test('a button that is redrawn while it is held down still counts as pressed, on
     await page.waitForSelector(`#dockBody [data-option="${id}"][aria-pressed=true]`);
   }));
 
+test('the examples for typing name places of the network on screen, and work', () =>
+  visit(DESK, async page => {
+    await start(page, 'look', 'europe');
+    const example = /: (close .+?), demand/.exec(await page.getAttribute('#command', 'placeholder'))[1];
+    const id = await page.evaluate(() => APP.S.scenario.net.facilities.find(f => +f.existing).id);
+    await page.fill('#command', 'no such thing');
+    assert.match(await page.innerText('#commandList'), new RegExp(`Try “${example}”, “demand \\+20% in `));
+    await page.fill('#command', example);
+    await page.press('#command', 'Enter');
+    await solved(page);
+    assert.equal(await page.evaluate(x => APP.modeOf(x), id), 'closed');
+  }));
+
 test('a new tariff shows what paying, switching and moving cost, also as an example', () =>
   visit(DESK, async page => {
     await start(page, 'tariffs', 'europe');

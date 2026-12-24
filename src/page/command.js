@@ -26,6 +26,20 @@
       all.find(n => n.full.includes(w));
     return hit ? hit.id : null;
   }
+  // the examples name places of the network on screen: a site that runs today, and the largest customer
+  function examples() {
+    const { facilities, demand } = net();
+    const site = facilities.find(f => +f.existing) || facilities[0];
+    const most = demand.reduce((a, b) => (a && a.qty >= b.qty ? a : b), null);
+    return {
+      close: site ? `close ${short(site.id)}` : '',
+      grow: `demand +20%${most ? ` in ${short(most.customer)}` : ''}`,
+    };
+  }
+  const invite = () => {
+    const tries = [examples().close, 'demand +20%', 'at most 4 sites'].filter(Boolean);
+    input.placeholder = `Type a change or a question: ${tries.join(', ')}`;
+  };
   const percentOf = s => {
     const m = /([+-]?)\s*(\d+(?:\.\d+)?)\s*%?/.exec(s);
     return m ? (m[1] === '-' ? -1 : 1) * +m[2] : null;
@@ -245,16 +259,19 @@
   function suggest() {
     options = understand(input.value);
     if (!input.value.trim())
-      options = ['demand +20%', 'at most 4 sites', '90% within 2 days', 'tariff 25%'].map(t => ({
-        text: t,
-        fill: true,
-      }));
+      options = [examples().close, 'demand +20%', 'at most 4 sites', '90% within 2 days', 'tariff 25%']
+        .filter(Boolean)
+        .map(t => ({
+          text: t,
+          fill: true,
+        }));
     at = 0;
     render();
   }
   function render() {
     list.hidden = !options.length && !input.value.trim();
     input.setAttribute('aria-expanded', !list.hidden);
+    const { close, grow } = examples();
     list.innerHTML = options.length
       ? options
           .map(
@@ -262,7 +279,7 @@
               `<li role="option" data-at="${i}" aria-selected="${i === at}">${o.fill ? '<i>Try</i> ' : ''}${escape(o.text)}${o.extra ? `<span>${escape(o.extra)}</span>` : ''}</li>`,
           )
           .join('')
-      : '<li class="none">Try “close Chicago”, “demand +20% in Texas” or a question such as “new sites”</li>';
+      : `<li class="none">Try ${close ? `“${escape(close)}”, ` : ''}“${escape(grow)}” or a question such as “new sites”</li>`;
   }
   function run(o) {
     if (!o) return;
@@ -296,6 +313,8 @@
   /* ---------------- keys and the last buttons ---------------- */
   $('#undo').addEventListener('click', APP.undo);
   $('#redo').addEventListener('click', APP.redo);
+  for (const event of ['scenario', 'load']) APP.on(event, invite);
+  invite();
   APP.on('scenario', () => {
     $('#undo').disabled = !S.past.length;
     $('#redo').disabled = !S.future.length;
