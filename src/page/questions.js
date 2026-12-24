@@ -44,7 +44,7 @@ APP.questions = (() => {
   }
   function askQuestion(id) {
     if (!ready() && id !== 'where') return;
-    if (APP.live.on() && id !== 'daily') APP.live.stop();
+    if (id !== 'daily') APP.live.stop();
     place.map.ghosts([]);
     showRounds(null);
     showYear(0);

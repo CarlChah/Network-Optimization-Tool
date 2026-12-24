@@ -103,6 +103,8 @@ const APP = (() => {
       ? DISTANCE.of(net())
       : DISTANCE.speak(/^en-(US|GB)$/i.test(navigator.language) ? 'miles' : 'km');
   const ready = () => !!(S.plan && S.plan.lanes);
+  // whether the plan on screen is one for the network on screen, and not for the one before the last change
+  const current = () => ready() && planned === version;
   // the plan on screen: the year, or one month of it
   const shown = () => (S.month && S.months ? S.months[S.month - 1] : ready() ? S.plan : null);
   const reference = () => {
@@ -255,6 +257,7 @@ const APP = (() => {
   const curves = channel();
   let version = 0;
   let arrived = 0;
+  let planned = 0; // the version that S.plan was made for
   let before = null; // the plan before the one on screen
   let loaded = 0; // answers to questions about an earlier network do not count
   let curveTimer = 0;
@@ -274,6 +277,7 @@ const APP = (() => {
       if (!S.plan || !S.plan.draft) before = ready() ? S.plan : null;
       if (mine > arrived || !S.plan) {
         S.plan = r.draft ? { ...plan, draft: true } : plan;
+        planned = mine;
         S.told = tell(S.anchor || before, S.plan);
         if (!quick && !r.draft) S.anchor = null;
       }
@@ -504,6 +508,7 @@ const APP = (() => {
     far,
     speak,
     ready,
+    current,
     shown,
     reference,
     solve,

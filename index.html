@@ -15167,6 +15167,8 @@ const APP = (() => {
       ? DISTANCE.of(net())
       : DISTANCE.speak(/^en-(US|GB)$/i.test(navigator.language) ? 'miles' : 'km');
   const ready = () => !!(S.plan && S.plan.lanes);
+  // whether the plan on screen is one for the network on screen, and not for the one before the last change
+  const current = () => ready() && planned === version;
   // the plan on screen: the year, or one month of it
   const shown = () => (S.month && S.months ? S.months[S.month - 1] : ready() ? S.plan : null);
   const reference = () => {
@@ -15319,6 +15321,7 @@ const APP = (() => {
   const curves = channel();
   let version = 0;
   let arrived = 0;
+  let planned = 0; // the version that S.plan was made for
   let before = null; // the plan before the one on screen
   let loaded = 0; // answers to questions about an earlier network do not count
   let curveTimer = 0;
@@ -15338,6 +15341,7 @@ const APP = (() => {
       if (!S.plan || !S.plan.draft) before = ready() ? S.plan : null;
       if (mine > arrived || !S.plan) {
         S.plan = r.draft ? { ...plan, draft: true } : plan;
+        planned = mine;
         S.told = tell(S.anchor || before, S.plan);
         if (!quick && !r.draft) S.anchor = null;
       }
@@ -15568,6 +15572,7 @@ const APP = (() => {
     far,
     speak,
     ready,
+    current,
     shown,
     reference,
     solve,
@@ -19110,7 +19115,7 @@ APP.questions = (() => {
   }
   function askQuestion(id) {
     if (!ready() && id !== 'where') return;
-    if (APP.live.on() && id !== 'daily') APP.live.stop();
+    if (id !== 'daily') APP.live.stop();
     place.map.ghosts([]);
     showRounds(null);
     showYear(0);
@@ -19853,11 +19858,13 @@ APP.live = (() => {
     broken: new Map(),
     again: null,
     seed: 1,
+    due: false, // asked for while the plan is being worked out
   };
   const on = () => !!L.run;
 
   function begin() {
-    if (!ready()) return;
+    L.due = !APP.current();
+    if (L.due) return;
     if (S.month) APP.dashboard.setMonth(0);
     L.run = SIMULATE.create(S.scenario, S.plan, { seed: L.seed });
     L.time = 0;
@@ -19874,6 +19881,7 @@ APP.live = (() => {
     play(true);
   }
   function stop() {
+    L.due = false;
     if (!on()) return;
     play(false);
     L.run = null;
@@ -20134,8 +20142,11 @@ APP.live = (() => {
   APP.on('load', stop);
   // a change to the plan while it runs starts the year again with the new plan
   APP.on('plan', ({ complete }) => {
+    if (L.due && APP.current()) return begin();
+    if (!ready()) L.due = false;
     if (!on() || !complete) return;
     if (!ready()) return APP.dashboard.show('strategy');
+    if (!APP.current()) return; // a newer one is on its way
     const { playing, time } = L;
     begin();
     while (L.run.day < time && L.run.step());

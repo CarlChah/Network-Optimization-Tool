@@ -17,11 +17,13 @@ APP.live = (() => {
     broken: new Map(),
     again: null,
     seed: 1,
+    due: false, // asked for while the plan is being worked out
   };
   const on = () => !!L.run;
 
   function begin() {
-    if (!ready()) return;
+    L.due = !APP.current();
+    if (L.due) return;
     if (S.month) APP.dashboard.setMonth(0);
     L.run = SIMULATE.create(S.scenario, S.plan, { seed: L.seed });
     L.time = 0;
@@ -38,6 +40,7 @@ APP.live = (() => {
     play(true);
   }
   function stop() {
+    L.due = false;
     if (!on()) return;
     play(false);
     L.run = null;
@@ -298,8 +301,11 @@ APP.live = (() => {
   APP.on('load', stop);
   // a change to the plan while it runs starts the year again with the new plan
   APP.on('plan', ({ complete }) => {
+    if (L.due && APP.current()) return begin();
+    if (!ready()) L.due = false;
     if (!on() || !complete) return;
     if (!ready()) return APP.dashboard.show('strategy');
+    if (!APP.current()) return; // a newer one is on its way
     const { playing, time } = L;
     begin();
     while (L.run.day < time && L.run.step());
