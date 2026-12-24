@@ -115,6 +115,8 @@
       out.push({ text: 'Is it worth doing?', run: () => APP.questions.ask('decide') });
     if (/\b(quick|right away|now|without moving|easy|low.hanging)\b/.test(s))
       out.push({ text: 'What can we win right away?', run: () => APP.questions.ask('inplace') });
+    if (/^(present|presentation|show it|tell|story|play the decision)\b/.test(s))
+      out.push({ text: 'Present the decision', run: () => APP.present.open() });
     if (/\b(offers?|quotes?|rfq|bids?|3pl|outsourc\w*|provider)\b/.test(s))
       out.push({ text: 'Is this offer any good?', run: () => APP.questions.ask('offer') });
     if (/\b(hold|holds|newer|update|updated|latest|next year|still|look again|changed)\b/.test(s)) {

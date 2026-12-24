@@ -197,6 +197,7 @@ APP.brief = (() => {
     if (!b) return;
     toggle(false);
     if (b.dataset.export === 'brief') open();
+    else if (b.dataset.export === 'present') APP.present.open();
     else if (b.dataset.export === 'case') APP.decision.excel();
     else if (b.dataset.export === 'quotes') APP.data.askForQuotes();
     else APP.data.exportPlan();

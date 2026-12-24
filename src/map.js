@@ -217,6 +217,7 @@ const NetworkMap = (() => {
       blocked: [],
       rounds: [], // trucks that visit several customers: { site, stops, on }
       ghosts: [], // suggested sites that are not part of the network yet
+      pulse: [], // sites that call for attention
       paint: null, // { of: node id -> 0..4, colors } colors customers by a value; without colors, light is high
       live: null, // { trucks, time, sites } while the live run is on
       selected: null,
@@ -254,6 +255,32 @@ const NetworkMap = (() => {
       M.fitted = everything ? 'all' : 'most'; // until the user moves the map, it keeps showing this
       beyond(nodes.length - most.length);
       draw();
+    }
+    // glide to some of the nodes, or back to all of them
+    let gliding = 0;
+    function move(nodes, ms = 900) {
+      cancelAnimationFrame(gliding);
+      const start = { ...M.view };
+      if (nodes && nodes.length) {
+        M.fitted = '';
+        beyond(0);
+      } else fit();
+      const goal = nodes && nodes.length ? viewOf(nodes, W, H, [Math.min(120, W * 0.1), 60, 50]) : M.view;
+      goal.scale = Math.min(goal.scale, 30);
+      if (!ms) {
+        M.view = goal;
+        return draw();
+      }
+      const began = performance.now();
+      const tick = now => {
+        const t = Math.min(1, Math.max(0, (now - began) / ms));
+        const e = t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2;
+        const mix = (a, b) => a + (b - a) * e;
+        M.view = { lon: mix(start.lon, goal.lon), y: mix(start.y, goal.y), scale: start.scale * (goal.scale / start.scale) ** e }; // prettier-ignore
+        draw();
+        if (t < 1) gliding = requestAnimationFrame(tick);
+      };
+      tick(began);
     }
     function beyond(count) {
       if (count === M.beyond) return;
@@ -492,6 +519,16 @@ const NetworkMap = (() => {
           g.strokeStyle = open ? DASH.out : COLORS.in;
           g.lineWidth = 2.5;
           g.globalAlpha = open ? 1 - on : on;
+          g.stroke();
+          g.globalAlpha = 1;
+        }
+        if (M.pulse.includes(n.id)) {
+          const t = M.motion ? (last / 1600) % 1 : 0.3;
+          g.beginPath();
+          g.arc(x, y, r + 7 + 24 * t, 0, 7);
+          g.strokeStyle = open ? DASH.out : COLORS.in;
+          g.lineWidth = 2;
+          g.globalAlpha = 0.9 * (1 - t);
           g.stroke();
           g.globalAlpha = 1;
         }
@@ -812,6 +849,7 @@ const NetworkMap = (() => {
       setNodes,
       setPlan,
       fit,
+      move,
       zoom,
       draw,
       select(id) {
@@ -837,6 +875,10 @@ const NetworkMap = (() => {
       },
       paint(p) {
         M.paint = p;
+        draw();
+      },
+      pulse(ids) {
+        M.pulse = ids || [];
         draw();
       },
       live(state) {

@@ -353,7 +353,7 @@ APP.decision = (() => {
           ? 'Pricing the wait…'
           : ''
     }</p>
-      <div class="knobs">${choice('growth', 'Demand grows', [-5, 0, 3, 5, 10, 15, 20, 30], v => `${v}% a year`)}${choice('lead', 'A new site runs after', [1, 3, 6, 9, 12], v => count(v, 'month'))}${choice('pace', 'Most moves a year', [1, 2, 3, 4, 99], v => (v > 6 ? 'no limit' : v))}${choice('years', 'Look ahead', [3, 5, 7, 10], v => `${v} years`)}<span class="pair"><button class="btn small" data-memo>Put it in a brief</button>${p.id === 'stay' ? '' : '<button class="btn small" data-finance title="Year by year in Excel, with live formulas">For finance</button>'}</span></div>
+      <div class="knobs">${choice('growth', 'Demand grows', [-5, 0, 3, 5, 10, 15, 20, 30], v => `${v}% a year`)}${choice('lead', 'A new site runs after', [1, 3, 6, 9, 12], v => count(v, 'month'))}${choice('pace', 'Most moves a year', [1, 2, 3, 4, 99], v => (v > 6 ? 'no limit' : v))}${choice('years', 'Look ahead', [3, 5, 7, 10], v => `${v} years`)}<span class="pair"><button class="btn small" data-present title="A short show of this decision on the full screen: today, each step, the money and the risk">▶ Present it</button><button class="btn small" data-memo>Put it in a brief</button>${p.id === 'stay' ? '' : '<button class="btn small" data-finance title="Year by year in Excel, with live formulas">For finance</button>'}</span></div>
       <div class="finding right"><div class="plot stack"><h3>Money in and out against changing nothing, added up</h3><div class="plot"></div></div>
       <div class="facts"><div class="seg small" role="tablist" aria-label="Details">${Object.entries(TABS)
         .map(([k, text]) => `<button role="tab" data-decide="${k}" aria-selected="${tab === k}">${text}</button>`)
@@ -551,6 +551,7 @@ APP.decision = (() => {
       APP.dashboard.render();
     }
     if (b.dataset.memo !== undefined) APP.brief.open();
+    if (b.dataset.present !== undefined) return APP.present.open();
     if (b.dataset.finance !== undefined) excel();
     if (b.dataset.paint !== undefined) {
       const by = $('#paint');
@@ -581,5 +582,22 @@ APP.decision = (() => {
   }
   APP.on('leave', leave);
 
-  return { draw, ask, trouble, goods, forBrief, name, best, headline, leave, excel };
+  return {
+    draw,
+    ask,
+    trouble,
+    goods,
+    forBrief,
+    name,
+    best,
+    verdict,
+    verbs,
+    next,
+    month,
+    later,
+    WRONG,
+    headline,
+    leave,
+    excel,
+  };
 })();

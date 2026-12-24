@@ -1275,6 +1275,157 @@ table + .hint {
   color: var(--ink);
 }
 
+/* ---------------- the decision as a show ---------------- */
+.is-telling .top,
+.is-telling .side,
+.is-telling .dock,
+.is-telling .answer,
+.is-telling .map-tools,
+.is-telling .map-view,
+.is-telling .map-live,
+.is-telling .looking,
+.is-telling .legend,
+.is-telling .inspector,
+.is-telling .map-hint {
+  display: none;
+}
+.is-telling .app {
+  grid-template-columns: minmax(0, 1fr);
+}
+.tale {
+  flex: none;
+  position: relative;
+  height: max(270px, 35vh);
+  padding: 22px 40px 16px;
+  background: var(--panel);
+  border-top: 1px solid var(--line-2);
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 10px 48px;
+  outline: none;
+}
+.tale[hidden] {
+  display: none;
+}
+.tale-bar {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  gap: 4px;
+  padding: 8px 40px 0;
+}
+.tale-bar i {
+  position: relative;
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--line-2);
+  overflow: hidden;
+}
+.tale-bar i::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--blue);
+  transform-origin: left;
+  transform: scaleX(0);
+}
+.tale-bar .past::after {
+  transform: none;
+}
+.tale-bar .now::after {
+  animation: fill var(--wait) linear forwards;
+}
+@keyframes fill {
+  to {
+    transform: none;
+  }
+}
+.tale-text {
+  align-self: center;
+  overflow: auto;
+  max-height: 100%;
+}
+.tale .eyebrow {
+  color: var(--muted);
+  font-size: 15px;
+}
+.tale h2 {
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: clamp(28px, min(3.4vw, 5.4vh), 54px);
+  line-height: 1.06;
+  margin: 4px 0 10px;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--ink);
+  text-wrap: balance;
+}
+.tale-text p:last-child {
+  font-size: clamp(15px, 1.25vw, 20px);
+  color: var(--ink-2);
+  max-width: 62ch;
+}
+.tale-side {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.tale-side .plot {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.tale .bar-row {
+  grid-template-columns: 11.5em minmax(40px, 1fr) 5em;
+  font-size: clamp(13px, 1vw, 17px);
+}
+.tale dl {
+  display: flex;
+  gap: 14px 36px;
+  flex-wrap: wrap;
+}
+.tale dl > div {
+  max-width: 17em;
+}
+.tale dt {
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: clamp(30px, min(3.3vw, 6.4vh), 60px);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.tale .out dt {
+  color: var(--bad);
+}
+.tale dd {
+  margin-top: 6px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.tale .agenda {
+  font-size: clamp(14px, 1.15vw, 18px);
+  margin: auto 0;
+}
+.tale .agenda li {
+  grid-template-columns: 9.5em minmax(0, 1fr);
+}
+.tale-keys {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tale-keys .hint {
+  margin: 0 auto 0 8px;
+}
+.tale-keys [data-tale='leave'] {
+  margin-left: auto;
+}
+
 /* ---------------- tables ---------------- */
 .table-wrap {
   overflow: auto;
@@ -2038,6 +2189,21 @@ h2 + .event {
   .finding.right,
   .finding.wins {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .is-telling .map-box {
+    height: 46vh;
+  }
+  .tale {
+    height: auto;
+    min-height: 54vh;
+    padding: 24px 16px 14px;
+    grid-template: auto minmax(150px, 1fr) auto / minmax(0, 1fr);
+  }
+  .tale-bar {
+    padding: 8px 16px 0;
+  }
+  .tale .by-key {
+    display: none;
   }
   .facts > .seg {
     display: flex;

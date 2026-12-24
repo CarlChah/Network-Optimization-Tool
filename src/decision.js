@@ -670,6 +670,10 @@ const DECISION = (() => {
         return { year, cost: p.cost, over: over(p) / p.demand, unmet: p.unmet / p.demand, fast: p.fast };
       }),
       trouble: trouble(scenario),
+      // the recommended network year by year: null while nothing changes, and always the last one
+      way: pick.sets.map((sites, i) =>
+        i < o.years - 1 && same(sites, i ? pick.sets[i - 1] : now) ? null : pick.on.priced(sites, i + 1),
+      ),
     };
     each({ ...result, n: 0.88, of: 1 });
     if (pick.id === 'stay') return result;

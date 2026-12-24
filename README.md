@@ -24,11 +24,17 @@ The decision is large, hard to undo, and usually waits for a study. This tool gi
 
 **3. Take what needs no building first.** The tool works out what today's sites can still give: serving customers from the right one, letting neighbors share a truck, delivering less often, restocking in smaller lots, dropping the slowest articles. Each counts on top of the one before, so nothing is counted twice, and you untick what your customers or suppliers would not accept. Then it shows what new sites add to that. On the sample retailer, running the present warehouses better is worth more than moving any.
 
+![What today's sites can still give, one step on top of the other, and what new sites add](docs/right-away.jpg)
+
 **4. See if it is worth doing.** Changing nothing, the best single move, a step-by-step plan, everything at once, and renting instead of building stand next to each other, with the investment, the payback month by month and the value over the coming years. Then the questions that decide it: what today's network costs if nothing changes, what is left when demand or freight comes out 20% lower, the moves cost double or everything runs a year late, and the most each new site may cost before another place is better. For sales it names the customers who get their orders later and has you tell them first; for finance it says how much more or less money sits in stock.
 
 ![Is it worth doing? The options, their payback and the cost of waiting](docs/decision.jpg)
 
-**5. Take it to the meeting.** **Export plan** writes three things:
+**5. Take it to the meeting.** **Present it** plays the decision full screen: today's network, what happens if nothing changes, each step on the map in the year it is taken, the money, and what is left of it if the assumptions are wrong. It runs by itself or with the arrow keys, and every number in it comes from the plan on screen.
+
+![The decision as a short show: one step on the map, what it costs and what it brings](docs/present.jpg)
+
+**Export plan** writes three things to leave behind:
 
 - **A brief** of three pages as a PDF. The first page is the decision: what to do, what it takes, when the money is back and what the alternatives are. The other two hold the dated next steps, where the saving comes from, what could go wrong, and what the numbers rest on.
 - **Slides** with the same story for PowerPoint. Nothing on them is a picture: the titles, tables, charts and the map can all be edited.
@@ -157,7 +163,7 @@ npm test         # Node 20 or newer, no packages to install
 | `src/map.js`, `src/charts.js` | The map and the charts |
 | `src/brief.js`, `src/paper.js` | The decision brief, and the small PDF writer behind it |
 | `src/slides.js`, `src/office-chart.js` | The slides for PowerPoint, and the charts in them and in the business case |
-| `src/page/` | The page: start screen, guided tour, questions, controls, dashboards, tables, command line |
+| `src/page/` | The page: start screen, guided tour, questions, controls, dashboards, tables, the full-screen show, command line |
 | `src/samples.js` | The sample networks |
 | `src/cities.js`, `src/states.js`, `src/places.js` | The cities, states and ZIP codes the tool knows, and how an address is read |
 | `src/local.js`, `data/site-costs.json` | Warehouse rents by market and wages by state, with their sources |

@@ -44,6 +44,7 @@ const PAGE = [
     'today',
     'data',
     'brief',
+    'present',
     'start',
     'tour',
     'command',
