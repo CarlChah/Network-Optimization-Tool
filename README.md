@@ -93,7 +93,7 @@ You can also type a change: `close Chicago`, `why not Memphis`, `demand +20% in 
 | Needed | Helps if you have it |
 |---|---|
 | The warehouse it left from | The day, for the seasons of the year |
-| Where it went: a city, a ZIP or postal code, or an address in one line | What the carrier charged, to set freight prices to yours |
+| Where it went: a city, a US, Canadian or British postal code, or an address in one line | What the carrier charged, to set freight prices to yours |
 | How much: pallets, cartons, units, or the weight | The city of the warehouse, when its name does not say it |
 
 Customers, today's sites and how the year runs come out of the file. The tool adds the warehouse markets worth looking at for a new site, at the rents and wages of each place, lists everything it assumed, and asks what a shipment file cannot say, such as where the goods come from. 200,000 rows are read in about two seconds.
@@ -168,4 +168,4 @@ npm test         # Node 20 or newer, no packages to install
 | `src/cities.js`, `src/states.js`, `src/places.js` | The cities, states and ZIP codes the tool knows, and how an address is read |
 | `src/local.js`, `data/site-costs.json` | Warehouse rents by market and wages by state, with their sources |
 | `data/basemap.json` | Outlines from Natural Earth and the US Census Bureau (public domain), built by `scripts/make-basemap.js` |
-| `data/places.json` | US ZIP code areas from the US Census Bureau (public domain) and 5,000 cities from [GeoNames](https://www.geonames.org) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), built by `scripts/make-places.js` |
+| `data/places.json` | US ZIP code areas from the US Census Bureau (public domain) and 6,000 cities and the British postcode areas from [GeoNames](https://www.geonames.org) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), built by `scripts/make-places.js` |

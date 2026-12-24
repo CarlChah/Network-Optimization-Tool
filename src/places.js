@@ -1,4 +1,4 @@
-// Finds places: by US ZIP code, by Canadian postal code, by city with or without its state or country, or by one line
+// Finds places: by US ZIP code, by Canadian or British postal code, by city with or without its state or country, or by one line
 // such as “Dallas, TX 75201”. The positions come from data/places.json; nothing is looked up on the internet.
 const PLACES = (() => {
   const METROS = typeof CITIES !== 'undefined' ? CITIES : require('./cities.js');
@@ -23,7 +23,7 @@ const PLACES = (() => {
     'A4756-5271 B4465-6357 C4624-6313 E4609-6478 G4681-7121 H4550-7357 J4561-7373 K4542-7570 L4359-7964 M4370-7942 N4298-8125 P4649-8099 R4990-9714 S5120-10580 T5227-11381 V4928-12312 X6245-11437 Y6072-13506';
   // spellings of one city; the second is the one used here
   const ALSO =
-    'koln:cologne munchen:munich nurnberg:nuremberg wien:vienna praha:prague warszawa:warsaw krakow:cracow milano:milan roma:rome torino:turin napoli:naples firenze:florence venezia:venice genova:genoa lisboa:lisbon geneve:geneva antwerpen:antwerp gent:ghent bruxelles:brussels brussel:brussels kobenhavn:copenhagen goteborg:gothenburg bucuresti:bucharest athina:athens sevilla:seville hannover:hanover braunschweig:brunswick zurich:zuerich quebec:quebec_city newyorkcity:new_york nyc:new_york washingtondc:washington denhaag:the_hague sgravenhage:the_hague';
+    'koln:cologne munchen:munich nurnberg:nuremberg wien:vienna praha:prague warszawa:warsaw krakow:cracow milano:milan roma:rome torino:turin napoli:naples firenze:florence venezia:venice genova:genoa lisboa:lisbon geneve:geneva antwerpen:antwerp gent:ghent bruxelles:brussels brussel:brussels kobenhavn:copenhagen goteborg:gothenburg bucuresti:bucharest athina:athens sevilla:seville hannover:hanover braunschweig:brunswick zurich:zuerich quebec:quebec_city newyorkcity:new_york nyc:new_york washingtondc:washington denhaag:the_hague sgravenhage:the_hague hull:kingston_upon_hull';
   const alias = Object.fromEntries(ALSO.split(' ').map(x => x.replace(/_/g, ' ').split(/:(.*)/)));
   const WORDS = { st: 'saint', ste: 'sainte', ft: 'fort', mt: 'mount' };
   const plain = s =>
@@ -44,19 +44,27 @@ const PLACES = (() => {
     return Object.hasOwn(alias, one) ? alias[one] : name;
   };
 
+  // “SW1A 1AA”, also without the space, and its first half where the country is known
+  const BRITISH = /^([A-Z]{1,2})\d[A-Z\d]? ?\d[A-Z]{2}$/;
+  const BRITISH_HALF = /^([A-Z]{1,2})\d[A-Z\d]?$/;
+
   let data = null;
-  let index = null; // { zip: { 752: [lat, lon] }, city: { name: [{ name, nation, state, lat, lon }] } }
+  let index = null; // { zip: { 752: [lat, lon] }, uk: { LS: [lat, lon] }, city: { name: [{ name, nation, state, lat, lon }] } }
   const use = raw => {
     data = raw;
     index = null;
   };
   function ready() {
     if (index) return index;
-    index = { zip: Object.create(null), city: Object.create(null), list: [] };
+    index = { zip: Object.create(null), uk: Object.create(null), city: Object.create(null), list: [] };
     if (!data) return index;
     for (const row of data.zip3.split(';')) {
       const [zip, lat, lon] = row.split(',');
       index.zip[zip] = [lat / 100, lon / 100];
+    }
+    for (const row of data.uk.split(';')) {
+      const [area, lat, lon] = row.split(',');
+      index.uk[area] = [lat / 100, lon / 100];
     }
     for (const [group, text] of Object.entries(data.cities)) {
       const [nation, state = ''] = group.split('-');
@@ -92,7 +100,10 @@ const PLACES = (() => {
     if (parts.length > 1 && nation(parts[parts.length - 1]) !== '?' && !region(parts[parts.length - 1]))
       out.country = parts.pop();
     s = parts.join(', ');
-    const zip = /(?:^|[\s,])(\d{5}(?:-\d{4})?|[A-Za-z]\d[A-Za-z](?:\s?\d[A-Za-z]\d)?)$/.exec(s);
+    const zip =
+      /(?:^|[\s,])(\d{5}(?:-\d{4})?|[A-Za-z]\d[A-Za-z](?:\s?\d[A-Za-z]\d)?|[A-Za-z]{1,2}\d[A-Za-z\d]? ?\d[A-Za-z]{2})$/.exec(
+        s,
+      );
     if (zip) {
       out.zip = zip[1];
       s = s.slice(0, zip.index).replace(/[\s,]+$/, '');
@@ -110,14 +121,33 @@ const PLACES = (() => {
 
   // -> { lat, lon, nation, state, by: 'zip' or 'city' or 'area' } or null
   function find({ city = '', state = '', zip = '', country = '' }) {
-    const { zip: zips, city: cities } = ready();
+    const { zip: zips, uk, city: cities } = ready();
     let code = String(zip ?? '')
       .trim()
       .toUpperCase();
     const at = region(state);
     let where = nation(country);
     if (!where && at) where = at.nation;
+    if (!where && BRITISH.test(code)) where = 'GB';
     if (!where && /^[A-Z]\d[A-Z]/.test(code)) where = 'CA';
+    if (where === 'GB') {
+      const [, area] = BRITISH.exec(code) || BRITISH_HALF.exec(code) || [];
+      const p = area && uk[area];
+      if (p) {
+        // the town itself where it is known, and of several with one name the one in this area
+        const away = c => Math.hypot(c.lat - p[0], c.lon - p[1]);
+        const town = ((city && cities[key(city)]) || [])
+          .filter(c => c.nation === 'GB' && away(c) < 1.5)
+          .sort((a, b) => away(a) - away(b))[0];
+        return {
+          lat: town ? town.lat : p[0],
+          lon: town ? town.lon : p[1],
+          nation: 'GB',
+          state: '',
+          by: town ? 'city' : 'zip',
+        };
+      }
+    }
     if (where === 'US' || !where) {
       code = code.replace(/\.0$/, '');
       // a spreadsheet drops the zeros in front: 2139 is 02139

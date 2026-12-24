@@ -37,8 +37,15 @@ const SHIPMENTS = (() => {
     Zip: /\b(zip|zipcode|postal|postcode|post code|zip3|zip5|plz)\b/,
     Country: /\b(country|ctry|cty|nation)\b/,
   };
-  const ORIGIN = /\b(orig|origin|from|shipper|pickup|pick up|sender|warehouse|whse|whs|wh|dc|plant|collection|loading|ship point|shipping point|departure)\b/; // prettier-ignore
+  const LEAVES = /\b(orig|origin|from|shipper|pickup|pick up|sender|collection|loading|ship point|shipping point|departure)\b/; // prettier-ignore
+  const HOUSE = /\b(warehouse|whse|whs|wh|dc|plant|depot|branch)\b/;
   const GOAL = /\b(dest|destination|to|ship to|shipto|consignee|cnee|receiver|recipient|customer|cust|delivery|deliver|drop|arrival|sold to)\b/; // prettier-ignore
+  // a warehouse is where it left from, unless the header says otherwise, as “destination DC” does
+  const ORIGIN = {
+    test: n =>
+      (LEAVES.test(n) && !/\bship to\b/.test(n)) ||
+      (HOUSE.test(n) && !/\b(dest|destination|to|consignee|cnee|receiver|receiving|recipient|customer|cust)\b/.test(n)),
+  };
   const NOT = /\b(id|number|no|num|nbr|code|type|class|phone|email|contact|ref|reference|currency|status|name 2|address 2|terms)\b/; // prettier-ignore
   // the best header for a quantity: earlier patterns win
   const UNITS = [
@@ -91,7 +98,7 @@ const SHIPMENTS = (() => {
     const free = test => list.find(x => !used.has(x.h) && test(x));
     for (const [part, test] of Object.entries(PLACE)) {
       const is = x => test.test(x.n) && !/\b(date|cost|charge|weight)\b/.test(x.n);
-      const isFrom = x => is(x) && ORIGIN.test(x.n) && !/\bship to\b/.test(x.n);
+      const isFrom = x => is(x) && ORIGIN.test(x.n);
       take('from' + part, free(isFrom));
       const goal = part.toLowerCase();
       take(
@@ -123,7 +130,7 @@ const SHIPMENTS = (() => {
     const plainName = x => !NOT.test(x.n) && !DATE.some(t => t.test(x.n));
     take(
       'from',
-      free(x => ORIGIN.test(x.n) && !/\bship to\b/.test(x.n) && plainName(x)),
+      free(x => ORIGIN.test(x.n) && plainName(x)),
     );
     take(
       'from',
@@ -321,6 +328,12 @@ const SHIPMENTS = (() => {
         const told = names === FROM && Object.hasOwn(where, calledIn(row)) && String(where[calledIn(row)]).trim();
         let q = told ? WHERE.line(told) : { city, state, zip, country };
         let p = q.city || q.zip ? WHERE.find(q) : null;
+        // “Allentown, PA” under “City/State”
+        const both = !p && q.city ? WHERE.line(q.city) : {};
+        if (both.state || both.zip || both.country) {
+          q = Object.fromEntries(Object.entries(both).map(([k, v]) => [k, (k !== 'city' && q[k]) || v]));
+          p = WHERE.find(q);
+        }
         // a warehouse the network on screen has already
         const mine = names === FROM && !p && known.find(s => [line, named(line)].some(v => v.toLowerCase() === s.name.toLowerCase())); // prettier-ignore
         if (mine) p = { ...mine, name: '' };
@@ -374,7 +387,7 @@ const SHIPMENTS = (() => {
       R.error(
         'nothing',
         lost.place ? `None of the ${lost.place} destinations could be placed on the map${names.length ? `, such as “${names.join('”, “')}”` : ''}.` : 'No row has a quantity above zero.', // prettier-ignore
-        lost.place ? 'US ZIP codes, Canadian postal codes and cities with their state or country are recognized.' : 'Check which column holds the quantity.', // prettier-ignore
+        lost.place ? 'US ZIP codes, Canadian and British postal codes and cities with their state or country are recognized.' : 'Check which column holds the quantity.', // prettier-ignore
       );
       return fail();
     }

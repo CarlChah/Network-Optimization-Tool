@@ -31,6 +31,32 @@ test('places are found by ZIP code, postal code and city', () => {
   assert.deepEqual(PLACES.find({ zip: 2139, state: 'MA' }), PLACES.find({ zip: '02139', state: 'MA' }));
 });
 
+test('British postcodes are placed by their area, whatever the spacing', () => {
+  assert.deepEqual(at('LS1 4AP'), [54, -2]);
+  assert.deepEqual(at('10 Downing Street, London SW1A 1AA'), at('SW1A1AA'));
+  assert.deepEqual(at('M17 1WS, UK'), at('Manchester, UK'));
+  assert.deepEqual(at('Hull, UK'), at('HU1 1AA'));
+  // the half that names the district needs the country, since B3S is also a place in Halifax
+  assert.deepEqual(PLACES.find({ zip: 'B33', country: 'GB' }), PLACES.find({ zip: 'B33 8TH' }));
+  assert.equal(PLACES.find({ zip: 'B3S 1A1' }).nation, 'CA');
+  // of two towns with one name the one in that area
+  const newport = zip => Math.round(PLACES.find({ city: 'Newport', zip }).lon);
+  assert.notEqual(newport('NP20 1AA'), newport('PO30 1AA'));
+});
+
+test('a city and its state in one column, and where a file says depot', () => {
+  const table = TEMPLATE.csv(
+    'Shipper Name,Shipper City/State,Consignee City/State,Skids\nAcme East,"Allentown, PA","Newark, NJ",4\nAcme East,"Allentown, PA","Dallas, TX",6',
+  );
+  const r = SHIPMENTS.read(table);
+  assert.deepEqual(errors(r), '');
+  assert.equal(r.tables.sites.rows[0].site, 'Acme East');
+  assert.equal(Math.round(r.tables.sites.rows[0].lat), 41);
+  assert.deepEqual(r.tables.customers.rows.map(c => c.customer).sort(), ['Dallas TX', 'Newark NJ']);
+  assert.equal(SHIPMENTS.match(['Date', 'Depot', 'Delivery postcode', 'Pallets']).from, 'Depot');
+  assert.equal(SHIPMENTS.match(['Origin DC', 'Destination DC City', 'Pallets']).city, 'Destination DC City');
+});
+
 test('the columns of common exports are recognized', () => {
   const m = SHIPMENTS.match(['Shipment ID', 'Actual Ship Date', 'Shipper City', 'Shipper State', 'Shipper Postal Code', 'Consignee Name', 'Consignee City', 'Consignee State', 'Consignee Postal Code', 'Handling Units', 'Gross Weight (lbs)', 'Fuel Surcharge', 'Total Freight Charges']); // prettier-ignore
   assert.equal(m.date, 'Actual Ship Date');
