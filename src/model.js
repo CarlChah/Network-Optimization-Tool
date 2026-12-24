@@ -1216,6 +1216,17 @@ const MODEL = (() => {
     return plan;
   }
 
+  // what a plan is judged by: its cost, and what the goals for speed and carbon add to that
+  function weight(plan, goals) {
+    const short = Math.max(0, goals.fastShare / 100 - plan.fast) * plan.demand;
+    return (
+      plan.cost +
+      goals.dayValue * plan.days * plan.served +
+      goals.carbonPrice * plan.co2 +
+      MISSED_TARGET * goals.lostSale * short
+    );
+  }
+
   // in plain words: why demand is left over, or why a goal is missed
   function explain(D, plan) {
     const { goals, products, demand, supply, sites, sources, customers } = D;
@@ -1409,7 +1420,9 @@ const MODEL = (() => {
     const elsewhere = Object.entries(now).flatMap(([j, from]) =>
       scenario.net.nodes.filter(n => n.type !== 'C' && !from.has(n.id)).map(n => key(n.id, j)),
     );
-    const goals = { ...scenario.goals, spare: 0, sizes: 0, automate: 0, rent: 0, direct: 0 };
+    // today's network does not follow the rules that were set for a new one
+    const free = { spare: 0, maxShare: 100, maxCountry: 100, sizes: 0, automate: 0, rent: 0, direct: 0 };
+    const goals = { ...scenario.goals, ...free, fastShare: 0, dayValue: 0, carbonPrice: 0 };
     return solve({ ...scenario, goals, blocked: [...(scenario.blocked || []), ...elsewhere] }, { fixed: ids });
   }
   function year(scenario, plan, each) {
@@ -1447,6 +1460,7 @@ const MODEL = (() => {
     year,
     curve,
     keep,
+    weight,
     lp,
     straight,
     allYear,

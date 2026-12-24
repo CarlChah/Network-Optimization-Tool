@@ -274,3 +274,11 @@ test('a parcel costs what its distance zone says, whatever the volume', () => {
   assert.ok(parcels.length > 0);
   for (const l of parcels) close(l.freight, MODEL.zonePrice(ground, l.km) * factor[l.product], 1e-9);
 });
+
+test("the new network's rules and goals do not make today's network look dearer", () => {
+  const plain = MODEL.today({ net: SAMPLES.templates.east(), goals: {}, sites: {}, blocked: [], events: [] });
+  const strict = { maxShare: 25, maxCountry: 30, spare: 15, fastShare: 95, dayValue: 5, carbonPrice: 200, automate: 1 };
+  const same = MODEL.today({ net: SAMPLES.templates.east(), goals: strict, sites: {}, blocked: [], events: [] });
+  close(same.cost, plain.cost, 1e-9);
+  assert.equal(same.unmet, 0);
+});
