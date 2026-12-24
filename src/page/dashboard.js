@@ -589,15 +589,20 @@ APP.dashboard = (() => {
       .join(', ');
     const saving = t ? t.cost - p.cost : 0;
     const misses = t && t.unmet && !p.unmet ? `, and stops missing ${percent(t.unmet / t.demand)} of demand` : '';
+    const near = Math.abs(saving) < (saving > 0 ? 0.001 : 0.005) * (t ? t.cost : 0); // nobody moves warehouses for that
+    const sooner =
+      t && +goals().fastShare > 0 && p.fast - t.fast > 0.01
+        ? ` For that, ${percent(p.fast)} of demand arrives within ${+goals().fastDays} days instead of ${percent(t.fast)}.`
+        : '';
     const worth = !t
       ? S.today && S.behind
         ? ' <span class="hint">Comparing with today…</span>'
         : ''
-      : saving > 0
-        ? ` That saves <em>${money(saving)} a year</em> against today (${percent(saving / t.cost, 1)})${misses}.`
-        : -saving < t.cost * 0.005
-          ? ` That costs about as much as today${misses}.`
-          : ` That costs ${money(-saving)} a year more than today, because of the goals you set.`;
+      : near
+        ? ` That costs about as much as today${misses}.${sooner.replace('For that, ', '')}`
+        : saving > 0
+          ? ` That saves <em>${money(saving)} a year</em> against today (${percent(saving / t.cost, 1)})${misses}.`
+          : ` That costs ${money(-saving)} a year more than today${sooner ? `.${sooner}` : ', because of the goals you set.'}`;
     const what = act
       ? act[0].toUpperCase() + act.slice(1)
       : `Keep ${p.open.length === 1 ? 'the site' : 'the sites'} you run today`;

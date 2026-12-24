@@ -483,7 +483,7 @@ APP.decision = (() => {
       hint: `${gains ? `${gains[0].toUpperCase()}${gains.slice(1)}. ` : ''}${safe}${
         alike
           ? 'It is the best network for a single year as well.'
-          : `For a single year ${count(plan.open.length, 'site')} would be best${saves > 0 ? `, saving ${money(saves)}` : ''}. This also counts the cost and delay of each move, and growth.`
+          : `For a single year ${count(plan.open.length, 'site')} would be best${saves > plan.cost * 0.001 ? `, saving ${money(saves)}` : ''}. This also counts the cost and delay of each move, and growth.`
       }`,
     };
   }
