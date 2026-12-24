@@ -8112,8 +8112,9 @@ const PLACES = (() => {
     return out;
   }
 
-  // -> { lat, lon, nation, state, by: 'zip' or 'city' or 'area' } or null
-  function find({ city = '', state = '', zip = '', country = '' }) {
+  // "home" is the country a name is looked for first when nothing else says where it is: Birmingham in a British file
+  // -> { lat, lon, nation, state, by: 'zip' or 'city' or 'area', sure: the country is not a guess } or null
+  function find({ city = '', state = '', zip = '', country = '', home = '' }) {
     const { zip: zips, uk, city: cities } = ready();
     let code = String(zip ?? '')
       .trim()
@@ -8138,6 +8139,7 @@ const PLACES = (() => {
           nation: 'GB',
           state: '',
           by: town ? 'city' : 'zip',
+          sure: true,
         };
       }
     }
@@ -8152,23 +8154,37 @@ const PLACES = (() => {
           for (const n of [first - d, first + d]) {
             const p = zips[String(n).padStart(3, '0')];
             if (p && Math.floor(n / 100) === Math.floor(first / 100))
-              return { lat: p[0], lon: p[1], nation: 'US', state: at ? at.state : '', by: 'zip' };
+              return { lat: p[0], lon: p[1], nation: 'US', state: at ? at.state : '', by: 'zip', sure: true };
           }
       }
     }
     const named = (city && cities[key(city)]) || [];
-    const fits = named.filter(c => (!where || c.nation === where) && (!at || c.nation !== at.nation || c.state === at.state)); // prettier-ignore
+    const all = named.filter(c => (!where || c.nation === where) && (!at || c.nation !== at.nation || c.state === at.state)); // prettier-ignore
+    const known = !at && METROS.find(m => key(m.name) === key(city));
+    const over = known && ['US', 'CA'].includes(home) && ['US', 'CA'].includes(known.country); // Toronto is not in Ohio
+    const own = where || at || over ? [] : all.filter(c => c.nation === home);
+    const fits = own.length ? own : all;
     // of several with one name and no state to tell them apart, the one that is a metro area
-    const metro = fits.length > 1 && !at && METROS.find(m => key(m.name) === key(city));
+    const metro = fits.length > 1 && !own.length && known;
     const off = c => (metro ? Math.hypot(c.lat - metro.lat, c.lon - metro.lon) : c.rank);
     const best = fits.sort((a, b) => off(a) - off(b))[0];
-    if (best) return { lat: best.lat, lon: best.lon, nation: best.nation, state: best.state, by: 'city' };
+    const sure = !!(where || at) || all.every(c => c.nation === all[0].nation);
+    if (best) return { lat: best.lat, lon: best.lon, nation: best.nation, state: best.state, by: 'city', sure };
     if (where === 'CA' && /^[A-Z]\d[A-Z]/.test(code)) {
       const d = new RegExp(`${code[0]}(\\d{4})(-\\d+)`).exec(DISTRICTS);
-      if (d) return { lat: d[1] / 100, lon: d[2] / 100, nation: 'CA', state: at ? at.state : '', by: 'area' };
+      if (d)
+        return { lat: d[1] / 100, lon: d[2] / 100, nation: 'CA', state: at ? at.state : '', by: 'area', sure: true };
     }
     // “Cologne, DE”: not Delaware but the country
     return state && !country && nation(state) !== '?' ? find({ city, zip, country: state }) : null;
+  }
+
+  // the country most of these places are in, by the ones that leave no doubt about theirs
+  function home(places) {
+    const votes = Object.create(null);
+    const sure = places.filter(p => p && p.sure);
+    for (const p of sure) votes[p.nation] = (votes[p.nation] || 0) + 1;
+    return Object.keys(votes).find(k => votes[k] > sure.length / 2) || '';
   }
 
   // Where a warehouse is that only has a name: “Reno DC”, “DC-RENO”, or the airport many companies call theirs after, such
@@ -8177,14 +8193,15 @@ const PLACES = (() => {
   const AIRPORTS =
     'ABQ:Albuquerque NM,ATL:Atlanta GA,AUS:Austin TX,BDL:Hartford CT,BHM:Birmingham AL,BNA:Nashville TN,BOI:Boise ID,BOS:Boston MA,BUF:Buffalo NY,BWI:Baltimore MD,CHS:Charleston SC,CLE:Cleveland OH,CLT:Charlotte NC,CMH:Columbus OH,CVG:Cincinnati OH,DAL:Dallas TX,DEN:Denver CO,DFW:Dallas TX,DSM:Des Moines IA,DTW:Detroit MI,ELP:El Paso TX,EWR:Newark NJ,FAT:Fresno CA,GRR:Grand Rapids MI,GSO:Greensboro NC,GSP:Greenville SC,HOU:Houston TX,IAH:Houston TX,IND:Indianapolis IN,JAX:Jacksonville FL,JFK:New York NY,LAS:Las Vegas NV,LAX:Los Angeles CA,LGB:Long Beach CA,LIT:Little Rock AR,MCI:Kansas City MO,MCO:Orlando FL,MDT:Harrisburg PA,MDW:Chicago IL,MEM:Memphis TN,MIA:Miami FL,MKE:Milwaukee WI,MSP:Minneapolis MN,MSY:New Orleans LA,OAK:Oakland CA,OKC:Oklahoma City OK,OMA:Omaha NE,ONT:Ontario CA,ORD:Chicago IL,PDX:Portland OR,PHL:Philadelphia PA,PHX:Phoenix AZ,PIT:Pittsburgh PA,RDU:Raleigh NC,RIC:Richmond VA,RNO:Reno NV,SAN:San Diego CA,SAT:San Antonio TX,SAV:Savannah GA,SDF:Louisville KY,SEA:Seattle WA,SFO:San Francisco CA,SLC:Salt Lake City UT,SMF:Sacramento CA,STL:St. Louis MO,TOL:Toledo OH,TPA:Tampa FL,TUL:Tulsa OK,TUS:Tucson AZ,YEG:Edmonton AB,YHZ:Halifax NS,YOW:Ottawa ON,YUL:Montreal QC,YVR:Vancouver BC,YWG:Winnipeg MB,YYC:Calgary AB,YYZ:Toronto ON';
   const airports = Object.fromEntries(AIRPORTS.split(',').map(x => x.split(':')));
-  function warehouse(name) {
+  function warehouse(name, home = '') {
     const text = String(name ?? '').trim();
     const words = text.replace(/[-_/#.]+/g, ' ').replace(/\s+/g, ' ');
     const bare = words.replace(KINDS, ' ').replace(/\s+/g, ' ').trim();
     const code = /^([A-Z]{3})\d{0,3}$/.exec(bare.replace(/ /g, ''));
     if (!bare) return null; // “Central” is no town in Louisiana
     const as = code && airports[code[1]];
-    return find(line(text)) || (as && { ...find(line(as)), as }) || (bare.length > 2 && find(line(bare))) || null;
+    const at = q => find({ ...line(q), home });
+    return at(text) || (as && { ...at(as), as }) || (bare.length > 2 && at(bare)) || null;
   }
 
   // the known city closest to a point; larger ones win against a small one next to them
@@ -8197,7 +8214,7 @@ const PLACES = (() => {
     }
     return best;
   }
-  return { use, find, line, warehouse, near, nation, region, count: () => ready().list.length };
+  return { use, find, home, line, warehouse, near, nation, region, count: () => ready().list.length };
 })();
 
 // What a warehouse costs in one place against the US average: rents by market and wages by state, from
@@ -9880,7 +9897,7 @@ const TEMPLATE = (() => {
   }
   // A city by name, with or without its state or country behind a comma. The country and the state decide between two of
   // one name, and a city that is only known in another state is not taken for the one that is meant.
-  function city(name, where, state) {
+  function city(name, where, state, home = '') {
     const [first, more = ''] = String(name ?? '').split(/[,(]/);
     const wanted = plain(first).replace(/^(dc|warehouse|plant|port|store|hub)\s+(of\s+)?/, '');
     const abroad = where && where !== 'US';
@@ -9892,9 +9909,11 @@ const TEMPLATE = (() => {
     const best = st
       ? inState.find(c => c.country === 'US' && STATES.holds(st, c)) || inState.find(c => c.country === country(more))
       : named(wanted)[0];
-    if (best) return best;
-    // not a metro area: the longer list of cities
-    const p = WHERE.find({ city: wanted, state: state || (st ? st.code : more.replace(/\)/, '')), country: where === 'EU' ? '' : where }); // prettier-ignore
+    const own = where || st || more ? '' : country(home);
+    if (best && (!own || best.country === own || ['US', 'CA'].includes(own))) return best;
+    // not a metro area, or one in another country than the rest: the longer list of cities
+    const p = WHERE.find({ city: wanted, state: state || (st ? st.code : more.replace(/\)/, '')), country: where === 'EU' ? '' : where, home }); // prettier-ignore
+    if (best && (!p || country(p.nation) !== own)) return best;
     return p && (!where || country(p.nation) === where) ? { ...p, name: first, country: country(p.nation) } : null;
   }
 
@@ -10263,6 +10282,12 @@ const TEMPLATE = (() => {
       ['sites', 'site', 'W'],
       ['sources', 'source', 'S'],
     ];
+    // the country most customers and sites are in, for names that exist in several
+    const home = WHERE.home(
+      [...t.customers.map(r => [r, r.customer]), ...t.sites.map(r => [r, r.site])]
+        .slice(0, 3000)
+        .map(([r, id]) => WHERE.find({ ...WHERE.line(r.city || id), ...(r.state && { state: r.state }), ...(r.country && { country: r.country }) })), // prettier-ignore
+    );
     for (const [table, key, type] of kinds) {
       const off = [];
       const twice = [];
@@ -10277,7 +10302,7 @@ const TEMPLATE = (() => {
         const from = country(r.country);
         const n = { id, type, country: from, lat: r.lat, lon: r.lon };
         if (r.lat == null || r.lon == null) {
-          const c = (r.city && city(r.city, from, r.state)) || city(id, from, r.state);
+          const c = (r.city && city(r.city, from, r.state, home)) || city(id, from, r.state, home);
           if (c) {
             Object.assign(n, { lat: c.lat, lon: c.lon, country: from || c.country });
             looked.push(id);
@@ -10908,6 +10933,8 @@ const SHIPMENTS = (() => {
     /* row by row */
     const calledIn = row => tidy(get(row, 'from')) || ['fromCity', 'fromState', 'fromZip'].map(k => tidy(get(row, k))).filter(Boolean).join(' '); // prettier-ignore
     const spots = new Map(); // text -> place, so that every address is looked up once
+    let home = ''; // the country of most customers, for names that exist in several
+    const find = q => WHERE.find({ ...q, home });
     const spot = (row, names) => {
       const v = names.map(k => tidy(get(row, k)));
       const id = v.join('|');
@@ -10915,20 +10942,20 @@ const SHIPMENTS = (() => {
         const [line, city, state, zip, country] = v;
         const told = names === FROM && Object.hasOwn(where, calledIn(row)) && String(where[calledIn(row)]).trim();
         let q = told ? WHERE.line(told) : { city, state, zip, country };
-        let p = q.city || q.zip ? WHERE.find(q) : null;
+        let p = q.city || q.zip ? find(q) : null;
         // “Allentown, PA” under “City/State”
         const both = !p && q.city ? WHERE.line(q.city) : {};
         if (both.state || both.zip || both.country) {
           q = Object.fromEntries(Object.entries(both).map(([k, v]) => [k, (k !== 'city' && q[k]) || v]));
-          p = WHERE.find(q);
+          p = find(q);
         }
         // a warehouse the network on screen has already
         const mine = names === FROM && !p && known.find(s => [line, named(line)].some(v => v.toLowerCase() === s.name.toLowerCase())); // prettier-ignore
         if (mine) p = { ...mine, name: '' };
-        else if (!p && names === FROM) p = WHERE.warehouse(line);
+        else if (!p && names === FROM) p = WHERE.warehouse(line, home);
         else if (!p && line) {
           q = { ...WHERE.line(line), ...(country && { country }), ...(state && { state }) };
-          p = WHERE.find(q);
+          p = find(q);
         }
         spots.set(id, p && { ...p, label: proper(q.city || ''), zip: q.zip, line });
       }
@@ -10942,7 +10969,14 @@ const SHIPMENTS = (() => {
     const { good, lost } = again
       ? done.get(table)
       : { good: [], lost: { amount: 0, place: 0, units: 0, names: Object.create(null) } };
-    if (again) for (const g of good) g.home = null;
+    if (again) {
+      for (const g of good) g.home = null;
+      home = done.get(table).home;
+    } else {
+      for (const row of table.rows.slice(0, 3000)) spot(row, TO);
+      home = WHERE.home([...spots.values()]);
+      spots.clear();
+    }
     const sums = row => Object.values(row).some(v => typeof v === 'string' && /^\s*(grand |sub ?)?totals?\b/i.test(v));
     for (const row of again ? [] : table.rows) {
       const units = amount(row);
@@ -10973,7 +11007,7 @@ const SHIPMENTS = (() => {
         weight,
       });
     }
-    done.set(table, { key, good, lost });
+    done.set(table, { key, good, lost, home });
     const all = sum(good, g => g.units);
     if (!good.length) {
       const names = Object.keys(lost.names).slice(0, 4);
@@ -11033,7 +11067,7 @@ const SHIPMENTS = (() => {
     } else if (!asked.length && known.length) for (const s of known) homes.set(s.name, { ...s, units: 0 });
     else
       for (const text of asked) {
-        const p = WHERE.find(WHERE.line(text)) || WHERE.find({ city: text });
+        const p = find(WHERE.line(text)) || find({ city: text });
         if (p) homes.set(text, { ...p, units: 0, name: '', label: proper(WHERE.line(text).city) });
         else R.warn('origin', `“${text}” was not found on the map.`, 'Use a city with its state or country, or a ZIP code.'); // prettier-ignore
       }
@@ -11161,7 +11195,7 @@ const SHIPMENTS = (() => {
       // “Long Beach, CA from China”: they enter there, and were made elsewhere
       const [, at, made] = /^(.*?)\s+(?:from|\()\s*([^()]+)\)?$/i.exec(text) || [, text, ''];
       const name = at.replace(/^(port|plant|factory|supplier) (of |in )?/i, '');
-      const p = WHERE.find(WHERE.line(name)) || METROS.find(c => c.name.toLowerCase() === name.toLowerCase());
+      const p = find(WHERE.line(name)) || METROS.find(c => c.name.toLowerCase() === name.toLowerCase());
       if (p) gates.push({ source: naming(proper(at)), lat: p.lat, lon: p.lon, country: made || p.nation || p.country });
       else R.warn('inbound', `“${text}” was not found on the map.`, 'Use a city with its state or country.');
     }
@@ -19046,7 +19080,7 @@ APP.offer = (() => {
       if (!v) return box.querySelector('input').focus();
       asked = typical(v);
     } else if (key === 'where') {
-      const p = v.trim() && PLACES.find(PLACES.line(v));
+      const p = v.trim() && PLACES.find({ ...PLACES.line(v), home: MODEL.homeOf(APP.net()) });
       e.target.setCustomValidity(
         p || !v.trim() ? '' : 'This place was not found. Try the city with its state, or a ZIP code.',
       );

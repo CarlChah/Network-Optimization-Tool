@@ -399,7 +399,7 @@ const TEMPLATE = (() => {
   }
   // A city by name, with or without its state or country behind a comma. The country and the state decide between two of
   // one name, and a city that is only known in another state is not taken for the one that is meant.
-  function city(name, where, state) {
+  function city(name, where, state, home = '') {
     const [first, more = ''] = String(name ?? '').split(/[,(]/);
     const wanted = plain(first).replace(/^(dc|warehouse|plant|port|store|hub)\s+(of\s+)?/, '');
     const abroad = where && where !== 'US';
@@ -411,9 +411,11 @@ const TEMPLATE = (() => {
     const best = st
       ? inState.find(c => c.country === 'US' && STATES.holds(st, c)) || inState.find(c => c.country === country(more))
       : named(wanted)[0];
-    if (best) return best;
-    // not a metro area: the longer list of cities
-    const p = WHERE.find({ city: wanted, state: state || (st ? st.code : more.replace(/\)/, '')), country: where === 'EU' ? '' : where }); // prettier-ignore
+    const own = where || st || more ? '' : country(home);
+    if (best && (!own || best.country === own || ['US', 'CA'].includes(own))) return best;
+    // not a metro area, or one in another country than the rest: the longer list of cities
+    const p = WHERE.find({ city: wanted, state: state || (st ? st.code : more.replace(/\)/, '')), country: where === 'EU' ? '' : where, home }); // prettier-ignore
+    if (best && (!p || country(p.nation) !== own)) return best;
     return p && (!where || country(p.nation) === where) ? { ...p, name: first, country: country(p.nation) } : null;
   }
 
@@ -782,6 +784,12 @@ const TEMPLATE = (() => {
       ['sites', 'site', 'W'],
       ['sources', 'source', 'S'],
     ];
+    // the country most customers and sites are in, for names that exist in several
+    const home = WHERE.home(
+      [...t.customers.map(r => [r, r.customer]), ...t.sites.map(r => [r, r.site])]
+        .slice(0, 3000)
+        .map(([r, id]) => WHERE.find({ ...WHERE.line(r.city || id), ...(r.state && { state: r.state }), ...(r.country && { country: r.country }) })), // prettier-ignore
+    );
     for (const [table, key, type] of kinds) {
       const off = [];
       const twice = [];
@@ -796,7 +804,7 @@ const TEMPLATE = (() => {
         const from = country(r.country);
         const n = { id, type, country: from, lat: r.lat, lon: r.lon };
         if (r.lat == null || r.lon == null) {
-          const c = (r.city && city(r.city, from, r.state)) || city(id, from, r.state);
+          const c = (r.city && city(r.city, from, r.state, home)) || city(id, from, r.state, home);
           if (c) {
             Object.assign(n, { lat: c.lat, lon: c.lon, country: from || c.country });
             looked.push(id);

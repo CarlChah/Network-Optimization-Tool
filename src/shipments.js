@@ -323,6 +323,8 @@ const SHIPMENTS = (() => {
     /* row by row */
     const calledIn = row => tidy(get(row, 'from')) || ['fromCity', 'fromState', 'fromZip'].map(k => tidy(get(row, k))).filter(Boolean).join(' '); // prettier-ignore
     const spots = new Map(); // text -> place, so that every address is looked up once
+    let home = ''; // the country of most customers, for names that exist in several
+    const find = q => WHERE.find({ ...q, home });
     const spot = (row, names) => {
       const v = names.map(k => tidy(get(row, k)));
       const id = v.join('|');
@@ -330,20 +332,20 @@ const SHIPMENTS = (() => {
         const [line, city, state, zip, country] = v;
         const told = names === FROM && Object.hasOwn(where, calledIn(row)) && String(where[calledIn(row)]).trim();
         let q = told ? WHERE.line(told) : { city, state, zip, country };
-        let p = q.city || q.zip ? WHERE.find(q) : null;
+        let p = q.city || q.zip ? find(q) : null;
         // “Allentown, PA” under “City/State”
         const both = !p && q.city ? WHERE.line(q.city) : {};
         if (both.state || both.zip || both.country) {
           q = Object.fromEntries(Object.entries(both).map(([k, v]) => [k, (k !== 'city' && q[k]) || v]));
-          p = WHERE.find(q);
+          p = find(q);
         }
         // a warehouse the network on screen has already
         const mine = names === FROM && !p && known.find(s => [line, named(line)].some(v => v.toLowerCase() === s.name.toLowerCase())); // prettier-ignore
         if (mine) p = { ...mine, name: '' };
-        else if (!p && names === FROM) p = WHERE.warehouse(line);
+        else if (!p && names === FROM) p = WHERE.warehouse(line, home);
         else if (!p && line) {
           q = { ...WHERE.line(line), ...(country && { country }), ...(state && { state }) };
-          p = WHERE.find(q);
+          p = find(q);
         }
         spots.set(id, p && { ...p, label: proper(q.city || ''), zip: q.zip, line });
       }
@@ -357,7 +359,14 @@ const SHIPMENTS = (() => {
     const { good, lost } = again
       ? done.get(table)
       : { good: [], lost: { amount: 0, place: 0, units: 0, names: Object.create(null) } };
-    if (again) for (const g of good) g.home = null;
+    if (again) {
+      for (const g of good) g.home = null;
+      home = done.get(table).home;
+    } else {
+      for (const row of table.rows.slice(0, 3000)) spot(row, TO);
+      home = WHERE.home([...spots.values()]);
+      spots.clear();
+    }
     const sums = row => Object.values(row).some(v => typeof v === 'string' && /^\s*(grand |sub ?)?totals?\b/i.test(v));
     for (const row of again ? [] : table.rows) {
       const units = amount(row);
@@ -388,7 +397,7 @@ const SHIPMENTS = (() => {
         weight,
       });
     }
-    done.set(table, { key, good, lost });
+    done.set(table, { key, good, lost, home });
     const all = sum(good, g => g.units);
     if (!good.length) {
       const names = Object.keys(lost.names).slice(0, 4);
@@ -448,7 +457,7 @@ const SHIPMENTS = (() => {
     } else if (!asked.length && known.length) for (const s of known) homes.set(s.name, { ...s, units: 0 });
     else
       for (const text of asked) {
-        const p = WHERE.find(WHERE.line(text)) || WHERE.find({ city: text });
+        const p = find(WHERE.line(text)) || find({ city: text });
         if (p) homes.set(text, { ...p, units: 0, name: '', label: proper(WHERE.line(text).city) });
         else R.warn('origin', `“${text}” was not found on the map.`, 'Use a city with its state or country, or a ZIP code.'); // prettier-ignore
       }
@@ -576,7 +585,7 @@ const SHIPMENTS = (() => {
       // “Long Beach, CA from China”: they enter there, and were made elsewhere
       const [, at, made] = /^(.*?)\s+(?:from|\()\s*([^()]+)\)?$/i.exec(text) || [, text, ''];
       const name = at.replace(/^(port|plant|factory|supplier) (of |in )?/i, '');
-      const p = WHERE.find(WHERE.line(name)) || METROS.find(c => c.name.toLowerCase() === name.toLowerCase());
+      const p = find(WHERE.line(name)) || METROS.find(c => c.name.toLowerCase() === name.toLowerCase());
       if (p) gates.push({ source: naming(proper(at)), lat: p.lat, lon: p.lon, country: made || p.nation || p.country });
       else R.warn('inbound', `“${text}” was not found on the map.`, 'Use a city with its state or country.');
     }

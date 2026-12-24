@@ -203,6 +203,19 @@ test('a site with the name of a customer is told apart, wherever it is named', (
   assert.equal(net.sizes[0].site, 'DC Dallas');
 });
 
+test('without a country, a name is looked for where the others are', () => {
+  const countries = (cities, more) => {
+    const { net } = TEMPLATE.read({
+      customers: { headers: ['customer', 'demand'], rows: cities.map(customer => ({ customer, demand: 5 })) },
+      sites: { headers: ['site', 'capacity'], rows: [{ site: more, capacity: 99 }] },
+      sources: { headers: ['source', 'supply'], rows: [{ source: 'Bristol', supply: 99 }] },
+    });
+    return [...new Set(net.nodes.map(n => n.country))];
+  };
+  assert.deepEqual(countries(['Leeds', 'Birmingham', 'Sheffield', 'Glasgow'], 'Manchester'), ['GB']);
+  assert.deepEqual(countries(['Dallas', 'Birmingham', 'Omaha', 'Chicago'], 'Memphis'), ['US']);
+});
+
 test('the state decides between two cities of one name', () => {
   const at = (place, column = 'city') => {
     const [customer, state = ''] = place.split('/');

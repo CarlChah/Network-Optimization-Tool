@@ -167,7 +167,7 @@ APP.offer = (() => {
       if (!v) return box.querySelector('input').focus();
       asked = typical(v);
     } else if (key === 'where') {
-      const p = v.trim() && PLACES.find(PLACES.line(v));
+      const p = v.trim() && PLACES.find({ ...PLACES.line(v), home: MODEL.homeOf(APP.net()) });
       e.target.setCustomValidity(
         p || !v.trim() ? '' : 'This place was not found. Try the city with its state, or a ZIP code.',
       );

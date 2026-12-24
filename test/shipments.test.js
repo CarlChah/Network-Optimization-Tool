@@ -44,6 +44,26 @@ test('British postcodes are placed by their area, whatever the spacing', () => {
   assert.notEqual(newport('NP20 1AA'), newport('PO30 1AA'));
 });
 
+test('a name that exists in several countries is looked for where the other customers are', () => {
+  const file = (from, to) => {
+    const rows = to.map((t, i) => ({ Origin: from, Destination: t, Pallets: 20 + i }));
+    return SHIPMENTS.read({ headers: ['Origin', 'Destination', 'Pallets'], rows }, { inbound: 'Bristol; Boston' });
+  };
+  const british = file('Manchester', ['London', 'Leeds', 'Birmingham', 'Glasgow', 'Cardiff', 'Sheffield']);
+  const american = file('Manchester', ['Dallas', 'Birmingham', 'Chicago', 'Denver', 'Seattle', 'Omaha']);
+  const nations = (r, table) => new Set(r.tables[table].rows.map(x => x.country));
+  for (const table of ['customers', 'sources']) {
+    assert.deepEqual([...nations(british, table)], ['GB'], table);
+    assert.deepEqual([...nations(american, table)], ['US'], table);
+  }
+  assert.equal(british.tables.sites.rows.find(s => s.runs_today === 'yes').country, 'GB');
+  // whoever names the state means it
+  const p = PLACES.find({ ...PLACES.line('Birmingham, AL'), home: 'GB' });
+  assert.equal(p.nation, 'US');
+  // and a file for both sides of a border keeps Toronto in Canada
+  assert.equal(PLACES.find({ city: 'Toronto', home: 'US' }).nation, 'CA');
+});
+
 test('a city and its state in one column, and where a file says depot', () => {
   const table = TEMPLATE.csv(
     'Shipper Name,Shipper City/State,Consignee City/State,Skids\nAcme East,"Allentown, PA","Newark, NJ",4\nAcme East,"Allentown, PA","Dallas, TX",6',

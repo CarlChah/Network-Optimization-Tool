@@ -119,8 +119,9 @@ const PLACES = (() => {
     return out;
   }
 
-  // -> { lat, lon, nation, state, by: 'zip' or 'city' or 'area' } or null
-  function find({ city = '', state = '', zip = '', country = '' }) {
+  // "home" is the country a name is looked for first when nothing else says where it is: Birmingham in a British file
+  // -> { lat, lon, nation, state, by: 'zip' or 'city' or 'area', sure: the country is not a guess } or null
+  function find({ city = '', state = '', zip = '', country = '', home = '' }) {
     const { zip: zips, uk, city: cities } = ready();
     let code = String(zip ?? '')
       .trim()
@@ -145,6 +146,7 @@ const PLACES = (() => {
           nation: 'GB',
           state: '',
           by: town ? 'city' : 'zip',
+          sure: true,
         };
       }
     }
@@ -159,23 +161,37 @@ const PLACES = (() => {
           for (const n of [first - d, first + d]) {
             const p = zips[String(n).padStart(3, '0')];
             if (p && Math.floor(n / 100) === Math.floor(first / 100))
-              return { lat: p[0], lon: p[1], nation: 'US', state: at ? at.state : '', by: 'zip' };
+              return { lat: p[0], lon: p[1], nation: 'US', state: at ? at.state : '', by: 'zip', sure: true };
           }
       }
     }
     const named = (city && cities[key(city)]) || [];
-    const fits = named.filter(c => (!where || c.nation === where) && (!at || c.nation !== at.nation || c.state === at.state)); // prettier-ignore
+    const all = named.filter(c => (!where || c.nation === where) && (!at || c.nation !== at.nation || c.state === at.state)); // prettier-ignore
+    const known = !at && METROS.find(m => key(m.name) === key(city));
+    const over = known && ['US', 'CA'].includes(home) && ['US', 'CA'].includes(known.country); // Toronto is not in Ohio
+    const own = where || at || over ? [] : all.filter(c => c.nation === home);
+    const fits = own.length ? own : all;
     // of several with one name and no state to tell them apart, the one that is a metro area
-    const metro = fits.length > 1 && !at && METROS.find(m => key(m.name) === key(city));
+    const metro = fits.length > 1 && !own.length && known;
     const off = c => (metro ? Math.hypot(c.lat - metro.lat, c.lon - metro.lon) : c.rank);
     const best = fits.sort((a, b) => off(a) - off(b))[0];
-    if (best) return { lat: best.lat, lon: best.lon, nation: best.nation, state: best.state, by: 'city' };
+    const sure = !!(where || at) || all.every(c => c.nation === all[0].nation);
+    if (best) return { lat: best.lat, lon: best.lon, nation: best.nation, state: best.state, by: 'city', sure };
     if (where === 'CA' && /^[A-Z]\d[A-Z]/.test(code)) {
       const d = new RegExp(`${code[0]}(\\d{4})(-\\d+)`).exec(DISTRICTS);
-      if (d) return { lat: d[1] / 100, lon: d[2] / 100, nation: 'CA', state: at ? at.state : '', by: 'area' };
+      if (d)
+        return { lat: d[1] / 100, lon: d[2] / 100, nation: 'CA', state: at ? at.state : '', by: 'area', sure: true };
     }
     // “Cologne, DE”: not Delaware but the country
     return state && !country && nation(state) !== '?' ? find({ city, zip, country: state }) : null;
+  }
+
+  // the country most of these places are in, by the ones that leave no doubt about theirs
+  function home(places) {
+    const votes = Object.create(null);
+    const sure = places.filter(p => p && p.sure);
+    for (const p of sure) votes[p.nation] = (votes[p.nation] || 0) + 1;
+    return Object.keys(votes).find(k => votes[k] > sure.length / 2) || '';
   }
 
   // Where a warehouse is that only has a name: “Reno DC”, “DC-RENO”, or the airport many companies call theirs after, such
@@ -184,14 +200,15 @@ const PLACES = (() => {
   const AIRPORTS =
     'ABQ:Albuquerque NM,ATL:Atlanta GA,AUS:Austin TX,BDL:Hartford CT,BHM:Birmingham AL,BNA:Nashville TN,BOI:Boise ID,BOS:Boston MA,BUF:Buffalo NY,BWI:Baltimore MD,CHS:Charleston SC,CLE:Cleveland OH,CLT:Charlotte NC,CMH:Columbus OH,CVG:Cincinnati OH,DAL:Dallas TX,DEN:Denver CO,DFW:Dallas TX,DSM:Des Moines IA,DTW:Detroit MI,ELP:El Paso TX,EWR:Newark NJ,FAT:Fresno CA,GRR:Grand Rapids MI,GSO:Greensboro NC,GSP:Greenville SC,HOU:Houston TX,IAH:Houston TX,IND:Indianapolis IN,JAX:Jacksonville FL,JFK:New York NY,LAS:Las Vegas NV,LAX:Los Angeles CA,LGB:Long Beach CA,LIT:Little Rock AR,MCI:Kansas City MO,MCO:Orlando FL,MDT:Harrisburg PA,MDW:Chicago IL,MEM:Memphis TN,MIA:Miami FL,MKE:Milwaukee WI,MSP:Minneapolis MN,MSY:New Orleans LA,OAK:Oakland CA,OKC:Oklahoma City OK,OMA:Omaha NE,ONT:Ontario CA,ORD:Chicago IL,PDX:Portland OR,PHL:Philadelphia PA,PHX:Phoenix AZ,PIT:Pittsburgh PA,RDU:Raleigh NC,RIC:Richmond VA,RNO:Reno NV,SAN:San Diego CA,SAT:San Antonio TX,SAV:Savannah GA,SDF:Louisville KY,SEA:Seattle WA,SFO:San Francisco CA,SLC:Salt Lake City UT,SMF:Sacramento CA,STL:St. Louis MO,TOL:Toledo OH,TPA:Tampa FL,TUL:Tulsa OK,TUS:Tucson AZ,YEG:Edmonton AB,YHZ:Halifax NS,YOW:Ottawa ON,YUL:Montreal QC,YVR:Vancouver BC,YWG:Winnipeg MB,YYC:Calgary AB,YYZ:Toronto ON';
   const airports = Object.fromEntries(AIRPORTS.split(',').map(x => x.split(':')));
-  function warehouse(name) {
+  function warehouse(name, home = '') {
     const text = String(name ?? '').trim();
     const words = text.replace(/[-_/#.]+/g, ' ').replace(/\s+/g, ' ');
     const bare = words.replace(KINDS, ' ').replace(/\s+/g, ' ').trim();
     const code = /^([A-Z]{3})\d{0,3}$/.exec(bare.replace(/ /g, ''));
     if (!bare) return null; // “Central” is no town in Louisiana
     const as = code && airports[code[1]];
-    return find(line(text)) || (as && { ...find(line(as)), as }) || (bare.length > 2 && find(line(bare))) || null;
+    const at = q => find({ ...line(q), home });
+    return at(text) || (as && { ...at(as), as }) || (bare.length > 2 && at(bare)) || null;
   }
 
   // the known city closest to a point; larger ones win against a small one next to them
@@ -204,6 +221,6 @@ const PLACES = (() => {
     }
     return best;
   }
-  return { use, find, line, warehouse, near, nation, region, count: () => ready().list.length };
+  return { use, find, home, line, warehouse, near, nation, region, count: () => ready().list.length };
 })();
 if (typeof module !== 'undefined') module.exports = PLACES;
