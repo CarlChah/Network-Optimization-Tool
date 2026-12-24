@@ -136,12 +136,13 @@ const XLSX_MIN = (() => {
         continue;
       }
       const headers = rows[hi].map(h => (h == null ? '' : String(h).trim()));
+      const keys = headers.map((h, j) => (h && headers.indexOf(h) < j ? `${h} #${headers.slice(0, j + 1).filter(x => x === h).length}` : h)); // prettier-ignore
       const objs = [];
       for (let i = hi + 1; i < rows.length; i++) {
         const r = rows[i];
         if (!r || !r.some(v => v != null)) continue;
         const o = {};
-        headers.forEach((h, j) => {
+        keys.forEach((h, j) => {
           if (h) o[h] = r[j] === undefined ? null : r[j];
         });
         objs.push(o);

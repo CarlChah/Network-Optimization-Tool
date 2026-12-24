@@ -553,6 +553,13 @@ const NetworkMap = (() => {
         const y = Y(n.lat);
         if (n.type === 'C' && rank(n) && M.view.scale < 24) continue;
         if (x < -20 || y < -20 || x > W + 20 || y > H + 20) continue;
+        // goods that come in at a site need no name of their own next to it
+        if (
+          n.type === 'S' &&
+          rank(n) &&
+          M.nodes.some(o => o.type === 'W' && Math.hypot(X(o.lon) - x, Y(o.lat) - y) < 4)
+        )
+          continue;
         const strong = n.type === 'W' && isOpen(n);
         g.font = `${strong ? 600 : 500} ${strong ? 12.5 : 11.5}px ${FONT}`;
         const text = n.type === 'C' ? n.id : short(n.id);

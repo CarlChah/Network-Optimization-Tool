@@ -53,6 +53,11 @@ const STUDY = (() => {
     const net = { name: text(n.name) || 'My network', unit: text(n.unit, 20) || 'units' };
     for (const [k, fields] of Object.entries(TABLES)) if (n[k] != null) net[k] = table(n[k], fields);
     if (list(n.season).length === 12) net.season = n.season.map(number);
+    if (isObject(n.books)) {
+      net.books = {};
+      for (const k of ['freight', 'warehouses']) if (number(n.books[k]) > 0) net.books[k] = number(n.books[k]);
+      if (n.books.from != null) net.books.from = text(n.books.from);
+    }
     // every place once, somewhere on the map, and a site only together with its building
     const kind = new Map();
     const buildings = new Set(net.facilities.map(f => f.id));

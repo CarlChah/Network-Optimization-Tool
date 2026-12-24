@@ -3,6 +3,7 @@
 const TEMPLATE = (() => {
   const CHECK = typeof UPLOAD_CHECK !== 'undefined' ? UPLOAD_CHECK : require('./validate.js');
   const STATES = typeof US_STATES !== 'undefined' ? US_STATES : require('./states.js');
+  const WHERE = typeof PLACES !== 'undefined' ? PLACES : require('./places.js');
   const DEFAULTS = typeof SAMPLES !== 'undefined' ? SAMPLES : require('./samples.js');
   const YEAR = (typeof MODEL !== 'undefined' ? MODEL : require('./model.js')).SEASON;
 
@@ -101,7 +102,7 @@ const TEMPLATE = (() => {
           0,
           'Rent, labor and overhead a year ($)',
           1200000,
-          '$10 per unit of capacity',
+          '$350,000 and $7 per unit of capacity',
           ['fixed cost', 'annual cost'],
         ],
         ['handling_cost', 'number', 0, 'Cost to handle one unit ($)', 7, '$7', ['variable cost', 'cost per unit']],
@@ -111,7 +112,7 @@ const TEMPLATE = (() => {
           0,
           'One-off cost to open it ($)',
           1500000,
-          '$12.50 per unit of capacity',
+          '$400,000 and $9 per unit of capacity',
           ['open cost', 'capex', 'investment'],
         ],
         [
@@ -120,7 +121,7 @@ const TEMPLATE = (() => {
           0,
           'One-off cost to close it ($)',
           800000,
-          '$6.50 per unit of capacity',
+          '$200,000 and $5 per unit of capacity',
           ['close cost'],
         ],
         [
@@ -286,6 +287,13 @@ const TEMPLATE = (() => {
       ],
     },
   };
+  // what a site costs where the file does not say: a part that comes with any building, and one that grows with its size
+  const COSTS = Object.fromEntries(
+    Object.entries({ run: [350000, 7], open: [400000, 9], close: [200000, 5] }).map(([k, [base, each]]) => [
+      k,
+      (capacity, scale) => Math.round(base + capacity * each * scale),
+    ]),
+  );
   const REQUIRED = Object.keys(TABLES).filter(t => TABLES[t].required);
   const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
@@ -323,14 +331,15 @@ const TEMPLATE = (() => {
     const st = abroad ? null : STATES.find(state) || STATES.find(more);
     const here = DEFAULTS.CITIES.filter(c => !where || c.country === where);
     const named = text => here.filter(c => plain(c.name) === text);
-    if (!st) return named(wanted)[0] || null;
-    const inState = [...named(`${wanted} ${st.code.toLowerCase()}`), ...named(wanted)];
+    const inState = st ? [...named(`${wanted} ${st.code.toLowerCase()}`), ...named(wanted)] : [];
     // “CA” behind a comma may also be Canada
-    return (
-      inState.find(c => c.country === 'US' && STATES.holds(st, c)) ||
-      inState.find(c => c.country === country(more)) ||
-      null
-    );
+    const best = st
+      ? inState.find(c => c.country === 'US' && STATES.holds(st, c)) || inState.find(c => c.country === country(more))
+      : named(wanted)[0];
+    if (best) return best;
+    // not a metro area: the longer list of cities
+    const p = WHERE.find({ city: wanted, state: state || (st ? st.code : more.replace(/\)/, '')), country: where === 'EU' ? '' : where }); // prettier-ignore
+    return p && (!where || country(p.nation) === where) ? { ...p, name: first, country: country(p.nation) } : null;
   }
 
   /* ---------------- network -> workbook ---------------- */
@@ -477,11 +486,10 @@ const TEMPLATE = (() => {
       } else if (c !== '\r') cell += c;
     }
     lines[lines.length - 1].push(cell.trim());
-    const [headers, ...rows] = lines.filter(l => l.some(v => v !== ''));
-    return {
-      headers: headers || [],
-      rows: rows.map(r => Object.fromEntries((headers || []).map((h, i) => [h, r[i] ?? '']))),
-    };
+    const [headers = [], ...rows] = lines.filter(l => l.some(v => v !== ''));
+    // a name that comes twice stays readable: the second “City” is “City #2”
+    const keys = headers.map((h, i) => (h && headers.indexOf(h) < i ? `${h} #${headers.slice(0, i + 1).filter(x => x === h).length}` : h)); // prettier-ignore
+    return { headers, rows: rows.map(r => Object.fromEntries(keys.map((h, i) => [h, r[i] ?? '']))) };
   }
   // which table a sheet or file is: by its name, otherwise by its headers
   function identify(name, headers) {
@@ -607,9 +615,13 @@ const TEMPLATE = (() => {
   }
 
   // tables: { name: { headers, rows: [{ header: value }] } } from a workbook, CSV files or pasted cells
-  //   options: name, unit, perVehicle (how many units fill a truck; scales the default costs), locate(lat, lon) -> country
+  //   options: name, unit, perVehicle (how many units fill a truck; scales the default costs), parcel (units may also go
+  //   as parcels, one each), locate(lat, lon) -> country
   // -> { report, net, defaults: [what was filled in] }
-  function read(tables, { name = 'My network', unit = 'units', perVehicle = 26, locate = () => '' } = {}) {
+  function read(
+    tables,
+    { name = 'My network', unit = 'units', perVehicle = 26, parcel = false, locate = () => '' } = {},
+  ) {
     const R = CHECK.report(name);
     const t = {};
     for (const [sheetName, sheet] of Object.entries(tables)) {
@@ -697,7 +709,7 @@ const TEMPLATE = (() => {
       R.error(
         'city',
         `No position for ${unknown.length === 1 ? 'one place' : `${unknown.length} places`}: ${names.join(', ')}${unknown.length > 5 ? '…' : ''}.`,
-        `Add lat and lon in ${[...new Set(unknown.map(u => u[0]))].join(' and ')}, or use the name of a large city nearby. The tool knows ${DEFAULTS.CITIES.length} cities; the state and country columns help when two share a name.`,
+        `Add lat and lon in ${[...new Set(unknown.map(u => u[0]))].join(' and ')}, or use the name of a large city nearby. The tool knows about ${Math.round((DEFAULTS.CITIES.length + WHERE.count()) / 500) * 500} cities; the state and country columns help when two share a name.`,
       );
     }
 
@@ -743,9 +755,9 @@ const TEMPLATE = (() => {
     const facilities = t.sites.map(r => ({
       id: r.site,
       capacity: r.capacity,
-      fixed_cost: r.running_cost ?? Math.round(r.capacity * cents(10)),
-      open_cost: r.opening_cost ?? (r.runs_today ? 0 : Math.round(r.capacity * cents(12.5))),
-      close_cost: r.closing_cost ?? Math.round(r.capacity * cents(6.5)),
+      fixed_cost: r.running_cost ?? COSTS.run(r.capacity, scale),
+      open_cost: r.opening_cost ?? (r.runs_today ? 0 : COSTS.open(r.capacity, scale)),
+      close_cost: r.closing_cost ?? COSTS.close(r.capacity, scale),
       existing: r.runs_today ? 1 : 0,
       handling_cost: r.handling_cost ?? cents(7),
       ...(r.min_load ? { min_load: r.min_load } : {}),
@@ -754,10 +766,10 @@ const TEMPLATE = (() => {
     const lacking = key => t.sites.filter(r => r[key] == null).length;
     const some = (n, of) => (n === of ? '' : ` (${n} of ${of})`);
     for (const [key, text] of [
-      ['running_cost', `Running cost: ${dollars(10)} per unit of capacity`],
+      ['running_cost', `Running cost: $350,000 a year and ${dollars(7)} per unit of capacity`],
       ['handling_cost', `Handling: ${dollars(7)} a unit`],
-      ['opening_cost', `Opening a site: ${dollars(12.5)} per unit of capacity`],
-      ['closing_cost', `Closing a site: ${dollars(6.5)} per unit of capacity`],
+      ['opening_cost', `Opening a site: $400,000 and ${dollars(9)} per unit of capacity`],
+      ['closing_cost', `Closing a site: $200,000 and ${dollars(5)} per unit of capacity`],
     ])
       if (lacking(key)) defaults.push(text + some(lacking(key), t.sites.length));
     if (!t.sites.some(r => r.runs_today)) defaults.push('No site runs today, so there is no “today” to compare with');
@@ -840,8 +852,10 @@ const TEMPLATE = (() => {
             .map(k => [k, +(m[k] * scale).toPrecision(4)]),
         ),
       });
-      modes.push(...DEFAULTS.MODES.map(fit));
-      defaults.push(`Transport: truck, part load, rail and express at typical rates, ${perVehicle} units to a truck`);
+      modes.push(...DEFAULTS.MODES.map(fit), ...(parcel ? [{ ...DEFAULTS.PARCEL }] : []));
+      defaults.push(
+        `Transport: truck, part load, rail${parcel ? ', express and parcel' : ' and express'} at typical rates, ${perVehicle} units to a truck${parcel ? ', one unit to a parcel' : ''}`,
+      );
     }
     if (!modes.some(m => +m.outbound !== 0))
       R.error(
@@ -932,6 +946,6 @@ const TEMPLATE = (() => {
       },
     };
   }
-  return { TABLES, REQUIRED, sheets, blank, csv, identify, read, city, country };
+  return { TABLES, REQUIRED, COSTS, sheets, blank, csv, identify, read, city, country };
 })();
 if (typeof module !== 'undefined') module.exports = TEMPLATE;

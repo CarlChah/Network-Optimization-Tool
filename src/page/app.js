@@ -4,6 +4,7 @@
 const APP = (() => {
   'use strict';
   const BASEMAP = /*@@BASEMAP@@*/ null;
+  PLACES.use(/*@@PLACES@@*/ null);
   const STORE = 'network-optimization/v3';
   const $ = selector => document.querySelector(selector);
   const clone = x => structuredClone(x);

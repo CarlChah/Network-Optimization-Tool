@@ -2,7 +2,7 @@
 // offers it next to the workbook.
 APP.brief = (() => {
   const { $, S, BASEMAP, goals, net, ofType, ready, short, unit } = APP;
-  const { escape, number, percent } = CHARTS;
+  const { escape, money, number, percent } = CHARTS;
   const { dashboard, panels } = APP;
   const box = $('#brief');
   let pages = null;
@@ -14,7 +14,7 @@ APP.brief = (() => {
     const o = r && r.options;
     const count = dashboard.count;
     const out = [
-      `${count(ofType('C').length, 'customer')}, ${count(ofType('W').length, 'possible site')} and ${count(ofType('S').length, 'source')}, with a demand of ${number(p.demand)} ${unit()} a year.${SAMPLES.list.some(s => s.name === net().name) ? ' This is a sample network with made-up data.' : ''}`,
+      `${count(ofType('C').length, 'customer')}, ${count(ofType('W').length, 'possible site')} and ${count(ofType('S').length, 'source')}, with a demand of ${number(p.demand)} ${unit()} a year.${[...SAMPLES.list.map(s => s.name), 'Example distributor'].includes(net().name) ? ' This is a sample network with made-up data.' : ''}`,
     ];
     const scope = {
       all: 'any site may open or close',
@@ -45,6 +45,16 @@ APP.brief = (() => {
       ...(S.scenario.blocked.length ? [`${count(S.scenario.blocked.length, 'lane')} closed`] : []),
     ];
     if (hand.length) out.push(`Decided by hand: ${hand.join(', ')}.`);
+    const paid = net().books;
+    if (paid)
+      out.push(
+        `Checked against last year’s books: today’s network was set to cost what was paid, ${[
+          paid.freight && `${money(paid.freight)} for freight to customers`,
+          paid.warehouses && `${money(paid.warehouses)} for warehouses`,
+        ]
+          .filter(Boolean)
+          .join(' and ')}.`,
+      );
     const events = S.scenario.events.filter(e => e.on);
     if (events.length)
       out.push(

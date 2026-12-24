@@ -1,17 +1,19 @@
-// Your own data in and out: what is needed, the workbook to fill in, reading files or pasted cells with a report that
-// says what to fix, a look at the network before it is used, and the plan as a workbook.
+// Your own data in and out: a list of shipments or the workbook, reading files or pasted cells with a report that says
+// what to fix, a look at the network and last year's bills before it is used, and the plan as a workbook.
 APP.data = (() => {
   const { $, S, net, goals, sum, ready } = APP;
-  const { escape, number, MONTHS } = CHARTS;
+  const { escape, number, money, percent, MONTHS } = CHARTS;
   const { TABLES } = TEMPLATE;
   const CHECK = UPLOAD_CHECK;
   const box = $('#data');
-  let tab = 'customers';
+  let tab = 'shipments';
   let settings = {}; // the choices from the start screen, for the network that comes in
   let given = null; // the tables read so far, by name, and what came out of them
   let result = null;
+  let ship = null; // a list of shipments: { table, options, made: what came out of it }
   let unit = 'pallets';
   let perVehicle = 26;
+  let bills = {}; // what was paid last year, to hold the model against
 
   /* ---------------- files out ---------------- */
   // a page shown inside Claude may not start downloads itself: there the viewer offers the file
@@ -39,12 +41,23 @@ APP.data = (() => {
     );
 
   /* ---------------- the dialog ---------------- */
+  const LIST = {
+    text: 'One row per shipment, best for a full year. Column names of the usual systems are recognized, so export it as it is.',
+    columns: Object.values(SHIPMENTS.FIELDS).map(([c, must, text, example, without]) => [
+      c,
+      '',
+      must,
+      text,
+      example,
+      without,
+    ]),
+  };
   function requirements() {
-    const t = TABLES[tab];
+    const t = tab === 'shipments' ? LIST : TABLES[tab];
     const names = Object.keys(TABLES);
     const must = names.filter(n => TABLES[n].required);
     const chip = n => `<button class="chip" data-table="${n}" aria-pressed="${n === tab}">${n}</button>`;
-    return `<div class="need"><p class="chips"><b>Needed</b> ${must.map(chip).join('')} <b>Optional</b> ${names
+    return `<div class="need"><p class="chips"><b>Either</b> ${chip('shipments')} <b>or</b> ${must.map(chip).join('')} <b>and if you like</b> ${names
       .filter(n => !must.includes(n))
       .map(chip)
       .join('')}</p>
@@ -52,46 +65,96 @@ APP.data = (() => {
       <div class="table-wrap"><table><thead><tr><th>Column</th><th></th><th>What to enter</th><th>Example</th><th>If you leave it out</th></tr></thead><tbody>${t.columns
         .map(
           ([c, , required, text, example, without]) =>
-            `<tr><td><code>${c}</code></td><td>${required ? '<em class="must">required</em>' : '<span class="hint">optional</span>'}</td><td>${text}</td><td><code>${escape(example)}</code></td><td>${escape(without)}</td></tr>`,
+            `<tr><td><code>${c}</code></td><td>${required ? `<em class="must">${t === LIST && c !== 'origin' ? 'one of the two' : 'required'}</em>` : '<span class="hint">optional</span>'}</td><td>${text}</td><td><code>${escape(example)}</code></td><td>${escape(without)}</td></tr>`,
         )
         .join('')}</tbody></table></div></div>`;
   }
   const issues = (list, cls) =>
     `<ol class="${cls}">${list.map(i => `<li><b>${escape(i.text)}</b>${i.fix ? `<span>${escape(i.fix)}</span>` : ''}</li>`).join('')}</ol>`;
+  // which column holds what, to be corrected where the guess is wrong
+  function columns(open) {
+    if (!ship) return '';
+    const { map, facts } = ship.made;
+    const heads = SHIPMENTS.titles(ship.table.headers).filter(Boolean);
+    const pick = ([k, [name]]) =>
+      `<label>${name[0].toUpperCase() + name.slice(1)}<select data-column="${k}"><option value="">not in the file</option>${heads.map(h => `<option value="${escape(h)}"${map[k] === h ? ' selected' : ''}>${escape(h)}</option>`).join('')}</select></label>`;
+    return `<details class="columns"${open ? ' open' : ''}><summary>Columns read from ${number(facts.rows)} rows</summary><div class="pairs">${Object.entries(SHIPMENTS.FIELDS).map(pick).join('')}</div></details>`;
+  }
+  const field = (k, text, hint, more = '') =>
+    `<label class="ask"><b>${text}</b><input type="text" data-ship="${k}" value="${escape(ship.options[k] || '')}" ${more}><span>${hint}</span></label>`;
+  // what a list of shipments cannot say
+  function questions() {
+    if (!ship) return '';
+    const f = ship.made.facts;
+    return `<h4>What the file cannot say</h4><div class="asks">
+      ${field('inbound', 'Where do the goods come from?', f.guess ? 'Ports, plants or suppliers. Until you say, they arrive at today’s sites, which makes a new site look a little dearer than it is.' : 'Each customer’s goods come from the best placed of these.', 'placeholder="Los Angeles, CA; Savannah, GA"')}
+      <label class="ask"><b>How full are today’s sites?</b><select data-ship="full">${[60, 70, 80, 85, 90, 95, 100].map(v => `<option value="${v}"${v === +(ship.options.full || 85) ? ' selected' : ''}>${v}%</option>`).join('')}</select><span>Sets how much they can grow before you need space.</span></label></div>`;
+  }
+  // last year's bills next to what the model gets for the same year
+  function books() {
+    const b = result.books;
+    if (!b) return '';
+    const row = (k, name, hint) => {
+      const by = b.by[k];
+      const off = bills[k] > 0 ? Math.abs(b.after[k] / bills[k] - 1) : 1;
+      const says = !(bills[k] > 0)
+        ? 'typical rates'
+        : off < 0.01
+          ? `now ${money(b.after[k])}: ${k === 'freight' ? 'freight prices' : 'running and handling costs'} set to ${number(by * 100)}% of typical`
+          : `cannot be reached: the model gets ${money(b.after[k])}`;
+      return `<tr><td><b>${name}</b><br><span class="hint">${hint}</span></td><td class="num">${money(b.before[k])}</td><td class="num">$ <input type="text" inputmode="decimal" data-bill="${k}" value="${bills[k] > 0 ? number(bills[k]) : ''}" placeholder="last year" aria-label="${name} last year"></td><td>${says}</td></tr>`;
+    };
+    const far = Object.keys(b.by).filter(k => bills[k] > 0 && (b.by[k] > 2.5 || b.by[k] < 0.4));
+    return `<h4>Does it match last year’s books?</h4><table class="books"><thead><tr><th>Today’s network</th><th class="num">The model</th><th class="num">You paid</th><th></th></tr></thead><tbody>
+      ${row('freight', 'Freight to customers', ship && ship.made.facts.bill ? 'Your figure is added up from the file' : 'All carriers, a year')}
+      ${row('warehouses', 'Warehouses', 'Rent, labor and overhead of the sites that run today')}</tbody></table>
+      ${far.length ? `<p class="warn">That is far from typical. Check what one unit is and how many fill a truck.</p>` : ''}${b.before.unmet > 0.001 ? `<p class="warn">Today’s sites cannot carry ${percent(b.before.unmet, 1)} of the demand, so the figures are too low. Check their capacity.</p>` : ''}`;
+  }
   function report() {
     if (!result) return '';
     const { report: R, net: n, defaults } = result;
     const names = Object.keys(given);
-    const read = names.length
-      ? `Read: ${names.map(x => `${escape(x)} (${given[x].rows.length} rows)`).join(', ')}.`
-      : '';
+    const read = [
+      ...(ship ? [`shipments (${number(ship.table.rows.length)} rows)`] : []),
+      ...names.map(x => `${escape(x)} (${given[x].rows.length} rows)`),
+    ];
+    const seen = read.length ? `Read: ${read.join(', ')}.` : '';
     const adjusted =
       R.warnings.length || R.notes.length
-        ? `<details><summary>${R.warnings.length + R.notes.length} things adjusted</summary>${issues([...R.warnings, ...R.notes.map(text => ({ text }))], 'issues soft')}</details>`
+        ? `<details><summary>${R.warnings.length + R.notes.length === 1 ? 'One thing' : R.warnings.length + R.notes.length + ' things'} adjusted</summary>${issues([...R.warnings, ...R.notes.map(text => ({ text }))], 'issues soft')}</details>`
         : '';
     if (!n)
-      return `<div class="outcome bad"><h3>${R.errors.length === 1 ? 'One thing' : R.errors.length + ' things'} to fix</h3><p class="hint">${read} Fix the file and drop it again; tables that were fine are kept.</p>${issues(R.errors, 'issues')}${adjusted}</div>`;
+      return `<div class="outcome bad"><h3>${R.errors.length === 1 ? 'One thing' : R.errors.length + ' things'} to fix</h3><p class="hint">${seen} ${ship ? 'Correct it here, or fix the file and drop it again.' : 'Fix the file and drop it again; tables that were fine are kept.'}</p>${issues(R.errors, 'issues')}${ship && ship.made.needsFrom ? `<div class="asks">${field('from', 'Which warehouses run today?', 'Cities, separated by semicolons. Every shipment is taken to come from the nearest one.', 'placeholder="Chicago, IL; Atlanta, GA"')}</div>` : ''}${columns(true)}${adjusted}</div>`;
     const of = type => n.nodes.filter(x => x.type === type).length;
+    const f = ship && ship.made.facts;
+    const day = t => new Date(t).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' }); // prettier-ignore
     const facts = [
-      [number(of('C')), 'customers'],
+      ...(f ? [[number(f.used), `shipments${f.last ? `, ${day(f.first)} to ${day(f.last)}` : ''}`]] : []),
+      [
+        number(of('C')),
+        !f || f.points === f.markets
+          ? 'customers'
+          : `markets, out of ${number(f.points)} places${f.spread >= 1 ? `, ${number(f.spread)} km away on average` : ''}`,
+      ],
       [number(of('W')), `sites, ${n.facilities.filter(f => f.existing).length} running today`],
       [number(of('S')), 'sources'],
       [number(sum(n.demand, d => d.qty)), `${escape(unit)} of demand a year`],
       [number(sum(n.facilities, f => f.capacity)), 'capacity a year'],
     ];
+    const filled = [...((ship && ship.made.assumed) || []), ...defaults];
     return `<div class="outcome good"><h3>Your network is ready</h3><div class="look"><canvas data-preview></canvas><div>
         <div class="tiles">${facts.map(([v, t]) => `<div class="tile"><span class="value">${v}</span><span class="sub">${t}</span></div>`).join('')}</div>
-        <div class="knobs"><label>One unit is a <input type="text" data-unit value="${escape(unit)}" maxlength="20" aria-label="Unit"></label><label>Units on a full truck <input type="number" data-per min="1" step="1" value="${perVehicle}"></label></div>
-        ${defaults.length ? `<h4>Filled in for you</h4><ul class="issues soft">${defaults.map(d => `<li>${escape(d)}</li>`).join('')}</ul><p class="hint">Everything can be changed in the tables later.</p>` : ''}${adjusted}</div></div>
-      <div class="actions"><span class="hint">${read}</span><button class="btn" data-again>Start over</button><button class="btn primary large" data-use>Use this network</button></div></div>`;
+        </div></div>${questions()}${books()}<div class="knobs"><label>One unit is a <input type="text" data-unit value="${escape(unit)}" maxlength="20" aria-label="Unit"></label><label>Units on a full truck <input type="number" data-per min="1" step="1" value="${perVehicle}"></label></div>
+        ${filled.length ? `<h4>Assumed for you</h4><ul class="issues soft">${filled.map(d => `<li>${escape(d)}</li>`).join('')}</ul><p class="hint">Everything can be changed in the tables later.</p>` : ''}${columns()}${adjusted}
+      <div class="actions go"><span class="hint">${seen}</span><button class="btn" data-again>Start over</button><button class="btn primary large" data-use>Show me the answer</button></div></div>`;
   }
   function render() {
     box.innerHTML = `<div class="sheet-in">
-      <header><div><h2 class="big">Your own data</h2><p>Three short tables are enough: customers, sites and sources. Files are read in your browser and stay on your computer.</p></div><button class="x" data-close aria-label="Close">×</button></header>
+      <header><div><h2 class="big">Your own data</h2><p>Last year’s shipments are enough. Files are read in your browser and stay on your computer.</p></div><button class="x" data-close aria-label="Close">×</button></header>
       <div class="steps">
-        <div><h3><i>1</i> Get the workbook</h3><p>Every column is explained inside.</p><div class="actions"><button class="btn" data-get="blank">Empty, one example row each</button><button class="btn" data-get="map"${net().nodes.length ? '' : ' disabled'}>Filled with the map on screen</button></div></div>
-        <div><h3><i>2</i> Fill it in</h3><p>City names are enough for places the tool knows. Your own exports work too: common column names are recognized.</p></div>
-        <div><h3><i>3</i> Bring it back</h3><label class="drop" id="drop"><input type="file" id="file" multiple accept=".xlsx,.csv,.tsv,.txt,.json" class="hidden-input"><b>Drop an Excel file or CSVs here</b><span>or click to choose. You can also copy cells in Excel and paste them here with Ctrl+V.</span></label></div>
+        <div><h3>A list of shipments</h3><p>As your transport or order system exports it: where from, where to, how much. Customers, today’s sites, seasons and freight prices come out of it.</p><div class="actions"><button class="btn" data-try>See it with an example</button><button class="btn" data-get="shipments">Get the example file</button></div></div>
+        <div><h3>Or the workbook</h3><p>Customers, sites and sources in three short tables, and every cost you know.</p><div class="actions"><button class="btn" data-get="blank">Empty, one example row each</button><button class="btn" data-get="map"${net().nodes.length ? '' : ' disabled'}>Filled with the map on screen</button></div></div>
+        <label class="drop" id="drop"><input type="file" id="file" multiple accept=".xlsx,.csv,.tsv,.txt,.json" class="hidden-input"><b>Drop an Excel file or CSVs here</b><span>or click to choose. You can also copy cells in Excel and paste them here with Ctrl+V.</span></label>
       </div>
       <div id="outcome">${report()}</div>
       <h3>What is needed</h3>${requirements()}
@@ -101,9 +164,16 @@ APP.data = (() => {
   }
   function open(more = {}) {
     settings = more;
-    given = result = null;
+    startOver();
     if (!box.open) box.showModal();
     render();
+  }
+
+  function startOver() {
+    given = result = ship = null;
+    bills = {};
+    unit = 'pallets';
+    perVehicle = 26;
   }
 
   // a lost sale costs about twice what the goods are worth, whatever a unit is
@@ -119,16 +189,55 @@ APP.data = (() => {
   }
 
   /* ---------------- files in ---------------- */
-  function understand(name) {
-    result = TEMPLATE.read(given, {
+
+  function understand(name, { stay = false } = {}) {
+    called = name;
+    let tables = given;
+    if (ship) {
+      const made = (ship.made = SHIPMENTS.read(ship.table, ship.options));
+      if (!made.tables) {
+        result = { report: made.report };
+        return show(stay);
+      }
+      if (!ship.unit) unit = made.unit;
+      if (!ship.truck) perVehicle = made.perVehicle;
+      if (bills.freight === undefined && made.facts.bill) bills.freight = made.facts.bill;
+      tables = { ...given, ...made.tables };
+    }
+    result = TEMPLATE.read(tables, {
       name,
       unit,
       perVehicle,
+      parcel: !!ship && ship.made.parcel,
       locate: (lat, lon) => NetworkMap.countryAt(APP.BASEMAP, lat, lon),
     });
+    if (ship) {
+      result.report.warnings.unshift(...ship.made.report.warnings);
+      result.report.notes.unshift(...ship.made.report.notes);
+    }
+    const n = result.net;
+    // pricing today takes a moment on very large networks, and there it is left out
+    if (n && n.demand.length * n.facilities.length < 3e4) {
+      result.books = BOOKS.fit(n, bills);
+      if (result.books) {
+        result.net = result.books.net;
+        const paid = Object.fromEntries(Object.entries(bills).filter(([, v]) => v > 0));
+        if (Object.keys(paid).length) result.net.books = paid;
+      }
+    }
+    show(stay);
+  }
+  function show(stay) {
+    const at = box.scrollTop;
+    // the field the person has moved on to keeps the cursor
+    const { dataset = {} } = document.activeElement || {};
+    const kind = ['ship', 'bill', 'column', 'unit', 'per'].find(k => dataset[k] != null);
+    const spot = kind && `[data-${kind}${dataset[kind] ? `="${dataset[kind]}"` : ''}]`;
     render();
-    const at = box.querySelector('#outcome');
-    if (at) at.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (stay && spot && box.querySelector(spot)) box.querySelector(spot).focus({ preventScroll: true });
+    const panel = box.querySelector('#outcome');
+    if (stay) box.scrollTop = at;
+    else if (panel) panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
   async function take(files) {
     const R = CHECK.report('');
@@ -158,6 +267,11 @@ APP.data = (() => {
   // a table that arrives again replaces the earlier one of the same kind
   function keepTable(name, table) {
     if (!table || !table.headers || !table.headers.some(h => String(h ?? '').trim())) return;
+    if (SHIPMENTS.looks(table.headers)) {
+      ship = { table, options: {} };
+      bills = {};
+      return;
+    }
     const is = TEMPLATE.identify(name, table.headers);
     given[is && !/^read ?me$/i.test(name.trim()) ? is : name] = table;
   }
@@ -184,10 +298,26 @@ APP.data = (() => {
     APP.load(study.scenario, 'Opened your study');
   }
 
+  // An entry counts when its field is left, which is also the moment a button is pressed. So the page is drawn again a
+  // little later, when that click has arrived, and a click that comes first does not wait for it.
+  let due = 0;
+  let called = 'My network';
+  const soon = () => {
+    clearTimeout(due);
+    due = setTimeout(catchUp, 250);
+  };
+  function catchUp() {
+    if (!due) return;
+    clearTimeout(due);
+    due = 0;
+    if (given && result) understand(called, { stay: true });
+  }
+
   box.addEventListener('click', e => {
     if (e.target === box) return box.close();
     const b = e.target.closest('button');
     if (!b) return;
+    catchUp();
     const { table, get } = b.dataset;
     if (b.dataset.close != null) box.close();
     if (table) {
@@ -199,15 +329,27 @@ APP.data = (() => {
     if (get === 'blank') workbook('network-data.xlsx', TEMPLATE.blank());
     if (get === 'map') workbook('network-data.xlsx', TEMPLATE.sheets(net()));
     if (get === 'project') project();
+    if (get === 'shipments') {
+      const { headers, rows } = SHIPMENTS.example(ANALYSIS.random(7).uniform);
+      save('shipments-example.csv', new Blob([[headers, ...rows].map(r => r.join(',')).join('\n')], { type: 'text/csv' })); // prettier-ignore
+    }
+    if (b.dataset.try != null) {
+      const { headers, rows } = SHIPMENTS.example(ANALYSIS.random(7).uniform);
+      startOver();
+      given = {};
+      ship = { table: { headers, rows: rows.map(r => Object.fromEntries(headers.map((h, i) => [h, r[i]]))) }, options: {} }; // prettier-ignore
+      understand('Example distributor');
+    }
     if (b.dataset.again != null) {
-      given = result = null;
+      startOver();
       render();
     }
-    if (b.dataset.use != null) {
+    if (b.dataset.use != null && result && result.net) {
       box.close();
       const chosen = APP.panels.goalsOf(settings.goals || {}, result.net);
-      const { run, ask = '', ...more } = settings;
+      const { run, ask = result.net.facilities.some(f => f.existing) ? 'decide' : '', ...more } = settings;
       const goals = { ...MODEL.GOALS, ...chosen, lostSale: lostSale(result.net) };
+      if (ship) goals.sizes = 1; // the file says nothing about how large a new site should be
       const scenario = APP.fresh(result.net, { ...more, goals });
       if (run) run(scenario); // the problem picked on the first screen
       APP.today.open(ask);
@@ -220,9 +362,16 @@ APP.data = (() => {
       take([...t.files]);
       return;
     }
+    const { column, ship: option, bill } = t.dataset;
     if (t.dataset.unit != null) unit = t.value.trim() || 'units';
     if (t.dataset.per != null) perVehicle = Math.max(1, Math.round(+t.value) || 26);
-    if (t.dataset.unit != null || t.dataset.per != null) understand(result.net.name);
+    if (ship && t.dataset.unit != null) ship.unit = true;
+    if (ship && t.dataset.per != null) ship.truck = true;
+    if (column) ship.options.map = { ...ship.options.map, [column]: t.value };
+    if (column) bills = {};
+    if (option) ship.options[option] = t.value;
+    if (bill) bills[bill] = Math.max(0, CHECK.num(t.value) || 0);
+    if (column || option || bill || t.dataset.unit != null || t.dataset.per != null) soon();
   });
   for (const type of ['dragover', 'dragleave', 'drop'])
     box.addEventListener(type, e => {

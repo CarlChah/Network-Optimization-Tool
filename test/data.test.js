@@ -59,8 +59,8 @@ test('names and a few numbers are enough, and what was filled in is listed', () 
   const { report, net, defaults } = read();
   assert.deepEqual(report.errors, []);
   assert.equal(net.nodes.find(n => n.id === 'Montréal, QC').country, 'CA');
-  assert.equal(net.facilities[0].fixed_cost, 200000);
-  assert.ok(defaults.some(d => /Running cost: \$10 per unit/.test(d)));
+  assert.equal(net.facilities[0].fixed_cost, 350000 + 7 * 20000);
+  assert.ok(defaults.some(d => /Running cost: \$350,000 a year and \$7 per unit/.test(d)));
   assert.equal(MODEL.solve({ net }).unmet, 0);
 });
 
@@ -190,7 +190,9 @@ test('the state decides between two cities of one name', () => {
   assert.equal(at('Portland/Oregon'), -123);
   assert.equal(at('Portland, ME', 'customer'), -70);
   assert.equal(at('Columbus, OH'), -83);
-  assert.equal(at('Columbus (GA)'), undefined); // the tool only knows the one in Ohio, so it asks
+  assert.equal(at('Columbus (GA)'), -85); // the metro area is the one in Ohio
+  assert.equal(at('Columbus (ME)'), undefined); // there is none, so it asks
+  assert.equal(at('Waco, TX'), -97); // not a metro area
   assert.equal(at('Toronto, CA'), -79); // Canada, not California
   assert.equal(at('Berlin, Germany'), 13);
   const states = SAMPLES.CITIES.filter(c => c.country === 'US').map(c =>

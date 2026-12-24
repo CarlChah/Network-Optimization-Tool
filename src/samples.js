@@ -10,6 +10,15 @@ const SAMPLES = (() => {
   ];
   // A mode can charge per vehicle (trip and km), per unit (flat and km), or both. Trucks are priced at what one costs to
   // run, about $1.45 a km; small orders are cheaper as a part load, which is priced per pallet.
+  // a box to the door, priced by how far it goes
+  const PARCEL = {
+    id: 'ground parcel',
+    zones: '240: 7.9, 480: 8.4, 965: 9.1, 1600: 9.9, 2250: 10.8, 2900: 12.1, 9999: 13.6',
+    speed_km_per_day: 800,
+    handling_days: 1,
+    ef_kg_per_unit_km: 0.0013,
+    outbound: 1,
+  };
   const MODES = [
     {
       id: 'truck',
@@ -397,14 +406,7 @@ const SAMPLES = (() => {
       modes: [
         { ...MODES[0], vehicle_units: 1600, outbound: 0 },
         { ...MODES[2], vehicle_units: 1600 },
-        {
-          id: 'ground parcel',
-          zones: '240: 7.9, 480: 8.4, 965: 9.1, 1600: 9.9, 2250: 10.8, 2900: 12.1, 9999: 13.6',
-          speed_km_per_day: 800,
-          handling_days: 1,
-          ef_kg_per_unit_km: 0.0013,
-          outbound: 1,
-        },
+        PARCEL,
         {
           id: 'zone skip',
           cost_per_km: 1.45,
@@ -531,6 +533,7 @@ const SAMPLES = (() => {
   return {
     CITIES: PLACES,
     MODES,
+    PARCEL,
     DUTIES,
     PRODUCTS,
     newSite,

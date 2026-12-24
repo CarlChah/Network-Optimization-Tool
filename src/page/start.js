@@ -62,6 +62,7 @@ APP.start = (() => {
   ];
   const pick = { problem: 'freight', network: 'northAmerica', scope: 'all', style: 'Lowest cost', years: 5, growth: 5 };
   let chosen = false; // the network was picked by hand, so a problem does not change it
+  let asked = false; // the problem was picked by hand, so it is meant for your own data too
   let tuned = false; // "Fine-tune" is open
   const nets = Object.fromEntries(SAMPLES.list.map(s => [s.id, s.make()]));
   const problem = () => PROBLEMS.find(p => p.id === pick.problem);
@@ -138,7 +139,7 @@ APP.start = (() => {
     const { run = () => {}, ask = 'decide' } = problem();
     S.first = false;
     box.close();
-    if (pick.network === 'own') return APP.data.open({ ...settings(), run, ask });
+    if (pick.network === 'own') return APP.data.open({ ...settings(), run, ask: ask || undefined });
     const net = SAMPLES.templates[pick.network]();
     const scenario = APP.fresh(net, settings(net));
     if (pick.network !== 'blank') run(scenario);
@@ -158,10 +159,14 @@ APP.start = (() => {
       go();
       return APP.tour.begin();
     }
-    if (b.dataset.problem) choose(b.dataset.problem);
+    if (b.dataset.problem) {
+      asked = true;
+      choose(b.dataset.problem);
+    }
     if (b.dataset.net) {
       chosen = true;
       pick.network = b.dataset.net;
+      if (!isSample() && !asked) choose('look');
       const sample = SAMPLES.list.find(s => s.id === pick.network);
       if (sample) pick.growth = problem().growth ?? sample.growth;
     }

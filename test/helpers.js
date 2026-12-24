@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const SAMPLES = require('../src/samples.js');
+require('../src/places.js').use(require('../data/places.json'));
 
 exports.sample = (more = {}) => ({
   net: SAMPLES.templates.east(),
