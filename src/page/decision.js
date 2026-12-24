@@ -1,7 +1,7 @@
 // "Is it worth doing?": the options next to each other with their money in and out, what waiting costs, what happens if
 // the assumptions are wrong, and what to do next. The numbers come from decision.js; the brief uses the same words.
 APP.decision = (() => {
-  const { $, S, short, unit, facility, list: names } = APP;
+  const { $, S, short, unit, facility, sum, list: names } = APP;
   const { escape, number, money, percent } = CHARTS;
   const { count } = APP.dashboard;
   const place = APP.place;
@@ -10,6 +10,7 @@ APP.decision = (() => {
   let seen = null; // the answer whose recommendation was put on the map
 
   const ask = again => APP.ask('decide', { kind: 'decide', options: { ...S.scenario.longTerm } }, { again });
+  const PACES = [1, 2, 3, 4, 99]; // moves a year; the last means no limit
   const VERBS = {
     open: 'open',
     rent: 'rent space in',
@@ -133,10 +134,15 @@ APP.decision = (() => {
         `No change pays for itself within ${years} years at the pace you set.`,
       ];
     const gains = aims(r);
+    const late = hurry(r);
+    const alone =
+      late && late.more > -p.value * 0.25
+        ? ` The limit of ${count(r.options.pace, 'move')} a year alone costs ${money(late.more)}.`
+        : '';
     if (p.value < 0)
       return [
         `${moves(p)}.`,
-        `It takes ${money(p.invest)} and costs ${money(-p.value)} more than changing nothing over ${years} years in today’s money.${gains ? ` For that, ${gains}. It pays if that is worth ${CHARTS.price(each(r), each(r) < 10 ? 2 : 0)} on every one of the ${unit()} you deliver.` : ''}`,
+        `It takes ${money(p.invest)} and costs ${money(-p.value)} more than changing nothing over ${years} years in today’s money.${gains ? ` For that, ${gains}. It pays if that is worth ${CHARTS.price(each(r), each(r) < 10 ? 2 : 0)} on every one of the ${unit()} you deliver.` : ''}${alone}`,
       ];
     const more = aims(r, { fast: false });
     return [
@@ -405,7 +411,7 @@ APP.decision = (() => {
           ? 'Pricing the wait…'
           : ''
     }</p>
-      <div class="knobs">${choice('growth', 'Demand grows', [-5, 0, 3, 5, 10, 15, 20, 30], v => `${v}% a year`)}${choice('lead', 'A new site runs after', [1, 3, 6, 9, 12], v => count(v, 'month'))}${choice('pace', 'Most moves a year', [1, 2, 3, 4, 99], v => (v > 6 ? 'no limit' : v))}${choice('years', 'Look ahead', [3, 5, 7, 10], v => `${v} years`)}<span class="pair"><button class="btn small" data-present title="A short show of this decision on the full screen: today, each step, the money and the risk">▶ Present it</button><button class="btn small" data-memo>Put it in a brief</button>${p.id === 'stay' ? '' : '<button class="btn small" data-finance title="Year by year in Excel, with live formulas">For finance</button>'}</span></div>
+      <div class="knobs">${choice('growth', 'Demand grows', [-5, 0, 3, 5, 10, 15, 20, 30], v => `${v}% a year`)}${choice('lead', 'A new site runs after', [1, 3, 6, 9, 12], v => count(v, 'month'))}${choice('pace', 'Most moves a year', PACES, v => (v > 6 ? 'no limit' : v))}${choice('years', 'Look ahead', [3, 5, 7, 10], v => `${v} years`)}<span class="pair"><button class="btn small" data-present title="A short show of this decision on the full screen: today, each step, the money and the risk">▶ Present it</button><button class="btn small" data-memo>Put it in a brief</button>${p.id === 'stay' ? '' : '<button class="btn small" data-finance title="Year by year in Excel, with live formulas">For finance</button>'}</span></div>
       <div class="finding right"><div class="plot stack"><h3>Money in and out against changing nothing, added up</h3><div class="plot"></div></div>
       <div class="facts"><div class="seg small" role="tablist" aria-label="Details">${Object.entries(TABS)
         .map(([k, text]) => `<button role="tab" data-decide="${k}" aria-selected="${tab === k}">${text}</button>`)
@@ -486,6 +492,36 @@ APP.decision = (() => {
       }`,
     };
   }
+  // what the limit on moves a year costs, and the faster freight that has to keep a delivery promise until the sites run
+  function hurry(r) {
+    const once = r.rows.find(x => x.id === 'once');
+    const p = best(r);
+    const { pace } = r.options;
+    if (!once || once.moves <= pace) return null;
+    const more = once.value - p.value;
+    if (more < Math.abs(p.value) * 0.05 || more < r.stay[0].cost * 0.005) return null;
+    const all = `all ${count(once.moves, 'move')} in year 1 would ${
+      once.value >= 0
+        ? `be worth ${money(once.value)}`
+        : `cost ${money(-once.value)} more than changing nothing instead of ${money(-p.value)}`
+    }`;
+    const quickest = APP.net()
+      .modes.filter(m => +m.outbound !== 0)
+      .reduce((a, b) => (a && +a.speed_km_per_day >= +b.speed_km_per_day ? a : b), null);
+    const share = plan => {
+      const out = plan.lanes.filter(l => l.kind !== 'in');
+      return sum(out.filter(l => l.mode === quickest.id).map(l => l.qty)) / Math.max(1, sum(out.map(l => l.qty)));
+    };
+    const [first, last] = r.way && r.way[0] && quickest && p.id !== 'stay' ? [share(r.way[0]), share(p.plan)] : [0, 0];
+    const meanwhile =
+      +S.scenario.goals.fastShare > 0 && first - last > 0.02
+        ? ` Until the new sites run, ${percent(first)} of the volume goes by ${quickest.id} to keep the promise; later it is ${percent(last)}.`
+        : '';
+    return {
+      more,
+      text: `The limit of ${count(pace, 'move')} a year costs ${money(more)}: ${all}, if your people can handle that.${meanwhile}`,
+    };
+  }
   // contract space in the same places, where that is as good for much less money up front
   function renting(r) {
     const p = best(r);
@@ -500,6 +536,8 @@ APP.decision = (() => {
       const p = best(r);
       const { years, pace } = r.options;
       const cheap = renting(r);
+      const late = hurry(r);
+      const more = PACES.find(v => v > pace);
       const why = x =>
         x === p
           ? 'recommended'
@@ -519,6 +557,7 @@ APP.decision = (() => {
         ${quick ? `<p class="hint">Before anyone moves: <b>${money(quick.won)} a year</b> can be won with the sites of today. <button class="btn small" data-quick>See how</button></p>` : ''}
         ${SHIPMENTS.guessed(APP.net()) ? `<p class="hint">The goods are taken to arrive at today’s sites, which holds back new ones. ${APP.data.asks() ? '<button class="btn small" data-inbound>Say where they come from</button>' : 'Put your ports, plants or suppliers on the map to change that.'}</p>` : ''}
         ${cheap ? `<p class="hint">${escape(cheap)} ${quotes} <button class="btn small" data-allow-rent>Let the plan rent</button></p>` : ''}
+        ${late ? `<p class="hint">${escape(late.text)} <button class="btn small" data-pace="${more}">${more > 6 ? 'Lift the limit' : `Try ${more} a year`}</button></p>` : ''}
         ${leftOut(r) ? `<p class="hint">${escape(leftOut(r))}</p>` : ''}
         ${goods(r) ? `<p class="hint">${escape(goods(r))}</p>` : ''}
         <p class="hint">Worth is the saving against changing nothing, less the one-off costs, in today’s money at ${r.options.discount}% a year. Costs rise ${r.options.inflation}% a year. On time: within ${+S.scenario.goals.fastDays} days.</p>`;
@@ -621,6 +660,11 @@ APP.decision = (() => {
       by.value = by.value === 'change' ? '' : 'change';
       by.dispatchEvent(new Event('change'));
       APP.dashboard.render();
+    }
+    if (b.dataset.pace) {
+      const limit = document.querySelector('#dock [data-long=pace]');
+      limit.value = b.dataset.pace;
+      return limit.dispatchEvent(new Event('change', { bubbles: true }));
     }
     if (b.dataset.quick !== undefined) return APP.questions.ask('inplace');
     if (b.dataset.switch !== undefined) return APP.questions.ask('tariffs');

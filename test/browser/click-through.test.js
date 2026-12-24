@@ -210,6 +210,30 @@ test('the examples for typing name places of the network on screen, and work', (
     assert.equal(await page.evaluate(x => APP.modeOf(x), id), 'closed');
   }));
 
+test('the limit on moves a year has a price, and can be lifted next to it', () =>
+  visit(DESK, async page => {
+    await start(page, 'speed', 'northAmerica');
+    await page.waitForSelector('#dockBody [data-pace]');
+    const worth = () =>
+      page.evaluate(() => {
+        const { result: r } = APP.answerTo('decide');
+        return r.rows.find(x => x.id === r.pick).value;
+      });
+    const before = await worth();
+    assert.match(
+      await page.innerText('#dockBody'),
+      /The limit of 2 moves a year costs \$[\d.]+M: all \d moves in year 1/,
+    );
+    assert.match(await page.innerText('#dockBody'), /% of the volume goes by express to keep the promise/);
+    await page.click('#dockBody [data-pace]');
+    await page.waitForFunction(() => {
+      const { state, result } = APP.answerTo('decide') || {};
+      return state === 'done' && result.options.pace === 3;
+    });
+    assert.ok((await worth()) > before);
+    assert.equal(await page.inputValue('#dockBody [data-long=pace]'), '3');
+  }));
+
 test('a new tariff shows what paying, switching and moving cost, also as an example', () =>
   visit(DESK, async page => {
     await start(page, 'tariffs', 'europe');
