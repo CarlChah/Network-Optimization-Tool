@@ -10,6 +10,7 @@ APP.questions = (() => {
   const GROUPS = {
     'The decision': [
       ['best', 'Which network is best?', 'Sites to open, close and keep'],
+      ['inplace', 'What can we win right away?', 'Without moving a warehouse'],
       ['decide', 'Is it worth doing?', 'Options, payback, the cost of waiting'],
       ['when', 'When should we make each move?', 'A yearly plan with growth and budget'],
       ['hold', 'Does the plan still hold?', 'Newer numbers, and what to watch'],
@@ -222,6 +223,7 @@ APP.questions = (() => {
     decide: body => APP.decision.draw(body),
     offer: body => APP.offer.draw(body),
     hold: body => APP.hold.draw(body),
+    inplace: body => APP.inplace.draw(body),
 
     /* ---- when ---- */
     when(body) {

@@ -138,6 +138,7 @@ const APP = (() => {
     if (kind === 'rounds') return ANALYSIS.rounds(scenario, plan, options.stops, (r, n, of) => post({ ...r, n, of }));
     if (kind === 'ways') return ANALYSIS.ways(scenario, plan);
     if (kind === 'offer') return ANALYSIS.offer(scenario, plan, options, post);
+    if (kind === 'inplace') return ANALYSIS.inPlace(scenario, plan, options, post);
     if (kind === 'hold') return ANALYSIS.hold(scenario, plan, options, post);
     if (kind === 'why') return ANALYSIS.why(scenario, plan, job.id, (r, n, of) => post({ ...r, n, of }));
     if (kind === 'simulate') return SIMULATE.many(scenario, plan, options.runs, (n, of) => post({ n, of }));

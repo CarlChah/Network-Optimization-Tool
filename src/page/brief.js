@@ -131,6 +131,7 @@ APP.brief = (() => {
   function refresh() {
     if (!box.open || !ready()) return;
     const list = parts();
+    if (APP.inplace.can()) list.inplace = { busy: APP.inplace.ask().state === 'busy' };
     const left = Object.values(list).filter(x => x.busy).length;
     const { length: all } = Object.values(list);
     pages = null;

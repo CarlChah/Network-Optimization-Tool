@@ -22,11 +22,13 @@ The decision is large, hard to undo, and usually waits for a study. This tool gi
 
 **2. Bring last year's shipments.** An Excel or CSV export from the transport or order system is enough, as it comes. More on that [below](#your-own-data).
 
-**3. See if it is worth doing.** Changing nothing, the best single move, a step-by-step plan, everything at once, and renting instead of building stand next to each other, with the investment, the payback month by month and the value over the coming years. Then the questions that decide it: what today's network costs if nothing changes, what is left when demand or freight comes out 20% lower, the moves cost double or everything runs a year late, and the most each new site may cost before another place is better. For sales it names the customers who get their orders later and has you tell them first; for finance it says how much more or less money sits in stock.
+**3. Take what needs no building first.** The tool works out what today's sites can still give: serving customers from the right one, letting neighbors share a truck, delivering less often, restocking in smaller lots, dropping the slowest articles. Each counts on top of the one before, so nothing is counted twice, and you untick what your customers or suppliers would not accept. Then it shows what new sites add to that. On the sample retailer, running the present warehouses better is worth more than moving any.
+
+**4. See if it is worth doing.** Changing nothing, the best single move, a step-by-step plan, everything at once, and renting instead of building stand next to each other, with the investment, the payback month by month and the value over the coming years. Then the questions that decide it: what today's network costs if nothing changes, what is left when demand or freight comes out 20% lower, the moves cost double or everything runs a year late, and the most each new site may cost before another place is better. For sales it names the customers who get their orders later and has you tell them first; for finance it says how much more or less money sits in stock.
 
 ![Is it worth doing? The options, their payback and the cost of waiting](docs/decision.jpg)
 
-**4. Take it to the meeting.** **Export plan** writes three things:
+**5. Take it to the meeting.** **Export plan** writes three things:
 
 - **A brief** of three pages as a PDF. The first page is the decision: what to do, what it takes, when the money is back and what the alternatives are. The other two hold the dated next steps, where the saving comes from, what could go wrong, and what the numbers rest on.
 - **Slides** with the same story for PowerPoint. Nothing on them is a picture: the titles, tables, charts and the map can all be edited.
@@ -34,11 +36,11 @@ The decision is large, hard to undo, and usually waits for a study. This tool gi
 
 The plan itself is also available as a workbook, down to every lane.
 
-**5. Get real prices.** **Request for quotes** writes an Excel file with what warehouse providers and carriers need to know: volumes, stock, trucks and deliveries for each new site, and every lane with its yearly loads. They fill in the yellow cells. Drop their answers on the page, and the plan is worked out again with real prices: which offers to take, the most each one may ask, and the cheapest carrier on every lane.
+**6. Get real prices.** **Request for quotes** writes an Excel file with what warehouse providers and carriers need to know: volumes, stock, trucks and deliveries for each new site, and every lane with its yearly loads. They fill in the yellow cells. Drop their answers on the page, and the plan is worked out again with real prices: which offers to take, the most each one may ask, and the cheapest carrier on every lane.
 
 ![Four quotes in one table: what each one saves and the most it may ask](docs/offer.jpg)
 
-**6. Keep it right.** A network plan is usually made once and then ages. Drop in the newest shipments, and the tool says whether the plan still holds: how volume, customers and freight prices on the same lanes have moved, which sites opened or closed since, and what sticking to the plan costs against the best one now. Three months are enough, since the season is taken into account. It also says when to look again, such as when volume grows by 20% or freight by 40%, and what to do then.
+**7. Keep it right.** A network plan is usually made once and then ages. Drop in the newest shipments, and the tool says whether the plan still holds: how volume, customers and freight prices on the same lanes have moved, which sites opened or closed since, and what sticking to the plan costs against the best one now. Three months are enough, since the season is taken into account. It also says when to look again, such as when volume grows by 20% or freight by 40%, and what to do then.
 
 ![Newer shipments against the plan made before: it still holds, and when to look again](docs/hold.jpg)
 
@@ -51,6 +53,7 @@ New to it? Press **Show me around**. Nine short stops let you try each part on a
 | Question | What you get |
 |---|---|
 | Which network is best? | Sites to open, extend, close and keep, who serves whom, and what it saves. A switch on the map shows today's network next to it |
+| What can we win right away? | What better use of today's sites saves, what it asks of customers and suppliers, which customers to move first, and what new sites still add on top |
 | How many sites do we need? | The cost of running one more or one fewer |
 | Why this site, why not that one? | Click a site: what it saves and adds, and what would have to change for the answer to turn |
 | Where should new sites go? | The best spots anywhere on the map, tested against your own candidates |

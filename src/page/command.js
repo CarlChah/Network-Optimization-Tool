@@ -113,6 +113,8 @@
       out.push({ text: 'Which orders share a truck?', run: () => APP.questions.ask('rounds') });
     if (/\b(payback|pay back|worth|roi|npv|business case|waiting|do nothing|invest(ment)?)\b/.test(s))
       out.push({ text: 'Is it worth doing?', run: () => APP.questions.ask('decide') });
+    if (/\b(quick|right away|now|without moving|easy|low.hanging)\b/.test(s))
+      out.push({ text: 'What can we win right away?', run: () => APP.questions.ask('inplace') });
     if (/\b(offers?|quotes?|rfq|bids?|3pl|outsourc\w*|provider)\b/.test(s))
       out.push({ text: 'Is this offer any good?', run: () => APP.questions.ask('offer') });
     if (/\b(hold|holds|newer|update|updated|latest|next year|still|look again|changed)\b/.test(s)) {

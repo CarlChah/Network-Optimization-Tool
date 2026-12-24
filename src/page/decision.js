@@ -166,8 +166,13 @@ APP.decision = (() => {
     const add = (at, ...what) => list.push([at, ...what]);
     const limit = id => (r.limits || []).find(l => l.id === id);
     const first = p.steps.find(s => s.moves.length);
+    const quick = APP.inplace.summary();
+    const run = quick
+      ? [['Run today’s sites better', `worth ${money(quick.won)} a year without moving one: ${quick.how}`]]
+      : [];
     if (!first)
       return [
+        ...run.map(what => [month(0), ...what]),
         [month(12), CHECK, 'with the shipments of the year, or sooner if freight, duties or demand change a lot'],
       ];
     const closing = p.steps
@@ -175,6 +180,7 @@ APP.decision = (() => {
       .filter(m => m[0] === 'close')
       .map(m => m[1]);
     const fresh = [...new Set(p.steps.flatMap(s => s.moves).filter(m => ['open', 'rent'].includes(m[0])).map(m => m[1]))]; // prettier-ignore
+    for (const what of run) add(0, ...what);
     add(0, ASK, `${fresh.length ? `for space in ${names(fresh)}, and ` : ''}for freight on the largest lanes`);
     if (closing.length)
       add(
@@ -352,6 +358,7 @@ APP.decision = (() => {
       <div class="facts"><div class="seg small" role="tablist" aria-label="Details">${Object.entries(TABS)
         .map(([k, text]) => `<button role="tab" data-decide="${k}" aria-selected="${tab === k}">${text}</button>`)
         .join('')}</div><div data-part></div></div></div>`;
+    if (a.state === 'done' && APP.inplace.can()) APP.inplace.ask();
     const lines = r.rows
       .filter(x => x.id !== 'stay')
       .map(x => ({ id: x.id, name: name(x), values: x.cash, strong: x === p, back: x.payback }));
@@ -439,12 +446,14 @@ APP.decision = (() => {
             : x.moves > pace
               ? `${x.moves} moves in one year`
               : '';
+      const quick = APP.inplace.summary();
       el.innerHTML = `<table class="pick"><thead><tr><th>Option</th><th class="num">One-off</th><th class="num">Pays back</th><th class="num">Worth over ${years} years</th><th class="num">Cost in year ${years}</th><th class="num">On time</th></tr></thead><tbody>${r.rows
         .map(
           x =>
             `<tr${x === p ? ' class="now"' : ''}><td><button class="link" data-option="${x.id}" aria-pressed="${shown === x.id}" title="Show it on the map">${escape(name(x))}</button>${why(x) ? ` <small class="hint">${why(x)}</small>` : ''}</td><td class="num">${x.invest ? money(x.invest) : '–'}</td><td class="num">${x.id === 'stay' ? '–' : pays(x.payback)}</td><td class="num">${x.id === 'stay' ? '–' : money(x.value, true)}</td><td class="num">${money(x.end.cost)}</td><td class="num">${percent(x.end.fast)}</td></tr>`,
         )
         .join('')}</tbody></table>
+        ${quick ? `<p class="hint">Before anyone moves: <b>${money(quick.won)} a year</b> can be won with the sites of today. <button class="btn small" data-quick>See how</button></p>` : ''}
         ${SHIPMENTS.guessed(APP.net()) ? `<p class="hint">The goods are taken to arrive at today’s sites, which holds back new ones. ${APP.data.asks() ? '<button class="btn small" data-inbound>Say where they come from</button>' : 'Put your ports, plants or suppliers on the map to change that.'}</p>` : ''}
         ${cheap ? `<p class="hint">${escape(cheap)} ${quotes} <button class="btn small" data-allow-rent>Let the plan rent</button></p>` : ''}
         ${leftOut(r) ? `<p class="hint">${escape(leftOut(r))}</p>` : ''}
@@ -549,6 +558,7 @@ APP.decision = (() => {
       by.dispatchEvent(new Event('change'));
       APP.dashboard.render();
     }
+    if (b.dataset.quick !== undefined) return APP.questions.ask('inplace');
     if (b.dataset.watch !== undefined) return APP.questions.ask('hold');
     if (b.dataset.inbound !== undefined) return APP.data.again('inbound');
     if (b.dataset.ask !== undefined) APP.data.askForQuotes({ plan: best(ask().result).plan });

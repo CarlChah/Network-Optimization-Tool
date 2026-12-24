@@ -38,6 +38,7 @@ const PAGE = [
     'decision',
     'offer',
     'hold',
+    'inplace',
     'questions',
     'live',
     'today',

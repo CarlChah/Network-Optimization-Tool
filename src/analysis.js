@@ -918,8 +918,80 @@ const ANALYSIS = (() => {
       .sort((a, b) => b.each - a.each);
   }
 
+  /* ---------------- what today's sites can still give ---------------- */
+  // Better ways to run the sites that are there, without opening or closing one: { id: scenario => scenario }. Those that
+  // change nothing in this network are left out.
+  function levers(scenario) {
+    const { net } = scenario;
+    const G = { ...M.GOALS, ...scenario.goals };
+    const goals = more => s => ({ ...s, goals: { ...s.goals, ...more } });
+    const change = (list, key, by) => list.map(x => (+x[key] ? { ...x, [key]: x[key] * by } : x));
+    const list = {
+      // every customer from the best of today's sites, instead of the one the shipments show
+      assign: (net.current || []).length && (s => ({ ...s, net: { ...s.net, current: [] } })),
+      share: G.stops < 2 && goals({ stops: 4 }),
+      bulk: s => ({
+        ...goals({ deliveries: G.deliveries / 2 })(s),
+        net: { ...s.net, nodes: change(s.net.nodes, 'orders_per_week', 0.5) },
+      }),
+      restock: G.service > 0 && G.reorder >= 2 && goals({ reorder: G.reorder / 2 }),
+      range: G.service > 0 && (s => ({
+        ...goals({ articles: G.articles * 0.8 })(s),
+        net: { ...s.net, products: change(s.net.products, 'articles', 0.8) },
+      })),
+    }; // prettier-ignore
+    return Object.fromEntries(Object.entries(list).filter(([, f]) => f));
+  }
+  // Each lever comes on top of the ones before it, so nothing is counted twice, and the best network on top of them all.
+  // "without" lists the ones the user does not count on. -> { today, rows: [{ id, on, saves, alone, plan }], run, best }
+  function inPlace(scenario, plan, { without = [] } = {}, each = () => {}) {
+    const today = M.today(scenario);
+    if (!today || !today.lanes) return null;
+    const brief = p => ({
+      cost: p.cost,
+      unmet: p.unmet,
+      demand: p.demand,
+      fast: p.fast,
+      days: p.days,
+      co2: p.co2,
+      open: p.open,
+    });
+    const all = Object.entries(levers(scenario));
+    const out = { today: brief(today), rows: [], run: brief(today), best: null, alone: today.cost - plan.cost };
+    let [at, before] = [scenario, today];
+    all.forEach(([id, change], i) => {
+      const alone = M.today(change(scenario));
+      const row = { id, on: !without.includes(id), alone: today.cost - alone.cost, saves: 0 };
+      if (row.on) {
+        const after = before === today ? alone : M.today(change(at));
+        row.saves = before.cost - after.cost;
+        // one that does not help here is not asked of anybody
+        if (row.saves > 1e-4 * today.cost) {
+          row.moved = Object.entries(after.customers)
+            .map(([j, c]) => ({
+              id: j,
+              qty: c.served,
+              from: ((before.customers[j] || {}).from || [])[0],
+              to: c.from[0],
+            }))
+            .filter(c => c.from && c.to && c.from !== c.to)
+            .sort((a, b) => b.qty - a.qty);
+          [at, before] = [change(at), after];
+        } else [row.on, row.saves] = [false, 0];
+      }
+      out.rows.push(row);
+      out.run = brief(before);
+      each({ ...out, n: i + 1, of: all.length + 1 });
+    });
+    const best = before === today ? plan : M.solve(at, quick);
+    out.best = brief(best);
+    return out;
+  }
+
   return {
     greenfield,
+    levers,
+    inPlace,
     futures,
     FUTURES,
     knockouts,

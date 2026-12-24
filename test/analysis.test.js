@@ -166,3 +166,36 @@ test('assumptions that matter are ranked by how far they move the cost', () => {
   assert.ok(demand.low.cost < 0 && demand.high.cost > 0);
   assert.ok(rows.every(r => r.low.stick > -1e3 && r.high.stick > -1e3)); // sticking to the plan is never better
 });
+
+test('what today’s sites can still give adds up, and the network comes on top of it', () => {
+  const net = sample().net;
+  const sites = net.facilities.filter(f => +f.existing).map(f => f.id);
+  // as in a list of shipments: the first customers are served from a site that is not the best one
+  const now = MODEL.today(sample()).customers;
+  const wrong = Object.keys(now).slice(0, 3);
+  const current = Object.keys(now).map(id => ({
+    customer: id,
+    site: wrong.includes(id) ? sites.find(s => s !== now[id].from[0]) : now[id].from[0],
+  }));
+  const scenario = sample({ net: { ...net, current } });
+  const plan = MODEL.solve(scenario);
+  const r = ANALYSIS.inPlace(scenario, plan);
+  close(r.today.cost, MODEL.today(scenario).cost);
+  close(r.today.cost - r.rows.reduce((t, x) => t + x.saves, 0), r.run.cost);
+  const assign = r.rows.find(x => x.id === 'assign');
+  assert.ok(assign.saves > 0);
+  assert.deepEqual(assign.moved.map(c => c.id).sort(), [...wrong].sort());
+  assert.ok(r.rows.every(x => x.saves >= 0 && x.on === x.saves > 0));
+  assert.deepEqual(r.run.open, r.today.open);
+
+  // what the user does not count on is left out, but its own worth is known
+  const less = ANALYSIS.inPlace(scenario, plan, { without: ['assign', 'share', 'bulk', 'restock', 'range'] });
+  close(less.run.cost, r.today.cost);
+  close(less.best.cost, plan.cost);
+  close(less.rows.find(x => x.id === 'assign').alone, assign.saves);
+
+  // the network on top is the best one for the levers that count
+  const ways = ANALYSIS.levers(scenario);
+  const all = r.rows.filter(x => x.on).reduce((s, x) => ways[x.id](s), scenario);
+  close(r.best.cost, MODEL.solve(all).cost, 2e-3);
+});
