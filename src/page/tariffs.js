@@ -31,11 +31,19 @@ APP.tariffs = (() => {
       return `<b>Nothing to do.</b> ${what(r)} does not touch what today’s sites buy: it comes from ${names(from)}.`;
     }
     const all = saves > 0.9 * r.pay;
-    if (saves > 0.05 * r.pay)
-      return `<b>Switch suppliers first.</b> ${lead} Buying ${units(sum(comes(r), x => x.after - x.before))} from ${names(comes(r).map(x => x.id))} instead ${all ? 'avoids nearly all of it' : `brings that down to <b>${money(r.same)}</b>`}, with the warehouses you have.`;
+    if (saves > 0.05 * r.pay) {
+      const { extra, guess } = room(r);
+      return `<b>Switch suppliers first.</b> ${lead} Buying ${units(sum(comes(r), x => x.after - x.before))} from ${names(comes(r).map(x => x.id))} instead ${all ? 'avoids nearly all of it' : `brings that down to <b>${money(r.same)}</b>`}, with the warehouses you have${guess ? `, <b>if they sell at the same price</b>. It pays as long as they ask no more than ${price(extra)} a unit extra` : ''}.`;
+    }
     return r.alone.length
       ? `<b>Pay it, and look for new suppliers.</b> ${lead} Nobody else on the map makes ${escape(listed(r.alone))}. ${each}`
       : `<b>Pay it.</b> ${lead} The other suppliers cost more than the tariff or cannot deliver more, so switching saves ${saves > 1e-3 * r.pay ? `only ${money(saves)}` : 'nothing'}. ${each}`; // prettier-ignore
+  }
+  // what the new suppliers may ask on top of the price in the data before switching stops to pay
+  function room(r) {
+    const moved = r.rows.filter(x => Math.abs(x.after - x.before) >= 1);
+    const extra = (r.pay - r.same) / sum(comes(r), x => x.after - x.before);
+    return { extra, guess: APP.decision.unpriced(moved.map(x => x.id)) };
   }
   // does the tariff also change which sites are the best ones?
   function moves(r) {
@@ -90,14 +98,20 @@ APP.tariffs = (() => {
       turn
         ? `Switching starts to pay at about ${number(turn.points)} points.`
         : `Up to ${number(r.steps.at(-1).points)} points, switching does not pay or nobody can deliver.`,
+      turn &&
+        r.pay - r.same > 0.05 * r.pay &&
+        !room(r).guess &&
+        `It still pays if the new suppliers ask up to ${price(room(r).extra)} a unit more than in the data.`,
       more &&
         `${escape(short(more.id))} is at its limit: ${units(more.qty)} more a year from there would save another ${money(more.saves)}.`,
       moves(r),
-      APP.decision.guessed().replace(/^, if (.*)$/, 'This counts on $1: a unit that is worth more pays more.'),
+      APP.decision
+        .guessed()
+        .replace(/^, if a unit is worth (.*)$/, 'This counts on $1 a unit: what is worth more pays more.'),
     ].filter(Boolean);
     const list = [...r.rows].sort((x, y) => y.after + y.before - x.after - x.before).slice(0, 8);
     body.innerHTML = `<p class="say">${verdict(r)}</p>
-      <div class="knobs">${r.example ? `<label>Example <select data-tariff="size">${SIZES.map(v => `<option value="${v}"${v === size ? ' selected' : ''}>+${v} points on everything from abroad</option>`).join('')}</select></label><button class="btn small" data-tariff="use" title="Puts it under What if, so that every plan from here on includes it">Plan with this tariff</button>` : '<button class="btn small" data-tariff="edit">Change the tariff</button>'}<button class="btn small" data-tariff="decide">Is it worth moving sites?</button></div>
+      <div class="knobs">${r.example ? `<label>Example <select data-tariff="size">${SIZES.map(v => `<option value="${v}"${v === size ? ' selected' : ''}>+${v} points on everything from abroad</option>`).join('')}</select></label><button class="btn small" data-tariff="use" title="Puts it under What if, so that every plan from here on includes it">Plan with this tariff</button>` : '<button class="btn small" data-tariff="edit">Change the tariff</button>'}${room(r).guess ? '<button class="btn small" data-tariff="prices" title="The data does not say, so they all sell at the value of the goods">Set what each source asks</button>' : ''}<button class="btn small" data-tariff="decide">Is it worth moving sites?</button></div>
       <div class="finding wins"><div class="facts"><table class="ways"><thead><tr><th colspan="2">What you can do</th><th class="run"></th><th class="num">Costs a year more than before</th></tr></thead><tbody>${table.join('')}</tbody></table>
         <table><thead><tr><th>Bought from, ${escape(unit())} a year</th><th class="num">Before</th><th class="num">Switched</th>${r.best ? '<th class="num">Best network</th>' : ''}</tr></thead><tbody>${list
           .map(
@@ -119,6 +133,7 @@ APP.tariffs = (() => {
     if (!b) return;
     if (b.dataset.tariff === 'decide') return APP.questions.ask('decide');
     if (b.dataset.tariff === 'edit') return APP.panels.showSide('events');
+    if (b.dataset.tariff === 'prices') return APP.tables.show('sources');
     const { taxed } = APP.answerTo('tariffs').result;
     APP.change(
       `New tariffs, +${size} points`,

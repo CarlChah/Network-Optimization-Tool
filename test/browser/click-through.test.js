@@ -187,3 +187,22 @@ test('a new tariff shows what paying, switching and moving cost, also as an exam
     assert.equal(await page.evaluate(() => APP.S.scenario.events.filter(e => e.kind === 'tariff').length), 2);
     assert.match(await ask(), /costs \$/);
   }));
+
+test('without purchase prices, switching suppliers says up to what price it pays', () =>
+  visit(DESK, async page => {
+    await start(page, 'tariffs', 'europe');
+    await page.evaluate(() =>
+      APP.change('No prices', s => s.net.supply.forEach(x => delete x.purchase_price), { panels: true }),
+    );
+    await page.waitForFunction(() =>
+      /if you switch suppliers at the same price/.test(document.querySelector('#answer').innerText),
+    );
+    await page.click('[data-q=tariffs]');
+    await page.waitForFunction(() => APP.answerTo('tariffs')?.state === 'done');
+    assert.match(
+      await page.innerText('#dockBody .say'),
+      /if they sell at the same price.*no more than \$\d+ a unit extra/,
+    );
+    await page.click('button[data-tariff=prices]');
+    assert.ok(await page.isVisible('#dockBody [data-edit=purchase_price]'));
+  }));

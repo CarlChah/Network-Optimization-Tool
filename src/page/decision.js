@@ -88,6 +88,9 @@ APP.decision = (() => {
       ? `, if a unit is worth the assumed ${CHARTS.price(p.value)}`
       : '';
   }
+  // whether the data says nothing about what one of these sources asks: they then all sell at the value of the goods
+  const unpriced = ids =>
+    S.scenario.net.supply.some(s => ids.includes(s.supplier) && (s.purchase_price == null || s.purchase_price === ''));
   // what buying elsewhere saves against paying a new tariff: every cost under that tariff counts on it
   function switched(t = S.trouble) {
     const saves = t && t.paid ? t.paid - t.after : 0;
@@ -96,16 +99,18 @@ APP.decision = (() => {
     const less = t.moved.filter(m => m[1] < 0).sort((a, b) => a[1] - b[1]);
     if (!more.length || !less.length) return null;
     const units = more.reduce((n, m) => n + m[1], 0);
+    const guess = unpriced([...more, ...less].map(m => m[0]));
     return {
       saves,
-      how: `buy ${number(+units.toPrecision(3))} ${unit()} a year from ${names(more.map(m => m[0]))} instead of ${names(less.map(m => m[0]))}`,
+      guess,
+      how: `buy ${number(+units.toPrecision(3))} ${unit()} a year from ${names(more.map(m => m[0]))} instead of ${names(less.map(m => m[0]))}${guess ? `, as long as they ask no more than ${CHARTS.price(saves / units)} a unit extra` : ''}`,
     };
   }
   function trouble({ trouble: t, today = S.today }) {
     if (!t) return '';
     const by = t.after - t.before;
     if (Math.abs(by) >= t.before * 1e-3)
-      return `${cause()} ${by > 0 ? 'adds' : 'takes'} ${money(Math.abs(by))} a year ${by > 0 ? 'to' : 'off'} the cost of today’s network${switched(t) ? ` if you switch suppliers, and ${money(t.paid - t.before)} if you keep buying as before` : ''}${guessed()}.`;
+      return `${cause()} ${by > 0 ? 'adds' : 'takes'} ${money(Math.abs(by))} a year ${by > 0 ? 'to' : 'off'} the cost of today’s network${switched(t) ? ` if you switch suppliers${switched(t).guess ? ' at the same price' : ''}, and ${money(t.paid - t.before)} if you keep buying as before` : ''}${guessed()}.`;
     const from = spared(today);
     return `${cause()} hardly changes the cost of today’s network${from.length ? `, since its goods come from ${names(from)}` : ''}.`;
   }
@@ -628,6 +633,7 @@ APP.decision = (() => {
     ask,
     trouble,
     switched,
+    unpriced,
     guessed,
     goods,
     forBrief,
