@@ -88,6 +88,11 @@ const APP = (() => {
     );
   const modeOf = id => S.scenario.sites[id] || 'auto';
   const unit = () => net().unit || 'units';
+  // miles or kilometres; before there are customers, by the language of the browser
+  const far = () =>
+    net().demand.length || net().distance
+      ? DISTANCE.of(net())
+      : DISTANCE.speak(/^en-(US|GB)$/i.test(navigator.language) ? 'miles' : 'km');
   const ready = () => !!(S.plan && S.plan.lanes);
   // the plan on screen: the year, or one month of it
   const shown = () => (S.month && S.months ? S.months[S.month - 1] : ready() ? S.plan : null);
@@ -373,6 +378,13 @@ const APP = (() => {
     solve(quick);
     keep();
   }
+  // only another way to show the same network: nothing to solve, nothing to undo
+  function speak(unit) {
+    net().distance = unit;
+    emit('panels');
+    APP.dashboard.render();
+    keep();
+  }
   function restore(from, to, what) {
     if (!from.length) return;
     to.push(clone(S.scenario));
@@ -480,6 +492,8 @@ const APP = (() => {
     demandOf,
     modeOf,
     unit,
+    far,
+    speak,
     ready,
     shown,
     reference,

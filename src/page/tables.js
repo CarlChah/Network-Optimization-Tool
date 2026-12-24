@@ -13,7 +13,7 @@ APP.tables = (() => {
     modes: 'Transport',
     duties: 'Duties',
   };
-  // the reference tables: column, heading, type
+  // the reference tables: column, heading, type, and how it holds a distance (@ is its unit)
   const PLAIN = {
     products: [
       ['id', 'Product', 'name'],
@@ -24,17 +24,17 @@ APP.tables = (() => {
     ],
     modes: [
       ['id', 'Mode', 'name'],
-      ['cost_per_km', '$ per vehicle km'],
+      ['cost_per_km', '$ per vehicle @', '', 'per'],
       ['cost_per_trip', '$ per vehicle trip'],
       ['vehicle_units', 'Units per vehicle'],
-      ['cost_per_unit_km', '$ per unit km'],
+      ['cost_per_unit_km', '$ per unit @', '', 'per'],
       ['cost_per_unit', '$ per unit'],
-      ['zones', '$ per unit by km (240: 7.9, 480: 8.4)', 'text'],
+      ['zones', '$ per unit by @ (240: 7.9, 480: 8.4)', 'text', 'zones'],
       ['min_charge', 'Least per shipment ($)'],
-      ['speed_km_per_day', 'km a day'],
+      ['speed_km_per_day', '@ a day', '', 'far'],
       ['handling_days', 'Extra days'],
-      ['ef_kg_per_km', 'kg CO₂ per vehicle km'],
-      ['ef_kg_per_unit_km', 'kg CO₂ per unit km'],
+      ['ef_kg_per_km', 'kg CO₂ per vehicle @', '', 'per'],
+      ['ef_kg_per_unit_km', 'kg CO₂ per unit @', '', 'per'],
       ['outbound', 'Delivers to customers', 'yes'],
     ],
     duties: [
@@ -124,7 +124,7 @@ APP.tables = (() => {
           '#Delivered',
           'Served from',
           '#Days',
-          '#km',
+          '#' + APP.far().title,
           '#Cost to serve, each',
           '#Cost to serve a year',
           '#Promised days',
@@ -137,7 +137,7 @@ APP.tables = (() => {
             ...[
               c ? c.from.map(CHARTS.short).join(', ') || 'Not served' : '',
               c && c.days != null ? number(c.days, 1) : '',
-              c && c.km != null ? number(c.km) : '',
+              c && c.km != null ? number(APP.far().show.far(c.km)) : '',
             ],
             ...[r ? '$' + number(r.each) : '', r ? money(r.cost) : '', input(n.id, 'max_days', n.max_days || 0, 0.5)],
           ];
@@ -173,7 +173,7 @@ APP.tables = (() => {
           ? `<p class="hint">Closed by you: ${closed.map(b => `<button class="chip" data-lane="${escape(b)}" title="Reopen">${b.split('|').map(CHARTS.short).join(' to ')} ×</button>`).join(' ')}</p>`
           : '') +
         table(
-          ['From', 'To', 'Product', 'By', '#Units', '#km', '#Days', '#Freight each', ''],
+          ['From', 'To', 'Product', 'By', '#Units', '#' + APP.far().title, '#Days', '#Freight each', ''],
           rows.map(l => [
             ...[
               escape(l.from),
@@ -181,7 +181,7 @@ APP.tables = (() => {
               escape(l.product),
               escape(l.mode),
               number(l.qty),
-              number(l.km),
+              number(APP.far().show.far(l.km)),
               number(l.days, 1),
               '$' + number(l.freight, l.freight < 10 ? 2 : 0),
             ],
@@ -193,17 +193,21 @@ APP.tables = (() => {
   };
   for (const name of Object.keys(PLAIN))
     BODY[name] = () => {
-      const cell = (r, i, [k, heading, type]) => {
-        const at = `data-table="${name}" data-row="${i}" data-col="${k}" data-f="${name} ${i} ${k}" aria-label="${escape(`${r.id || ''} ${heading}`)}"`;
+      const far = APP.far();
+      const title = ([, heading, , how]) => heading.replace('@', how === 'per' ? far.one : far.unit);
+      const cell = (r, i, c) => {
+        const [k, , type, how] = c;
+        const v = how && r[k] != null ? far.show[how](r[k]) : r[k];
+        const at = `data-table="${name}" data-row="${i}" data-col="${k}" data-f="${name} ${i} ${k}" aria-label="${escape(`${r.id || ''} ${title(c)}`)}"`;
         if (type === 'yes') return `<input type="checkbox" ${at} ${+r[k] !== 0 ? 'checked' : ''}>`;
         return type
-          ? `<input type="text" ${at} value="${escape(r[k] ?? '')}">`
-          : `<input type="number" min="0" step="any" ${at} value="${escape(r[k] ?? '')}">`;
+          ? `<input type="text" ${at} value="${escape(v ?? '')}">`
+          : `<input type="number" min="0" step="any" ${at} value="${escape(v ?? '')}">`;
       };
       const drop = i => `<button class="x" data-drop-row="${i}" aria-label="Remove this row">×</button>`;
       return (
         table(
-          [...PLAIN[name].map(c => (c[2] ? '' : '#') + c[1]), ''],
+          [...PLAIN[name].map(c => (c[2] ? '' : '#') + title(c)), ''],
           (net()[name] || []).map((r, i) => [...PLAIN[name].map(c => cell(r, i, c)), drop(i)]),
         ) +
         `<button class="btn small" data-add-row>Add a ${{ products: 'product', modes: 'transport mode', duties: 'duty' }[name]}</button>` +
@@ -217,9 +221,15 @@ APP.tables = (() => {
     const old = body.querySelector('.table-wrap');
     const at = [old ? old.scrollLeft : 0, old ? old.scrollTop : 0];
     const focus = body.contains(document.activeElement) && document.activeElement.dataset.f;
+    const unit = APP.far().unit;
+    const units = !['customers', 'lanes', 'modes'].includes(tab)
+      ? ''
+      : `<label class="unit">Distances in <select data-distance data-f="distance">${['miles', 'km']
+          .map(u => `<option${u === unit ? ' selected' : ''}>${u}</option>`)
+          .join('')}</select></label>`;
     body.innerHTML = `<div class="chips tabs-small">${Object.entries(TABS)
       .map(([k, t]) => `<button class="chip" data-tab="${k}" aria-pressed="${tab === k}">${t}</button>`)
-      .join('')}</div><div class="table-wrap">${BODY[tab]()}</div>`;
+      .join('')}${units}</div><div class="table-wrap">${BODY[tab]()}</div>`;
     const now = body.querySelector('.table-wrap');
     [now.scrollLeft, now.scrollTop] = at;
     const again = focus && [...body.querySelectorAll('[data-f]')].find(e => e.dataset.f === focus);
@@ -234,10 +244,17 @@ APP.tables = (() => {
   $('#dock').addEventListener('change', e => {
     const { edit, id, row, table: name, col } = e.target.dataset;
     const t = e.target;
+    if (t.dataset.distance != null) return APP.speak(t.value);
     if (name) {
       const old = net()[name][row][col];
+      const how = PLAIN[name].find(c => c[0] === col)[3];
+      const as = how ? APP.far().read[how] : v => v;
       const v =
-        t.type === 'checkbox' ? (t.checked ? 1 : 0) : t.type === 'number' ? Math.max(0, +t.value || 0) : t.value.trim();
+        t.type === 'checkbox'
+          ? t.checked
+            ? 1
+            : 0
+          : as(t.type === 'number' ? Math.max(0, +t.value || 0) : t.value.trim());
       if (col === 'id' && (!v || net()[name].some(r => r.id === v))) return (t.value = old);
       change(
         `Changed ${TABS[name].toLowerCase()}`,

@@ -1,6 +1,7 @@
 // The way from a plan to real prices: a workbook that asks warehouse providers and carriers for quotes, and reading back
 // what they filled in. Warehouse quotes become offers, freight quotes become agreed rates on their lanes.
 const QUOTES = (() => {
+  const FAR = typeof DISTANCE !== 'undefined' ? DISTANCE : require('./distance.js');
   const T = typeof TEMPLATE !== 'undefined' ? TEMPLATE : require('./template.js');
   const M = typeof MODEL !== 'undefined' ? MODEL : require('./model.js');
   const CHECK = typeof UPLOAD_CHECK !== 'undefined' ? UPLOAD_CHECK : require('./validate.js');
@@ -140,14 +141,15 @@ const QUOTES = (() => {
         ],
       });
     }
-    const titles = ['from', 'to', 'mode', 'units a year', 'loads a year', 'km', 'for one', 'units in it', 'price', 'days', 'carrier', 'cost per unit']; // prettier-ignore
+    const far = FAR.of(net);
+    const titles = ['from', 'to', 'mode', 'units a year', 'loads a year', far.unit, 'for one', 'units in it', 'price', 'days', 'carrier', 'cost per unit']; // prettier-ignore
     const col = name => letter(titles.indexOf(name));
     out.push({
       name: 'Rates',
       freeze: 1,
       widths: [26, 26, 12, 13, 13, 9, 11, 11, 13, 9, 22, 14],
       grid: [
-        titles.map(v => ({ v, s: ['units a year', 'loads a year', 'km', 'units in it', 'cost per unit'].includes(v) ? 'headRight' : 'head' })), // prettier-ignore
+        titles.map(v => ({ v, s: ['units a year', 'loads a year', far.unit, 'units in it', 'cost per unit'].includes(v) ? 'headRight' : 'head' })), // prettier-ignore
         ...all.slice(0, 500).map((l, i) => {
           const y = i + 2;
           const price = col('price') + y;
@@ -157,7 +159,7 @@ const QUOTES = (() => {
             text(l.mode),
             { v: round(l.units), s: 'count' },
             { v: l.loads ? Math.ceil(l.loads) : '', s: 'count' },
-            { v: round(l.km), s: 'count' },
+            { v: round(far.show.far(l.km)), s: 'count' },
             text(l.loads ? l.mode : one),
             { v: l.loads ? round(l.units / l.loads, 2) : 1 },
             blank('inputMoney'),

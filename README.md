@@ -95,7 +95,7 @@ Customers, today's sites and how the year runs come out of the file. The tool ad
 
 No file at hand? Press **See it with an example**.
 
-**For more detail** there are three short tables: customers with their demand, sites with their capacity, and sources. Optional ones cover products, transport, duties, agreed lane rates, building sizes, quotes from warehouse providers and the months of the year. The tool shows every column it reads with an example, and hands you a workbook to fill in. What you leave out gets a stated default, and mistakes are named with their table, column and row.
+**For more detail** there are three short tables: customers with their demand, sites with their capacity, and sources. Optional ones cover products, transport, duties, agreed lane rates, building sizes, quotes from warehouse providers and the months of the year. The tool shows every column it reads with an example, and hands you a workbook to fill in. What you leave out gets a stated default, and mistakes are named with their table, column and row. Distances and freight prices are in miles for networks in the US and the UK and in kilometers elsewhere, on the page and in the files, and one click changes it.
 
 ## What the model covers
 
@@ -149,6 +149,7 @@ npm test         # Node 20 or newer, no packages to install
 | `src/quotes.js` | The request for quotes, and reading the answers |
 | `src/update.js` | Newer shipments for a network that is already there, and what changed |
 | `src/template.js`, `src/validate.js`, `src/xlsx.js` | Your own data in tables: columns, checks, Excel and CSV |
+| `src/distance.js` | Miles or kilometers |
 | `src/study.js` | Opening a saved study: rebuilt field by field, so a file from someone else can only bring text and numbers |
 | `src/map.js`, `src/charts.js` | The map and the charts |
 | `src/brief.js`, `src/paper.js` | The decision brief, and the small PDF writer behind it |

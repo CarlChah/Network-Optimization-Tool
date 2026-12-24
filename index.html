@@ -273,6 +273,14 @@ input[type='range']:hover::-webkit-slider-thumb {
   gap: 6px;
   align-items: center;
 }
+.chips .unit {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+.chips .unit select {
+  width: auto;
+}
 .chip {
   border: 1px solid var(--line-2);
   border-radius: 99px;
@@ -8791,6 +8799,35 @@ const XLSX_MIN = (() => {
   return { read, write, zip, unzip };
 })();
 
+// Distances are kilometres inside. Companies in the US and the UK think in miles, so the page and the files speak miles
+// for them: a distance is shown, and read back, in the unit of the network.
+const DISTANCE = (() => {
+  const MODEL_ = typeof MODEL !== 'undefined' ? MODEL : require('./model.js');
+  const MILE = 1.609344;
+  const round = v => +(+v || 0).toPrecision(4);
+  // zone prices are a text such as "240: 7.9, 480: 8.4": distance, then price
+  const zones = (text, by) =>
+    by === 1
+      ? text
+      : String(text ?? '').replace(/(\d+(?:\.\d+)?)(\s*[:=])/g, (all, far, mark) => round(far * by) + mark);
+
+  // far: a distance or a speed; per: a price or an emission per distance
+  function speak(unit) {
+    const by = unit === 'miles' ? MILE : 1;
+    return {
+      unit: by === 1 ? 'km' : 'miles',
+      one: by === 1 ? 'km' : 'mile',
+      title: by === 1 ? 'km' : 'Miles',
+      show: { far: v => round(v / by), per: v => round(v * by), zones: v => zones(v, 1 / by) },
+      read: { far: v => v * by, per: v => v / by, zones: v => zones(v, by) },
+    };
+  }
+  // what the user chose for this network, or what its customers' country uses
+  const of = net => speak(net.distance || (['US', 'GB'].includes(MODEL_.homeOf(net)) ? 'miles' : 'km'));
+
+  return { speak, of };
+})();
+
 // Your own data: which tables and columns the tool reads, the workbook that explains them, and the reader that turns an
 // Excel file or CSV tables into a network. Only a few columns are required; everything left out gets a stated default.
 const TEMPLATE = (() => {
@@ -8799,6 +8836,7 @@ const TEMPLATE = (() => {
   const WHERE = typeof PLACES !== 'undefined' ? PLACES : require('./places.js');
   const HERE = typeof LOCAL !== 'undefined' ? LOCAL : require('./local.js');
   const DEFAULTS = typeof SAMPLES !== 'undefined' ? SAMPLES : require('./samples.js');
+  const FAR = typeof DISTANCE !== 'undefined' ? DISTANCE : require('./distance.js');
   const YEAR = (typeof MODEL !== 'undefined' ? MODEL : require('./model.js')).SEASON;
 
   /* ---------------- the tables ---------------- */
@@ -9123,6 +9161,31 @@ const TEMPLATE = (() => {
       },
     ]),
   );
+  // The transport columns that hold a distance, for those who think in miles: [name, what to enter, example, without, how
+  // to turn it into kilometres]. A file may use either.
+  const MILES = {
+    cost_per_km: ['cost_per_mile', 'Per vehicle and mile ($)', 2.3, '0', 'per'],
+    cost_per_unit_km: ['cost_per_unit_mile', 'Per unit and mile ($)', 0.21, '0', 'per'],
+    zones: [
+      'zones_in_miles',
+      'Per unit by distance, for parcels: up to miles, price ($)',
+      '150: 7.9, 300: 8.4',
+      'No zones',
+      'zones',
+    ],
+    km_per_day: ['miles_per_day', 'Distance covered in a day', 400, '370', 'far'],
+    co2_per_km: ['co2_per_mile', 'kg of CO₂ per vehicle and mile', 1.7, '0', 'per'],
+    co2_per_unit_km: ['co2_per_unit_mile', 'kg of CO₂ per unit and mile', 0.13, '0', 'per'],
+  };
+  for (const c of TABLES.transport.columns) if (MILES[c[0]]) c[6].push(MILES[c[0]][0]);
+  const tables = unit => {
+    if (unit !== 'miles') return TABLES;
+    const columns = TABLES.transport.columns.map(c => {
+      const [name, text, example, without] = MILES[c[0]] || [];
+      return name ? [name, c[1], c[2], text, example, without, []] : c;
+    });
+    return { ...TABLES, transport: { ...TABLES.transport, columns } };
+  };
   const REQUIRED = Object.keys(TABLES).filter(t => TABLES[t].required);
   const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
@@ -9172,7 +9235,7 @@ const TEMPLATE = (() => {
   }
 
   /* ---------------- network -> workbook ---------------- */
-  function sheets(net) {
+  function sheets(net, unit = 'km') {
     const at = Object.fromEntries(net.nodes.map(n => [n.id, n]));
     const terms = Object.fromEntries((net.sources || []).map(s => [s.id, s]));
     const now = Object.fromEntries((net.current || []).map(c => [c.customer, c.site]));
@@ -9245,18 +9308,22 @@ const TEMPLATE = (() => {
       offers: (net.offers || []).map(o => ({ ...o, provider: o.name, one_off: o.once })),
       months: (net.season || []).map((v, i) => ({ month: i + 1, demand: Math.round(v * 1000) / 10 })),
     };
-    return book(rows);
+    if (unit === 'miles')
+      for (const r of rows.transport)
+        for (const [km, [mile, , , , how]] of Object.entries(MILES))
+          if (r[km] != null) r[mile] = FAR.speak(unit).show[how](r[km]);
+    return book(rows, unit);
   }
   // the empty workbook: one example row in every table, and twelve in the months
-  const blank = () => {
+  const blank = (unit = 'km') => {
     const rows = Object.fromEntries(
-      Object.entries(TABLES).map(([t, { columns }]) => [t, [Object.fromEntries(columns.map(c => [c[0], c[4]]))]]),
+      Object.entries(tables(unit)).map(([t, { columns }]) => [t, [Object.fromEntries(columns.map(c => [c[0], c[4]]))]]),
     );
     rows.months = MONTHS.map((m, i) => ({ month: m[0].toUpperCase() + m.slice(1), demand: Math.round(YEAR[i] * 100) }));
-    return book(rows);
+    return book(rows, unit);
   };
-  function book(rows) {
-    const guide = Object.entries(TABLES).flatMap(([name, t]) => [
+  function book(rows, unit) {
+    const guide = Object.entries(tables(unit)).flatMap(([name, t]) => [
       [name, '', t.required ? 'required' : 'optional', t.text, ''],
       ...t.columns.map(([c, , must, text, example, without]) => [
         name,
@@ -9283,7 +9350,7 @@ const TEMPLATE = (() => {
           ...guide,
         ],
       },
-      ...Object.entries(TABLES).map(([name, t]) => ({
+      ...Object.entries(tables(unit)).map(([name, t]) => ({
         name,
         headers: t.columns.map(c => c[0]),
         widths: t.columns.map((c, i) => (i ? Math.max(11, c[0].length + 2) : 26)),
@@ -9377,6 +9444,8 @@ const TEMPLATE = (() => {
       spec.map(c => ({ key: c[0], label: c[0], required: !!c[2], aliases: c[6], what: c[3].toLowerCase() })),
       { extraOk: false },
     );
+    const mile = FAR.speak('miles').read;
+    const miles = key => name === 'transport' && MILES[key] && /\bmiles?\b/.test(CHECK.norm(col[key])) && MILES[key][4];
     const bad = {};
     const out = [];
     const note = (kind, key, row) => ((bad[kind] ||= {})[key] ||= []).push(row);
@@ -9390,7 +9459,8 @@ const TEMPLATE = (() => {
           if (must) note('empty', key, i + 2);
           continue;
         }
-        if (type === 'text') o[key] = key === 'zones' ? String(raw).trim() : CHECK.name(raw);
+        if (type === 'text')
+          o[key] = key !== 'zones' ? CHECK.name(raw) : (miles(key) ? mile.zones : String)(String(raw).trim());
         else if (type === 'yes') {
           const v = plain(raw);
           if (/^(yes|y|true|1|x|open|existing|active|current|today|ja|oui|si)$/.test(v)) o[key] = 1;
@@ -9404,7 +9474,7 @@ const TEMPLATE = (() => {
           else {
             if (type === 'percent' && (/%/.test(raw) || (v > 0 && v < 1))) v *= 100;
             if (type === 'share' && !/%/.test(raw) && v > 1) v /= 100;
-            o[key] = v;
+            o[key] = miles(key) ? mile[miles(key)](v) : v;
           }
         }
       }
@@ -9705,7 +9775,7 @@ const TEMPLATE = (() => {
         R.error(
           'zones',
           `The zone prices of “${m.id}” cannot be read: ${m.zones}`,
-          'Write them as km: price, without thousands separators, such as 240: 7.9, 480: 8.4.',
+          'Write them as distance: price, without thousands separators, such as 240: 7.9, 480: 8.4.',
         );
     if (!modes.length) {
       const fit = m => ({
@@ -9824,7 +9894,7 @@ const TEMPLATE = (() => {
       },
     };
   }
-  return { TABLES, REQUIRED, COSTS, sheets, blank, csv, decode, identify, rows: rowsOf, read, city, country };
+  return { TABLES, tables, REQUIRED, COSTS, sheets, blank, csv, decode, identify, rows: rowsOf, read, city, country };
 })();
 
 // A year of shipments, as any transport or order system exports it, turned into the tables this tool works with: who is
@@ -10744,6 +10814,7 @@ const UPDATE = (() => {
 // The way from a plan to real prices: a workbook that asks warehouse providers and carriers for quotes, and reading back
 // what they filled in. Warehouse quotes become offers, freight quotes become agreed rates on their lanes.
 const QUOTES = (() => {
+  const FAR = typeof DISTANCE !== 'undefined' ? DISTANCE : require('./distance.js');
   const T = typeof TEMPLATE !== 'undefined' ? TEMPLATE : require('./template.js');
   const M = typeof MODEL !== 'undefined' ? MODEL : require('./model.js');
   const CHECK = typeof UPLOAD_CHECK !== 'undefined' ? UPLOAD_CHECK : require('./validate.js');
@@ -10883,14 +10954,15 @@ const QUOTES = (() => {
         ],
       });
     }
-    const titles = ['from', 'to', 'mode', 'units a year', 'loads a year', 'km', 'for one', 'units in it', 'price', 'days', 'carrier', 'cost per unit']; // prettier-ignore
+    const far = FAR.of(net);
+    const titles = ['from', 'to', 'mode', 'units a year', 'loads a year', far.unit, 'for one', 'units in it', 'price', 'days', 'carrier', 'cost per unit']; // prettier-ignore
     const col = name => letter(titles.indexOf(name));
     out.push({
       name: 'Rates',
       freeze: 1,
       widths: [26, 26, 12, 13, 13, 9, 11, 11, 13, 9, 22, 14],
       grid: [
-        titles.map(v => ({ v, s: ['units a year', 'loads a year', 'km', 'units in it', 'cost per unit'].includes(v) ? 'headRight' : 'head' })), // prettier-ignore
+        titles.map(v => ({ v, s: ['units a year', 'loads a year', far.unit, 'units in it', 'cost per unit'].includes(v) ? 'headRight' : 'head' })), // prettier-ignore
         ...all.slice(0, 500).map((l, i) => {
           const y = i + 2;
           const price = col('price') + y;
@@ -10900,7 +10972,7 @@ const QUOTES = (() => {
             text(l.mode),
             { v: round(l.units), s: 'count' },
             { v: l.loads ? Math.ceil(l.loads) : '', s: 'count' },
-            { v: round(l.km), s: 'count' },
+            { v: round(far.show.far(l.km)), s: 'count' },
             text(l.loads ? l.mode : one),
             { v: l.loads ? round(l.units / l.loads, 2) : 1 },
             blank('inputMoney'),
@@ -11670,6 +11742,7 @@ const STUDY = (() => {
   function network(n) {
     if (!isObject(n) || !NEEDED.every(k => Array.isArray(n[k]))) return null;
     const net = { name: text(n.name) || 'My network', unit: text(n.unit, 20) || 'units' };
+    if (n.distance === 'miles' || n.distance === 'km') net.distance = n.distance;
     for (const [k, fields] of Object.entries(TABLES)) if (n[k] != null) net[k] = table(n[k], fields);
     if (list(n.season).length === 12) net.season = n.season.map(number);
     if (list(n.assumed).length)
@@ -14532,6 +14605,11 @@ const APP = (() => {
     );
   const modeOf = id => S.scenario.sites[id] || 'auto';
   const unit = () => net().unit || 'units';
+  // miles or kilometres; before there are customers, by the language of the browser
+  const far = () =>
+    net().demand.length || net().distance
+      ? DISTANCE.of(net())
+      : DISTANCE.speak(/^en-(US|GB)$/i.test(navigator.language) ? 'miles' : 'km');
   const ready = () => !!(S.plan && S.plan.lanes);
   // the plan on screen: the year, or one month of it
   const shown = () => (S.month && S.months ? S.months[S.month - 1] : ready() ? S.plan : null);
@@ -14817,6 +14895,13 @@ const APP = (() => {
     solve(quick);
     keep();
   }
+  // only another way to show the same network: nothing to solve, nothing to undo
+  function speak(unit) {
+    net().distance = unit;
+    emit('panels');
+    APP.dashboard.render();
+    keep();
+  }
   function restore(from, to, what) {
     if (!from.length) return;
     to.push(clone(S.scenario));
@@ -14924,6 +15009,8 @@ const APP = (() => {
     demandOf,
     modeOf,
     unit,
+    far,
+    speak,
     ready,
     shown,
     reference,
@@ -15279,7 +15366,7 @@ APP.place = (() => {
     const q = sum(rows, l => l.qty);
     const modes = [...new Set(rows.map(l => l.mode))].map(escape).join(' and ');
     const each = sum(rows, l => l.qty * l.freight) / q;
-    return `${number(q)} ${escape(unit())} ${span()} by ${modes}<br>${number(rows[0].km)} km, ${number(sum(rows, l => l.qty * l.days) / q, 1)} days, $${number(each, each < 10 ? 2 : 0)} freight each${rows[0].stops ? `<br>On a round with ${rows[0].stops - 1} other${rows[0].stops > 2 ? 's' : ''}` : ''}`;
+    return `${number(q)} ${escape(unit())} ${span()} by ${modes}<br>${number(APP.far().show.far(rows[0].km))} ${APP.far().unit}, ${number(sum(rows, l => l.qty * l.days) / q, 1)} days, $${number(each, each < 10 ? 2 : 0)} freight each${rows[0].stops ? `<br>On a round with ${rows[0].stops - 1} other${rows[0].stops > 2 ? 's' : ''}` : ''}`;
   }
 
   /* ---------------- selecting and editing ---------------- */
@@ -16222,7 +16309,7 @@ APP.tables = (() => {
     modes: 'Transport',
     duties: 'Duties',
   };
-  // the reference tables: column, heading, type
+  // the reference tables: column, heading, type, and how it holds a distance (@ is its unit)
   const PLAIN = {
     products: [
       ['id', 'Product', 'name'],
@@ -16233,17 +16320,17 @@ APP.tables = (() => {
     ],
     modes: [
       ['id', 'Mode', 'name'],
-      ['cost_per_km', '$ per vehicle km'],
+      ['cost_per_km', '$ per vehicle @', '', 'per'],
       ['cost_per_trip', '$ per vehicle trip'],
       ['vehicle_units', 'Units per vehicle'],
-      ['cost_per_unit_km', '$ per unit km'],
+      ['cost_per_unit_km', '$ per unit @', '', 'per'],
       ['cost_per_unit', '$ per unit'],
-      ['zones', '$ per unit by km (240: 7.9, 480: 8.4)', 'text'],
+      ['zones', '$ per unit by @ (240: 7.9, 480: 8.4)', 'text', 'zones'],
       ['min_charge', 'Least per shipment ($)'],
-      ['speed_km_per_day', 'km a day'],
+      ['speed_km_per_day', '@ a day', '', 'far'],
       ['handling_days', 'Extra days'],
-      ['ef_kg_per_km', 'kg CO₂ per vehicle km'],
-      ['ef_kg_per_unit_km', 'kg CO₂ per unit km'],
+      ['ef_kg_per_km', 'kg CO₂ per vehicle @', '', 'per'],
+      ['ef_kg_per_unit_km', 'kg CO₂ per unit @', '', 'per'],
       ['outbound', 'Delivers to customers', 'yes'],
     ],
     duties: [
@@ -16333,7 +16420,7 @@ APP.tables = (() => {
           '#Delivered',
           'Served from',
           '#Days',
-          '#km',
+          '#' + APP.far().title,
           '#Cost to serve, each',
           '#Cost to serve a year',
           '#Promised days',
@@ -16346,7 +16433,7 @@ APP.tables = (() => {
             ...[
               c ? c.from.map(CHARTS.short).join(', ') || 'Not served' : '',
               c && c.days != null ? number(c.days, 1) : '',
-              c && c.km != null ? number(c.km) : '',
+              c && c.km != null ? number(APP.far().show.far(c.km)) : '',
             ],
             ...[r ? '$' + number(r.each) : '', r ? money(r.cost) : '', input(n.id, 'max_days', n.max_days || 0, 0.5)],
           ];
@@ -16382,7 +16469,7 @@ APP.tables = (() => {
           ? `<p class="hint">Closed by you: ${closed.map(b => `<button class="chip" data-lane="${escape(b)}" title="Reopen">${b.split('|').map(CHARTS.short).join(' to ')} ×</button>`).join(' ')}</p>`
           : '') +
         table(
-          ['From', 'To', 'Product', 'By', '#Units', '#km', '#Days', '#Freight each', ''],
+          ['From', 'To', 'Product', 'By', '#Units', '#' + APP.far().title, '#Days', '#Freight each', ''],
           rows.map(l => [
             ...[
               escape(l.from),
@@ -16390,7 +16477,7 @@ APP.tables = (() => {
               escape(l.product),
               escape(l.mode),
               number(l.qty),
-              number(l.km),
+              number(APP.far().show.far(l.km)),
               number(l.days, 1),
               '$' + number(l.freight, l.freight < 10 ? 2 : 0),
             ],
@@ -16402,17 +16489,21 @@ APP.tables = (() => {
   };
   for (const name of Object.keys(PLAIN))
     BODY[name] = () => {
-      const cell = (r, i, [k, heading, type]) => {
-        const at = `data-table="${name}" data-row="${i}" data-col="${k}" data-f="${name} ${i} ${k}" aria-label="${escape(`${r.id || ''} ${heading}`)}"`;
+      const far = APP.far();
+      const title = ([, heading, , how]) => heading.replace('@', how === 'per' ? far.one : far.unit);
+      const cell = (r, i, c) => {
+        const [k, , type, how] = c;
+        const v = how && r[k] != null ? far.show[how](r[k]) : r[k];
+        const at = `data-table="${name}" data-row="${i}" data-col="${k}" data-f="${name} ${i} ${k}" aria-label="${escape(`${r.id || ''} ${title(c)}`)}"`;
         if (type === 'yes') return `<input type="checkbox" ${at} ${+r[k] !== 0 ? 'checked' : ''}>`;
         return type
-          ? `<input type="text" ${at} value="${escape(r[k] ?? '')}">`
-          : `<input type="number" min="0" step="any" ${at} value="${escape(r[k] ?? '')}">`;
+          ? `<input type="text" ${at} value="${escape(v ?? '')}">`
+          : `<input type="number" min="0" step="any" ${at} value="${escape(v ?? '')}">`;
       };
       const drop = i => `<button class="x" data-drop-row="${i}" aria-label="Remove this row">×</button>`;
       return (
         table(
-          [...PLAIN[name].map(c => (c[2] ? '' : '#') + c[1]), ''],
+          [...PLAIN[name].map(c => (c[2] ? '' : '#') + title(c)), ''],
           (net()[name] || []).map((r, i) => [...PLAIN[name].map(c => cell(r, i, c)), drop(i)]),
         ) +
         `<button class="btn small" data-add-row>Add a ${{ products: 'product', modes: 'transport mode', duties: 'duty' }[name]}</button>` +
@@ -16426,9 +16517,15 @@ APP.tables = (() => {
     const old = body.querySelector('.table-wrap');
     const at = [old ? old.scrollLeft : 0, old ? old.scrollTop : 0];
     const focus = body.contains(document.activeElement) && document.activeElement.dataset.f;
+    const unit = APP.far().unit;
+    const units = !['customers', 'lanes', 'modes'].includes(tab)
+      ? ''
+      : `<label class="unit">Distances in <select data-distance data-f="distance">${['miles', 'km']
+          .map(u => `<option${u === unit ? ' selected' : ''}>${u}</option>`)
+          .join('')}</select></label>`;
     body.innerHTML = `<div class="chips tabs-small">${Object.entries(TABS)
       .map(([k, t]) => `<button class="chip" data-tab="${k}" aria-pressed="${tab === k}">${t}</button>`)
-      .join('')}</div><div class="table-wrap">${BODY[tab]()}</div>`;
+      .join('')}${units}</div><div class="table-wrap">${BODY[tab]()}</div>`;
     const now = body.querySelector('.table-wrap');
     [now.scrollLeft, now.scrollTop] = at;
     const again = focus && [...body.querySelectorAll('[data-f]')].find(e => e.dataset.f === focus);
@@ -16443,10 +16540,17 @@ APP.tables = (() => {
   $('#dock').addEventListener('change', e => {
     const { edit, id, row, table: name, col } = e.target.dataset;
     const t = e.target;
+    if (t.dataset.distance != null) return APP.speak(t.value);
     if (name) {
       const old = net()[name][row][col];
+      const how = PLAIN[name].find(c => c[0] === col)[3];
+      const as = how ? APP.far().read[how] : v => v;
       const v =
-        t.type === 'checkbox' ? (t.checked ? 1 : 0) : t.type === 'number' ? Math.max(0, +t.value || 0) : t.value.trim();
+        t.type === 'checkbox'
+          ? t.checked
+            ? 1
+            : 0
+          : as(t.type === 'number' ? Math.max(0, +t.value || 0) : t.value.trim());
       if (col === 'id' && (!v || net()[name].some(r => r.id === v))) return (t.value = old);
       change(
         `Changed ${TABS[name].toLowerCase()}`,
@@ -18712,7 +18816,7 @@ APP.questions = (() => {
         ),
         '',
         r.list.length
-          ? `<table class="rounds"><thead><tr><th>Round</th><th class="num">Full</th><th class="num">Km</th><th class="num">Days</th><th class="num">Cost</th><th class="num">Alone</th></tr></thead><tbody>${r.list.map((x, i) => `<tr data-round="${i}" tabindex="0"><td>From ${escape(short(x.site))}: ${escape(x.stops.map(short).join(' → '))}</td><td class="num">${percent(x.full)}</td><td class="num">${number(x.km)}</td><td class="num">${number(x.days[x.days.length - 1], 1)}</td><td class="num">$${number(x.cost)}</td><td class="num">$${number(x.alone)}</td></tr>`).join('')}</tbody></table><p class="hint">One trip each. Point at a round to see its stops in order.</p>`
+          ? `<table class="rounds"><thead><tr><th>Round</th><th class="num">Full</th><th class="num">${APP.far().title}</th><th class="num">Days</th><th class="num">Cost</th><th class="num">Alone</th></tr></thead><tbody>${r.list.map((x, i) => `<tr data-round="${i}" tabindex="0"><td>From ${escape(short(x.site))}: ${escape(x.stops.map(short).join(' → '))}</td><td class="num">${percent(x.full)}</td><td class="num">${number(APP.far().show.far(x.km))}</td><td class="num">${number(x.days[x.days.length - 1], 1)}</td><td class="num">$${number(x.cost)}</td><td class="num">$${number(x.alone)}</td></tr>`).join('')}</tbody></table><p class="hint">One trip each. Point at a round to see its stops in order.</p>`
           : '',
       );
       const left = plot(body);
@@ -19488,7 +19592,7 @@ APP.data = (() => {
     ]),
   };
   function requirements() {
-    const t = tab === 'shipments' ? LIST : TABLES[tab];
+    const t = tab === 'shipments' ? LIST : TEMPLATE.tables(APP.far().unit)[tab];
     const names = Object.keys(TABLES);
     const must = names.filter(n => TABLES[n].required);
     const chip = n => `<button class="chip" data-table="${n}" aria-pressed="${n === tab}">${n}</button>`;
@@ -19572,13 +19676,14 @@ APP.data = (() => {
     if (result.newer && !anew) return renewed(result.newer, seen, adjusted);
     const of = type => n.nodes.filter(x => x.type === type).length;
     const f = ship && ship.made.facts;
+    const far = DISTANCE.of(n);
     const facts = [
       ...(f ? [[number(f.used), `shipments${f.last ? `, ${day(f.first)} to ${day(f.last)}` : ''}`]] : []),
       [
         number(of('C')),
         !f || f.points === f.markets
           ? 'customers'
-          : `markets, out of ${number(f.points)} places${f.spread >= 1 ? `, ${number(f.spread)} km away on average` : ''}`,
+          : `markets, out of ${number(f.points)} places${f.spread >= 1 ? `, ${number(far.show.far(f.spread))} ${far.unit} away on average` : ''}`,
       ],
       [number(of('W')), `sites, ${n.facilities.filter(f => f.existing).length} running today`],
       [number(of('S')), of('S') === 1 ? 'source' : 'sources'],
@@ -19946,8 +20051,8 @@ APP.data = (() => {
       box.close();
       APP.hold.bring(result.newer.net, 'Newer shipments');
     }
-    if (get === 'blank') workbook('network-data.xlsx', TEMPLATE.blank());
-    if (get === 'map') workbook('network-data.xlsx', TEMPLATE.sheets(net()));
+    if (get === 'blank') workbook('network-data.xlsx', TEMPLATE.blank(APP.far().unit));
+    if (get === 'map') workbook('network-data.xlsx', TEMPLATE.sheets(net(), APP.far().unit));
     if (get === 'project') project();
     if (get === 'shipments') {
       const { headers, rows } = SHIPMENTS.example(ANALYSIS.random(7).uniform);
@@ -20031,6 +20136,7 @@ APP.data = (() => {
   function exportPlan() {
     if (!ready()) return;
     const p = S.plan;
+    const far = APP.far();
     const r = v => Math.round(v * 100) / 100;
     const serve = Object.fromEntries(ANALYSIS.costToServe(p).map(x => [x.id, x]));
     const today = S.today && S.today.lanes ? S.today : null;
@@ -20106,7 +20212,7 @@ APP.data = (() => {
           'Delivered',
           'Served from',
           'Days',
-          'km',
+          far.title,
           'Cost to serve each ($)',
           'Cost to serve a year ($)',
         ],
@@ -20117,7 +20223,7 @@ APP.data = (() => {
           r(c.served),
           c.from.join(', '),
           c.days == null ? '' : r(c.days),
-          c.km == null ? '' : r(c.km),
+          c.km == null ? '' : r(far.show.far(c.km)),
           serve[id] ? r(serve[id].each) : '',
           serve[id] ? r(serve[id].cost) : '',
         ]),
@@ -20130,7 +20236,7 @@ APP.data = (() => {
           'Product',
           'Mode',
           'Units a year',
-          'km',
+          far.title,
           'Days',
           'Freight per unit ($)',
           'Duty per unit ($)',
@@ -20142,7 +20248,7 @@ APP.data = (() => {
           l.product,
           l.mode,
           r(l.qty),
-          r(l.km),
+          r(far.show.far(l.km)),
           r(l.days),
           r(l.freight),
           r(l.duty),
@@ -20152,14 +20258,23 @@ APP.data = (() => {
         ? [
             {
               name: 'Rounds',
-              headers: ['From', 'Stops in order', 'Trips a week', 'Truck full', 'km', 'Days', 'Cost ($)', 'Alone ($)'],
+              headers: [
+                'From',
+                'Stops in order',
+                'Trips a week',
+                'Truck full',
+                far.title,
+                'Days',
+                'Cost ($)',
+                'Alone ($)',
+              ],
               widths: [24, 60],
               rows: rounds.map(x => [
                 x.site,
                 x.stops.join(', '),
                 r(x.runs),
                 r(x.full),
-                r(x.km),
+                r(far.show.far(x.km)),
                 r(x.days[x.days.length - 1]),
                 r(x.cost),
                 r(x.alone),
@@ -21050,6 +21165,10 @@ APP.tour = (() => {
     if (/\b(hold|holds|newer|update|updated|latest|next year|still|look again|changed)\b/.test(s)) {
       out.push({ text: 'Does the plan still hold?', run: () => APP.questions.ask('hold') });
       out.push({ text: 'Load newer shipments', run: () => APP.data.open({ newer: true }) });
+    }
+    if ((m = /\b(miles?|km|kilomet(?:er|re)s?)\b/.exec(s))) {
+      const unit = m[1].startsWith('mile') ? 'miles' : 'km';
+      out.push({ text: `Show distances in ${unit}`, run: () => APP.speak(unit) });
     }
     if (/^(rent|contract|3pl|outsource)\b/.test(s))
       out.push(goal('rent', 1, 'Let the plan rent contract space where it pays'));

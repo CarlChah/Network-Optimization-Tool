@@ -53,6 +53,7 @@ const STUDY = (() => {
   function network(n) {
     if (!isObject(n) || !NEEDED.every(k => Array.isArray(n[k]))) return null;
     const net = { name: text(n.name) || 'My network', unit: text(n.unit, 20) || 'units' };
+    if (n.distance === 'miles' || n.distance === 'km') net.distance = n.distance;
     for (const [k, fields] of Object.entries(TABLES)) if (n[k] != null) net[k] = table(n[k], fields);
     if (list(n.season).length === 12) net.season = n.season.map(number);
     if (list(n.assumed).length)

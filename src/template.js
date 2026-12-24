@@ -6,6 +6,7 @@ const TEMPLATE = (() => {
   const WHERE = typeof PLACES !== 'undefined' ? PLACES : require('./places.js');
   const HERE = typeof LOCAL !== 'undefined' ? LOCAL : require('./local.js');
   const DEFAULTS = typeof SAMPLES !== 'undefined' ? SAMPLES : require('./samples.js');
+  const FAR = typeof DISTANCE !== 'undefined' ? DISTANCE : require('./distance.js');
   const YEAR = (typeof MODEL !== 'undefined' ? MODEL : require('./model.js')).SEASON;
 
   /* ---------------- the tables ---------------- */
@@ -330,6 +331,31 @@ const TEMPLATE = (() => {
       },
     ]),
   );
+  // The transport columns that hold a distance, for those who think in miles: [name, what to enter, example, without, how
+  // to turn it into kilometres]. A file may use either.
+  const MILES = {
+    cost_per_km: ['cost_per_mile', 'Per vehicle and mile ($)', 2.3, '0', 'per'],
+    cost_per_unit_km: ['cost_per_unit_mile', 'Per unit and mile ($)', 0.21, '0', 'per'],
+    zones: [
+      'zones_in_miles',
+      'Per unit by distance, for parcels: up to miles, price ($)',
+      '150: 7.9, 300: 8.4',
+      'No zones',
+      'zones',
+    ],
+    km_per_day: ['miles_per_day', 'Distance covered in a day', 400, '370', 'far'],
+    co2_per_km: ['co2_per_mile', 'kg of CO₂ per vehicle and mile', 1.7, '0', 'per'],
+    co2_per_unit_km: ['co2_per_unit_mile', 'kg of CO₂ per unit and mile', 0.13, '0', 'per'],
+  };
+  for (const c of TABLES.transport.columns) if (MILES[c[0]]) c[6].push(MILES[c[0]][0]);
+  const tables = unit => {
+    if (unit !== 'miles') return TABLES;
+    const columns = TABLES.transport.columns.map(c => {
+      const [name, text, example, without] = MILES[c[0]] || [];
+      return name ? [name, c[1], c[2], text, example, without, []] : c;
+    });
+    return { ...TABLES, transport: { ...TABLES.transport, columns } };
+  };
   const REQUIRED = Object.keys(TABLES).filter(t => TABLES[t].required);
   const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
@@ -379,7 +405,7 @@ const TEMPLATE = (() => {
   }
 
   /* ---------------- network -> workbook ---------------- */
-  function sheets(net) {
+  function sheets(net, unit = 'km') {
     const at = Object.fromEntries(net.nodes.map(n => [n.id, n]));
     const terms = Object.fromEntries((net.sources || []).map(s => [s.id, s]));
     const now = Object.fromEntries((net.current || []).map(c => [c.customer, c.site]));
@@ -452,18 +478,22 @@ const TEMPLATE = (() => {
       offers: (net.offers || []).map(o => ({ ...o, provider: o.name, one_off: o.once })),
       months: (net.season || []).map((v, i) => ({ month: i + 1, demand: Math.round(v * 1000) / 10 })),
     };
-    return book(rows);
+    if (unit === 'miles')
+      for (const r of rows.transport)
+        for (const [km, [mile, , , , how]] of Object.entries(MILES))
+          if (r[km] != null) r[mile] = FAR.speak(unit).show[how](r[km]);
+    return book(rows, unit);
   }
   // the empty workbook: one example row in every table, and twelve in the months
-  const blank = () => {
+  const blank = (unit = 'km') => {
     const rows = Object.fromEntries(
-      Object.entries(TABLES).map(([t, { columns }]) => [t, [Object.fromEntries(columns.map(c => [c[0], c[4]]))]]),
+      Object.entries(tables(unit)).map(([t, { columns }]) => [t, [Object.fromEntries(columns.map(c => [c[0], c[4]]))]]),
     );
     rows.months = MONTHS.map((m, i) => ({ month: m[0].toUpperCase() + m.slice(1), demand: Math.round(YEAR[i] * 100) }));
-    return book(rows);
+    return book(rows, unit);
   };
-  function book(rows) {
-    const guide = Object.entries(TABLES).flatMap(([name, t]) => [
+  function book(rows, unit) {
+    const guide = Object.entries(tables(unit)).flatMap(([name, t]) => [
       [name, '', t.required ? 'required' : 'optional', t.text, ''],
       ...t.columns.map(([c, , must, text, example, without]) => [
         name,
@@ -490,7 +520,7 @@ const TEMPLATE = (() => {
           ...guide,
         ],
       },
-      ...Object.entries(TABLES).map(([name, t]) => ({
+      ...Object.entries(tables(unit)).map(([name, t]) => ({
         name,
         headers: t.columns.map(c => c[0]),
         widths: t.columns.map((c, i) => (i ? Math.max(11, c[0].length + 2) : 26)),
@@ -584,6 +614,8 @@ const TEMPLATE = (() => {
       spec.map(c => ({ key: c[0], label: c[0], required: !!c[2], aliases: c[6], what: c[3].toLowerCase() })),
       { extraOk: false },
     );
+    const mile = FAR.speak('miles').read;
+    const miles = key => name === 'transport' && MILES[key] && /\bmiles?\b/.test(CHECK.norm(col[key])) && MILES[key][4];
     const bad = {};
     const out = [];
     const note = (kind, key, row) => ((bad[kind] ||= {})[key] ||= []).push(row);
@@ -597,7 +629,8 @@ const TEMPLATE = (() => {
           if (must) note('empty', key, i + 2);
           continue;
         }
-        if (type === 'text') o[key] = key === 'zones' ? String(raw).trim() : CHECK.name(raw);
+        if (type === 'text')
+          o[key] = key !== 'zones' ? CHECK.name(raw) : (miles(key) ? mile.zones : String)(String(raw).trim());
         else if (type === 'yes') {
           const v = plain(raw);
           if (/^(yes|y|true|1|x|open|existing|active|current|today|ja|oui|si)$/.test(v)) o[key] = 1;
@@ -611,7 +644,7 @@ const TEMPLATE = (() => {
           else {
             if (type === 'percent' && (/%/.test(raw) || (v > 0 && v < 1))) v *= 100;
             if (type === 'share' && !/%/.test(raw) && v > 1) v /= 100;
-            o[key] = v;
+            o[key] = miles(key) ? mile[miles(key)](v) : v;
           }
         }
       }
@@ -912,7 +945,7 @@ const TEMPLATE = (() => {
         R.error(
           'zones',
           `The zone prices of “${m.id}” cannot be read: ${m.zones}`,
-          'Write them as km: price, without thousands separators, such as 240: 7.9, 480: 8.4.',
+          'Write them as distance: price, without thousands separators, such as 240: 7.9, 480: 8.4.',
         );
     if (!modes.length) {
       const fit = m => ({
@@ -1031,6 +1064,6 @@ const TEMPLATE = (() => {
       },
     };
   }
-  return { TABLES, REQUIRED, COSTS, sheets, blank, csv, decode, identify, rows: rowsOf, read, city, country };
+  return { TABLES, tables, REQUIRED, COSTS, sheets, blank, csv, decode, identify, rows: rowsOf, read, city, country };
 })();
 if (typeof module !== 'undefined') module.exports = TEMPLATE;

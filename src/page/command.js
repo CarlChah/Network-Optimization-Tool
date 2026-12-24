@@ -119,6 +119,10 @@
       out.push({ text: 'Does the plan still hold?', run: () => APP.questions.ask('hold') });
       out.push({ text: 'Load newer shipments', run: () => APP.data.open({ newer: true }) });
     }
+    if ((m = /\b(miles?|km|kilomet(?:er|re)s?)\b/.exec(s))) {
+      const unit = m[1].startsWith('mile') ? 'miles' : 'km';
+      out.push({ text: `Show distances in ${unit}`, run: () => APP.speak(unit) });
+    }
     if (/^(rent|contract|3pl|outsource)\b/.test(s))
       out.push(goal('rent', 1, 'Let the plan rent contract space where it pays'));
     if (/\b(tariff|duty|duties)\b/.test(s)) {

@@ -54,7 +54,7 @@ APP.data = (() => {
     ]),
   };
   function requirements() {
-    const t = tab === 'shipments' ? LIST : TABLES[tab];
+    const t = tab === 'shipments' ? LIST : TEMPLATE.tables(APP.far().unit)[tab];
     const names = Object.keys(TABLES);
     const must = names.filter(n => TABLES[n].required);
     const chip = n => `<button class="chip" data-table="${n}" aria-pressed="${n === tab}">${n}</button>`;
@@ -138,13 +138,14 @@ APP.data = (() => {
     if (result.newer && !anew) return renewed(result.newer, seen, adjusted);
     const of = type => n.nodes.filter(x => x.type === type).length;
     const f = ship && ship.made.facts;
+    const far = DISTANCE.of(n);
     const facts = [
       ...(f ? [[number(f.used), `shipments${f.last ? `, ${day(f.first)} to ${day(f.last)}` : ''}`]] : []),
       [
         number(of('C')),
         !f || f.points === f.markets
           ? 'customers'
-          : `markets, out of ${number(f.points)} places${f.spread >= 1 ? `, ${number(f.spread)} km away on average` : ''}`,
+          : `markets, out of ${number(f.points)} places${f.spread >= 1 ? `, ${number(far.show.far(f.spread))} ${far.unit} away on average` : ''}`,
       ],
       [number(of('W')), `sites, ${n.facilities.filter(f => f.existing).length} running today`],
       [number(of('S')), of('S') === 1 ? 'source' : 'sources'],
@@ -512,8 +513,8 @@ APP.data = (() => {
       box.close();
       APP.hold.bring(result.newer.net, 'Newer shipments');
     }
-    if (get === 'blank') workbook('network-data.xlsx', TEMPLATE.blank());
-    if (get === 'map') workbook('network-data.xlsx', TEMPLATE.sheets(net()));
+    if (get === 'blank') workbook('network-data.xlsx', TEMPLATE.blank(APP.far().unit));
+    if (get === 'map') workbook('network-data.xlsx', TEMPLATE.sheets(net(), APP.far().unit));
     if (get === 'project') project();
     if (get === 'shipments') {
       const { headers, rows } = SHIPMENTS.example(ANALYSIS.random(7).uniform);
@@ -597,6 +598,7 @@ APP.data = (() => {
   function exportPlan() {
     if (!ready()) return;
     const p = S.plan;
+    const far = APP.far();
     const r = v => Math.round(v * 100) / 100;
     const serve = Object.fromEntries(ANALYSIS.costToServe(p).map(x => [x.id, x]));
     const today = S.today && S.today.lanes ? S.today : null;
@@ -672,7 +674,7 @@ APP.data = (() => {
           'Delivered',
           'Served from',
           'Days',
-          'km',
+          far.title,
           'Cost to serve each ($)',
           'Cost to serve a year ($)',
         ],
@@ -683,7 +685,7 @@ APP.data = (() => {
           r(c.served),
           c.from.join(', '),
           c.days == null ? '' : r(c.days),
-          c.km == null ? '' : r(c.km),
+          c.km == null ? '' : r(far.show.far(c.km)),
           serve[id] ? r(serve[id].each) : '',
           serve[id] ? r(serve[id].cost) : '',
         ]),
@@ -696,7 +698,7 @@ APP.data = (() => {
           'Product',
           'Mode',
           'Units a year',
-          'km',
+          far.title,
           'Days',
           'Freight per unit ($)',
           'Duty per unit ($)',
@@ -708,7 +710,7 @@ APP.data = (() => {
           l.product,
           l.mode,
           r(l.qty),
-          r(l.km),
+          r(far.show.far(l.km)),
           r(l.days),
           r(l.freight),
           r(l.duty),
@@ -718,14 +720,23 @@ APP.data = (() => {
         ? [
             {
               name: 'Rounds',
-              headers: ['From', 'Stops in order', 'Trips a week', 'Truck full', 'km', 'Days', 'Cost ($)', 'Alone ($)'],
+              headers: [
+                'From',
+                'Stops in order',
+                'Trips a week',
+                'Truck full',
+                far.title,
+                'Days',
+                'Cost ($)',
+                'Alone ($)',
+              ],
               widths: [24, 60],
               rows: rounds.map(x => [
                 x.site,
                 x.stops.join(', '),
                 r(x.runs),
                 r(x.full),
-                r(x.km),
+                r(far.show.far(x.km)),
                 r(x.days[x.days.length - 1]),
                 r(x.cost),
                 r(x.alone),

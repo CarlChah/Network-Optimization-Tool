@@ -15,6 +15,7 @@ const PAGE = [
     'validate.js',
     'office-chart.js',
     'xlsx.js',
+    'distance.js',
     'template.js',
     'shipments.js',
     'books.js',
