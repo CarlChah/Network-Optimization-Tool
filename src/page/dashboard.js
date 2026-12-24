@@ -444,7 +444,7 @@ APP.dashboard = (() => {
       : '';
     $('#views').hidden = !!special;
     const old = $('#compare');
-    old.innerHTML = `<option value="today">today</option>${S.saved.map(s => `<option value="${s.id}">${escape(s.name)}</option>`).join('')}`;
+    old.innerHTML = `<option value="today">today</option>${S.saved.map(s => `<option value="${escape(s.id)}">${escape(s.name)}</option>`).join('')}`;
     old.value = S.compare;
     if (!old.value) old.value = S.compare = 'today';
     old.parentElement.hidden = !!special || S.view === 'tables';
@@ -516,10 +516,10 @@ APP.dashboard = (() => {
     const low = Math.min(...all.map(a => a.s.cost));
     const rows = all.map(
       ({ id, name, s }) => `<tr${id ? '' : ' class="now"'}>
-      <td>${id && id !== 'today' ? `<input type="text" data-name="${id}" value="${escape(name)}" aria-label="Plan name">` : `<b>${name}</b>`}</td>
+      <td>${id && id !== 'today' ? `<input type="text" data-name="${escape(id)}" value="${escape(name)}" aria-label="Plan name">` : `<b>${name}</b>`}</td>
       <td class="num">${money(s.cost)}</td><td class="num">${s.cost > low + 1 ? money(s.cost - low, true) : 'lowest'}</td><td class="num">${s.open.length}</td><td class="where">${s.open.map(CHARTS.short).join(', ')}</td>
       <td class="num">${money(s.invest)}</td><td class="num">${percent(s.fast)}</td><td class="num">${number(s.days, 1)}</td><td class="num">${number(s.co2)}</td><td class="num">${s.unmet ? number(s.unmet) : '0'}</td>
-      <td class="acts">${id && id !== 'today' ? `<button class="btn small" data-open="${id}">Open</button> <button class="x" data-drop="${id}" aria-label="Delete ${escape(name)}">×</button>` : id ? '' : '<button class="btn small" data-save>Save this plan</button>'}</td></tr>`,
+      <td class="acts">${id && id !== 'today' ? `<button class="btn small" data-open="${escape(id)}">Open</button> <button class="x" data-drop="${escape(id)}" aria-label="Delete ${escape(name)}">×</button>` : id ? '' : '<button class="btn small" data-save>Save this plan</button>'}</td></tr>`,
     );
     body.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Plan</th><th class="num">Cost a year</th><th class="num">Above the lowest</th><th class="num">Sites</th><th>Where</th><th class="num">Investment</th><th class="num">On time</th><th class="num">Days</th><th class="num">CO₂ (t)</th><th class="num">Not delivered</th><th></th></tr></thead><tbody>${rows.join('')}</tbody></table></div>
       <p class="hint">Each plan keeps its own network, goals and events. Opening one brings all of it back. “Today” runs only the sites you have now.</p>`;

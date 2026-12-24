@@ -515,7 +515,7 @@ APP.panels = (() => {
             .map(([v, t]) => `<option value="${escape(v)}" ${v === e.target ? 'selected' : ''}>${escape(t)}</option>`)
             .join('')}</select>`
         : '';
-      return `<div class="event${e.on ? '' : ' off'}" data-id="${e.id}">
+      return `<div class="event${e.on ? '' : ' off'}" data-id="${escape(e.id)}">
         <div class="event-head"><label><input type="checkbox" data-e="on" ${e.on ? 'checked' : ''}>${E.name}</label><button class="x" data-e="remove" aria-label="Remove this event">×</button></div>
         ${where}<label class="control">Size<output>${E.read(e.size)}</output><input type="range" data-e="size" min="${E.min}" max="${E.max}" step="${E.step}" value="${e.size}"></label>
         <div class="row">From <select data-e="from" aria-label="From">${months(e.from)}</select> to <select data-e="to" aria-label="To">${months(e.to)}</select></div></div>`;

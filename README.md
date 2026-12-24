@@ -93,6 +93,7 @@ npm test         # Node 20 or newer, no packages to install
 | `src/analysis.js` | New locations, random futures, knock-outs, sensitivity, trade-offs, the yearly plan, cost to serve |
 | `src/simulate.js` | The day-by-day run |
 | `src/template.js`, `src/validate.js`, `src/xlsx.js` | Your own data: tables, checks, Excel and CSV |
+| `src/study.js` | Opening a saved study: rebuilt field by field, so a file from someone else can only bring text and numbers |
 | `src/map.js`, `src/charts.js` | The map and the charts |
 | `src/brief.js`, `src/paper.js` | The decision brief, and the small PDF writer behind it |
 | `src/page/` | The page: start screen, guided tour, questions, controls, dashboards, tables, command line |

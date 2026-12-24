@@ -13,6 +13,7 @@ const PAGE = [
     'xlsx.js',
     'validate.js',
     'template.js',
+    'study.js',
     'map.js',
     'charts.js',
     'paper.js',

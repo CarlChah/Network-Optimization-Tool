@@ -168,8 +168,8 @@ APP.data = (() => {
     } catch {
       /* reported below */
     }
-    const n = study && study.scenario && study.scenario.net;
-    if (!n || !['nodes', 'facilities', 'demand', 'supply', 'products', 'modes'].every(k => Array.isArray(n[k]))) {
+    study = STUDY.read(study);
+    if (!study) {
       const R = CHECK.report('');
       R.error(
         'study',
@@ -180,12 +180,8 @@ APP.data = (() => {
       return render();
     }
     box.close();
-    S.saved = Array.isArray(study.saved) ? study.saved : [];
-    const { goals: g, longTerm, ...rest } = study.scenario;
-    APP.load(
-      APP.fresh(n, { ...rest, goals: { ...MODEL.GOALS, ...g }, longTerm: { ...APP.LONG_TERM, ...longTerm } }),
-      'Opened your study',
-    );
+    S.saved = study.saved;
+    APP.load(study.scenario, 'Opened your study');
   }
 
   box.addEventListener('click', e => {

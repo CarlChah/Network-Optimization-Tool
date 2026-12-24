@@ -43,10 +43,9 @@ const APP = (() => {
   /* ---------------- keep the work between visits ---------------- */
   try {
     const kept = JSON.parse(localStorage.getItem(STORE));
-    if (kept && kept.scenario && kept.scenario.net) {
-      S.scenario = { ...fresh(kept.scenario.net), ...kept.scenario, goals: { ...MODEL.GOALS, ...kept.scenario.goals } };
-      S.scenario.longTerm = { ...LONG_TERM, ...kept.scenario.longTerm };
-      S.saved = kept.saved || [];
+    const study = STUDY.read(kept);
+    if (study) {
+      Object.assign(S, study);
       S.mine = kept.mine || null;
       S.view = kept.view || 'strategy';
       S.first = false;
