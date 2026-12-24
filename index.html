@@ -17351,13 +17351,23 @@ APP.decision = (() => {
       if (lease)
         add(Math.max(0, lease * 12 - 6), `Do not renew the lease of ${short(id)}`, `it ends in ${month(lease * 12)}`);
     }
-    const slow = late(r);
-    if (slow.length)
+    // those who will wait longer hear it a month before: when their site closes, or when the new one takes over
+    const moving = (test, c) => p.steps.find(s => s.moves.some(m => test(m[0]) && m[1] === c));
+    const told = {};
+    for (const c of late(r)) {
+      const s = moving(m => m === 'close', c.from) || moving(m => m !== 'close', c.to) || first;
+      (told[(s.year - 1) * 12 + Math.max(0, o.lead - 1)] ||= []).push(c);
+    }
+    for (const [at, slow] of Object.entries(told)) {
+      const longer = Math.max(...slow.map(c => c.is - c.was));
       add(
-        (first.year - 1) * 12 + Math.max(0, o.lead - 1),
+        +at,
         `Tell ${names(slow.map(c => c.id))}`,
-        `${slow.length > 1 ? 'their' : 'its'} orders will take ${slow.length > 1 ? `up to ${number(Math.max(...slow.map(c => c.is - c.was)), 1)}` : `about ${number(slow[0].is - slow[0].was, 1)}`} days longer`,
+        slow.length > 1
+          ? `their orders will take up to ${number(longer, 1)} days longer`
+          : `orders there will take about ${number(longer, 1)} days longer`,
       );
+    }
     for (const s of p.steps.filter(x => x.moves.length)) {
       const at = (s.year - 1) * 12;
       const fresh = s.moves.filter(m => m[0] === 'open' || m[0] === 'rent').map(m => m[1]);
