@@ -18411,12 +18411,19 @@ APP.decision = (() => {
     const from = spared(today);
     return `${cause()} hardly changes the cost of today’s network${from.length ? `, since its goods come from ${names(from)}` : ''}.`;
   }
-  // more demand than the sources can deliver, which no change of sites cures
-  function dry(r) {
+  // more demand than the sources can deliver, which no change of sites cures: from when, and how much in the last year
+  function shortage(r) {
     const from = r.stay.find(y => y.unmet > 0.002);
     const left = best(r).end.unmet;
+    const { years, growth } = r.options;
     return from && left > 0.002
-      ? `From year ${from.year} the sources cannot keep up, whatever the sites: ${percent(left)} of demand goes undelivered in year ${r.options.years}.`
+      ? { year: from.year, left, units: S.plan.demand * (1 + growth / 100) ** (years - 1) * left }
+      : null;
+  }
+  function dry(r) {
+    const gap = shortage(r);
+    return gap
+      ? `From year ${gap.year} the sources cannot keep up, whatever the sites: ${percent(gap.left)} of demand goes undelivered in year ${r.options.years}.`
       : '';
   }
   function verdict(r) {
@@ -18519,9 +18526,17 @@ APP.decision = (() => {
       : [];
     const buy = switched(r.trouble);
     if (buy) run.unshift(['Switch suppliers', `worth ${money(buy.saves)} a year: ${buy.how}`]);
+    // a new supplier takes about a year to find, test and sign
+    const gap = shortage(r);
+    const supply = gap && [
+      Math.max(0, (gap.year - 2) * 12),
+      'Line up more supply',
+      `today’s sources fall short from ${month((gap.year - 1) * 12)} on, in year ${o.years} by about ${number(+gap.units.toPrecision(2))} ${unit()}`,
+    ];
     if (!first)
       return [
         ...run.map(what => [month(0), ...what]),
+        ...(supply ? [[month(supply[0]), ...supply.slice(1)]] : []),
         [month(12), CHECK, 'with the shipments of the year, or sooner if freight, duties or demand change a lot'],
       ];
     const closing = p.steps
@@ -18530,6 +18545,7 @@ APP.decision = (() => {
       .map(m => m[1]);
     const fresh = [...new Set(p.steps.flatMap(s => s.moves).filter(m => ['open', 'rent'].includes(m[0])).map(m => m[1]))]; // prettier-ignore
     for (const what of run) add(0, ...what);
+    if (supply) add(...supply);
     add(0, ASK, `${fresh.length ? `for space in ${names(fresh)}, and ` : ''}for freight on the largest lanes`);
     if (closing.length)
       add(

@@ -250,6 +250,19 @@ test('the question about speed and carbon answers with prices', () =>
     }
   }));
 
+test('growth that the sources cannot keep up with ends in a step to take', () =>
+  visit(DESK, async page => {
+    await start(page, 'space', 'east');
+    await page.waitForFunction(() => APP.answerTo('decide')?.state === 'done');
+    assert.match(await page.innerText('#dockBody .say'), /From year 3 the sources cannot keep up/);
+    await page.click('[data-decide=next]');
+    const steps = await page.innerText('#dockBody .agenda');
+    assert.match(
+      steps,
+      /Line up more supply today’s sources fall short from January \d+ on, in year 5 by about [\d,]+ pallets/,
+    );
+  }));
+
 test('a new tariff shows what paying, switching and moving cost, also as an example', () =>
   visit(DESK, async page => {
     await start(page, 'tariffs', 'europe');
