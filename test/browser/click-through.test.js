@@ -234,6 +234,22 @@ test('the limit on moves a year has a price, and can be lifted next to it', () =
     assert.equal(await page.inputValue('#dockBody [data-long=pace]'), '3');
   }));
 
+test('the question about speed and carbon answers with prices', () =>
+  visit(DESK, async page => {
+    await start(page, 'speed', 'northAmerica');
+    await page.click('[data-q=trade]');
+    await page.waitForFunction(() => ['speed', 'carbon'].every(k => APP.answerTo('frontier-' + k)?.state === 'done'));
+    const say = await page.innerText('#dockBody .say');
+    assert.match(say, /% of demand within 1\.5 days instead of 90% costs \$/);
+    assert.match(say, /Without the promise of 90%, the network would cost \$[\d.]+M less/);
+    assert.match(say, /Freight can emit \d+% less CO₂/);
+    // no two marks of an axis read the same
+    for (const plot of await page.$$('#dockBody .plot')) {
+      const marks = await plot.$$eval('text[text-anchor=middle]', list => list.map(t => t.textContent));
+      assert.equal(new Set(marks).size, marks.length, marks.join(' '));
+    }
+  }));
+
 test('a new tariff shows what paying, switching and moving cost, also as an example', () =>
   visit(DESK, async page => {
     await start(page, 'tariffs', 'europe');

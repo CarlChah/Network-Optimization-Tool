@@ -362,6 +362,10 @@ APP.dashboard = (() => {
     if (!raw || raw.length < 2)
       return wait(el, a.state === 'busy' ? 'Working…' : a.error || 'Every plan comes out the same here.');
     const speed = kind === 'speed';
+    const reach = raw.map(p => (speed ? p.fast : p.co2));
+    const [least, most] = [Math.min(...reach), Math.max(...reach)];
+    if (a.state === 'done' && most - least < (speed ? 0.01 : most * 0.01))
+      return (el.innerHTML = `<p class="hint">${speed ? `No choice of sites changes much here: ${percent(least)} to ${percent(most)} arrives within ${goals().fastDays} days.` : `The cheapest network is already about as green as it gets: no other emits more than ${percent(1 - least / most, 1)} less.`}</p>`);
     const points = [...raw]
       .sort((x, y) => (speed ? x.fast - y.fast : x.co2 - y.co2))
       .map(p => ({
@@ -377,7 +381,7 @@ APP.dashboard = (() => {
     const current = Math.abs(points[near].y - S.plan.cost) < S.plan.cost * 2e-3 ? near : -1;
     CHARTS.tradeoff(el, points, {
       label: speed ? `Demand delivered within ${goals().fastDays} days` : 'Freight CO₂ in tonnes a year',
-      format: v => (speed ? percent(v) : number(v)),
+      format: (v, digits) => (speed ? percent(v, digits) : number(v, digits)),
       current,
       pick: p =>
         change(

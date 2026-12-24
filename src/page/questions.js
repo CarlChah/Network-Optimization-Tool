@@ -667,12 +667,50 @@ APP.questions = (() => {
     /* ---- speed and carbon ---- */
     trade(body) {
       body.innerHTML =
-        say('<b>Click a point to make it the goal.</b> Each one is the cheapest network that gets there.') +
+        say(`${priced() || 'Working out what each step costs…'} Click a point to make it the goal.`) +
         '<div class="finding even"><section><h3>Faster</h3><div class="plot" data-left></div></section><section><h3>Greener</h3><div class="plot" data-right></div></section></div>';
       APP.dashboard.frontier(body.querySelector('[data-left]'), 'speed');
       APP.dashboard.frontier(body.querySelector('[data-right]'), 'carbon');
     },
   };
+
+  // what the next step towards faster and greener costs, and the furthest one
+  function priced() {
+    const { plan } = S;
+    const { fastShare, fastDays } = APP.goals();
+    const known = kind => {
+      const a = APP.answerTo('frontier-' + kind);
+      return a && a.state === 'done' && a.result && a.result.length ? a.result : null;
+    };
+    const [speed, carbon] = [known('speed'), known('carbon')];
+    if (!speed || !carbon) return '';
+    const more = p => p.cost - plan.cost;
+    const costs = p => (more(p) < plan.cost * 5e-4 ? 'hardly anything' : money(more(p)));
+    // the step that gets the most for its money, then the one that goes furthest
+    const steps = (list, gain) => {
+      const rest = list.filter(p => gain(p) > 0.015);
+      const best = rest.reduce((a, b) => (a && more(a) / gain(a) <= more(b) / gain(b) ? a : b), null);
+      const last = rest.reduce((a, b) => (a && gain(a) >= gain(b) ? a : b), null);
+      return [best, last !== best && last];
+    };
+    const [quick, quickest] = steps(speed, p => p.fast - plan.fast);
+    const [green, greenest] = steps(carbon, p => 1 - p.co2 / plan.co2);
+    const free = speed.reduce((a, b) => (a.cost <= b.cost ? a : b));
+    const less = p => percent(1 - p.co2 / plan.co2);
+    return [
+      quick
+        ? `<b>${percent(quick.fast)} of demand within ${fastDays} days instead of ${percent(plan.fast)} costs ${costs(quick)} more a year${quickest ? `, ${percent(quickest.fast)} costs ${costs(quickest)}` : ''}.</b>`
+        : `<b>No other choice of sites gets much more than ${percent(plan.fast)} of demand there within ${fastDays} days.</b>`,
+      fastShare > 0 && -more(free) > plan.cost * 5e-4 && free.fast < plan.fast - 0.015
+        ? `Without the promise of ${fastShare}%, the network would cost ${money(-more(free))} less and get ${percent(free.fast)} there in time.`
+        : '',
+      green
+        ? `<b>Freight can emit ${less(green)} less CO₂ for ${costs(green)}${more(green) < plan.cost * 5e-4 ? '' : ` a year, ${CHARTS.price(more(green) / (plan.co2 - green.co2))} a tonne`}${greenest ? `, and ${less(greenest)} less for ${costs(greenest)}` : ''}.</b>`
+        : 'It is already about as green as it gets.',
+    ]
+      .filter(Boolean)
+      .join(' ');
+  }
 
   /* ---------------- acting on an answer ---------------- */
   $('#dock').addEventListener('click', e => {

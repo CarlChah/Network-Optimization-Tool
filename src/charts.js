@@ -377,7 +377,7 @@ const CHARTS = (() => {
   }
 
   /* ---------------- a trade-off: one point per plan ---------------- */
-  // points: { x, y, tip }   labels: { x: text, format: x axis }
+  // points: { x, y, tip }   labels: { x: text, format: x axis, given a value and a number of decimals }
   function tradeoff(root, points, { label, format, current, pick }) {
     const [W, H] = size(root);
     const [L, R, T, B] = [50, 16, 12, 36];
@@ -393,6 +393,10 @@ const CHARTS = (() => {
     const [y0, y1] = span(ys, 0.14);
     const x = v => L + ((W - L - R) * (v - x0)) / (x1 - x0);
     const y = v => T + (H - T - B) * (1 - (v - y0) / (y1 - y0));
+    const marks = ticks(x0, x1, W < 340 ? 3 : 5);
+    // with as few decimals as tell the marks truly
+    const read = (v, d) => parseFloat(format(v, d).replace(/,/g, ''));
+    const digits = [0, 1].find(d => marks.every(v => Math.abs(read(v, d) - read(v, 4)) < 1e-3)) ?? 2;
     const refocus = draw(
       root,
       svg(
@@ -400,9 +404,7 @@ const CHARTS = (() => {
         H,
         label,
         gridY(ticks(y0, y1, 3), y, L, W - R) +
-          ticks(x0, x1, W < 340 ? 3 : 5)
-            .map(v => `<text x="${x(v)}" y="${H - 20}" text-anchor="middle">${format(v)}</text>`)
-            .join('') +
+          marks.map(v => `<text x="${x(v)}" y="${H - 20}" text-anchor="middle">${format(v, digits)}</text>`).join('') +
           `<text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle">${escape(label)}</text>` +
           `<path d="${line(points.map(p => [x(p.x), y(p.y)]))}" fill="none" stroke="${BLUE}" stroke-width="2" stroke-linejoin="round"/>` +
           points
