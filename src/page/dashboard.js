@@ -579,7 +579,9 @@ APP.dashboard = (() => {
         : ''
       : saving > 0
         ? ` That saves <em>${money(saving)} a year</em> against today (${percent(saving / t.cost, 1)})${misses}.`
-        : ` That costs ${money(-saving)} a year more than today, because of the goals you set.`;
+        : -saving < t.cost * 0.005
+          ? ` That costs about as much as today${misses}.`
+          : ` That costs ${money(-saving)} a year more than today, because of the goals you set.`;
     const what = act
       ? act[0].toUpperCase() + act.slice(1)
       : `Keep ${p.open.length === 1 ? 'the site' : 'the sites'} you run today`;

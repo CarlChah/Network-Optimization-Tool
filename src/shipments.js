@@ -67,7 +67,7 @@ const SHIPMENTS = (() => {
 
   // the header of a table that was read; a name that appears twice is kept as “City” and “City #2”
   function titles(headers) {
-    const seen = {};
+    const seen = Object.create(null); // a heading can be any word
     return (headers || []).map(h => {
       const s = String(h ?? '').trim();
       if (!s) return '';
@@ -329,7 +329,7 @@ const SHIPMENTS = (() => {
     const TO = ['to', 'city', 'state', 'zip', 'country'];
     const FROM = ['from', 'fromCity', 'fromState', 'fromZip', 'fromCountry'];
     const good = [];
-    const lost = { amount: 0, place: 0, units: 0, names: {} };
+    const lost = { amount: 0, place: 0, units: 0, names: Object.create(null) };
     const leaves = FROM.slice(0, 4).some(k => map[k]);
     const sums = row => Object.values(row).some(v => typeof v === 'string' && /^\s*(grand |sub ?)?totals?\b/i.test(v));
     for (const row of table.rows) {
@@ -403,7 +403,7 @@ const SHIPMENTS = (() => {
     const inFile = leaves && kept.some(g => g.at);
     const asked = String(from).split(/[;\n]|,(?!\s*[A-Za-z]{2}\b)/).map(tidy).filter(Boolean); // prettier-ignore
     if (inFile) {
-      const nowhere = {};
+      const nowhere = Object.create(null);
       for (const g of kept) {
         if (!g.at) {
           nowhere[g.name] = (nowhere[g.name] || 0) + g.units;
@@ -463,7 +463,7 @@ const SHIPMENTS = (() => {
     const dropped = new Set();
     for (const g of kept) {
       const id = `${g.to.lat},${g.to.lon}`;
-      const p = byPlace.get(id) || byPlace.set(id, { lat: g.to.lat, lon: g.to.lon, nation: g.to.nation, units: 0, drops: 0, homes: new Map(), names: {} }).get(id); // prettier-ignore
+      const p = byPlace.get(id) || byPlace.set(id, { lat: g.to.lat, lon: g.to.lon, nation: g.to.nation, units: 0, drops: 0, homes: new Map(), names: Object.create(null) }).get(id); // prettier-ignore
       p.units += g.units;
       p.homes.set(g.home, (p.homes.get(g.home) || 0) + g.units);
       const label = g.to.label ? g.to.label + (g.to.state ? ' ' + g.to.state : '') : '';
@@ -476,7 +476,8 @@ const SHIPMENTS = (() => {
     const markets = group([...byPlace.values()], most);
     const r2 = v => Math.round(v * 100) / 100;
     const taken = new Set();
-    const naming = (name, more = '') => {
+    const naming = (given, more = '') => {
+      const name = CHECK.name(given);
       let id = name;
       for (let i = 2; taken.has(id); i++) id = `${name} ${i}${more}`;
       taken.add(id);

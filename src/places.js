@@ -38,9 +38,10 @@ const PLACES = (() => {
   const key = s => {
     const name = plain(s)
       .split(' ')
-      .map(w => WORDS[w] || w)
+      .map(w => (Object.hasOwn(WORDS, w) ? WORDS[w] : w))
       .join(' ');
-    return alias[name.replace(/ /g, '')] || name;
+    const one = name.replace(/ /g, '');
+    return Object.hasOwn(alias, one) ? alias[one] : name;
   };
 
   let data = null;
@@ -51,7 +52,7 @@ const PLACES = (() => {
   };
   function ready() {
     if (index) return index;
-    index = { zip: {}, city: {}, list: [] };
+    index = { zip: Object.create(null), city: Object.create(null), list: [] };
     if (!data) return index;
     for (const row of data.zip3.split(';')) {
       const [zip, lat, lon] = row.split(',');

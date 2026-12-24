@@ -166,6 +166,14 @@ const UPLOAD_CHECK = (() => {
 
   const XERR = /^#(N\/A|REF!|DIV\/0!|VALUE!|NAME\?|NUM!|NULL!|SPILL!|CALC!)$/i;
   const blank = v => v === null || v === undefined || String(v).trim() === '' || XERR.test(String(v).trim());
+  // A name on one line. The few words every JavaScript object already knows, such as “constructor”, get quotes, so that
+  // a site called that can be looked up like any other.
+  function name(v) {
+    const s = String(v ?? '')
+      .replace(/[\s\p{Cc}]+/gu, ' ')
+      .trim();
+    return s in {} ? `“${s}”` : s;
+  }
   // Numbers as people type them: "1,234", "12 %", "$5", " 7 ". Returns NaN when it is not a number.
   function num(v) {
     if (typeof v === 'number') return v;
@@ -186,6 +194,6 @@ const UPLOAD_CHECK = (() => {
     const at = filled.findIndex(n => n >= Math.max(2, Math.max(...filled) / 2));
     return at < 0 ? filled.findIndex(n => n) : at;
   }
-  return { report, file, unreadable, columns, num, blank, norm, heading };
+  return { report, file, unreadable, columns, num, blank, name, norm, heading };
 })();
 if (typeof module !== 'undefined') module.exports = UPLOAD_CHECK;

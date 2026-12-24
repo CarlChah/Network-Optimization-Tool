@@ -242,11 +242,14 @@ APP.decision = (() => {
 
   /* ---------------- for finance ---------------- */
   let wanted = false; // the workbook was asked for before the answer was there
+  let pointless = false; // it was asked for, but changing nothing is best
   function excel() {
     const { state, result: r } = ask();
     wanted = state === 'busy';
-    if (wanted || !r || !r.rows || best(r).id === 'stay') {
+    pointless = !wanted && !!r && !!r.rows && best(r).id === 'stay';
+    if (wanted || pointless || !r || !r.rows) {
       if (APP.questions.asked() !== 'decide') APP.questions.ask('decide');
+      else APP.dashboard.render();
       return;
     }
     const p = best(r);
@@ -288,7 +291,7 @@ APP.decision = (() => {
         .sort((x, y) => x - y)
         .map(v => `<option value="${v}"${v === o[k] ? ' selected' : ''}>${read(v)}</option>`)
         .join('')}</select></label>`;
-    body.innerHTML = `<p class="say">${escape(trouble(r))} <b>${escape(bold)}</b> ${escape(rest)} ${
+    body.innerHTML = `${pointless && p.id === 'stay' ? '<p class="warn">There is no business case to write: no option beats changing nothing. The brief shows what was compared.</p>' : ''}<p class="say">${escape(trouble(r))} <b>${escape(bold)}</b> ${escape(rest)} ${
       wait > 1000
         ? `<b>Every month of waiting costs ${money(wait)}.</b>`
         : a.state === 'busy' && p.id !== 'stay'
