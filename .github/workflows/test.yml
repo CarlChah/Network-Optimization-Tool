@@ -1,7 +1,7 @@
 name: Tests
 on:
   push:
-    branches: [main]
+    branches: [main, 'claude/**']
   pull_request:
 permissions:
   contents: read
@@ -24,12 +24,18 @@ jobs:
   page:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - name: Install a headless browser
-        run: npm install --no-save --no-package-lock playwright && npx playwright install --with-deps chromium
+        run: npm install --no-save --no-package-lock playwright && npx playwright install --with-deps ${{ matrix.browser }}
       - name: Click through the page
         run: npm run test:browser
+        env:
+          BROWSER: ${{ matrix.browser }}

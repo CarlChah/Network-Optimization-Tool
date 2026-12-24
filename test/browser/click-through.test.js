@@ -1,8 +1,9 @@
 // The built page in a real browser, used the way a person would. Needs Playwright: see the README.
+// BROWSER=firefox or BROWSER=webkit (the engine of Safari) picks another one than Chromium.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { chromium } = require('playwright');
+const engine = require('playwright')[process.env.BROWSER || 'chromium'];
 
 const PAGE = 'file://' + path.join(__dirname, '../../index.html');
 const NONSENSE = /.{0,40}(NaN|undefined|Infinity|\[object).{0,20}/s;
@@ -10,7 +11,7 @@ const DESK = { width: 1440, height: 860 };
 const PHONE = { width: 390, height: 844 };
 
 let browser;
-test.before(async () => (browser = await chromium.launch()));
+test.before(async () => (browser = await engine.launch()));
 test.after(() => browser.close());
 
 // a page of its own, and at its end the errors it met
