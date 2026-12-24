@@ -42,3 +42,15 @@ test('the answer in the README is what the tool says about its first sample', ()
   const right = ANALYSIS.inPlace(scenario, plan, { without: [] });
   says(`${money(right.today.cost - right.run.cost)} a year, by delivering`, 'without building');
 });
+
+test('switching suppliers takes as much off a tariff as the README says', () => {
+  const off = (sample, countries) => {
+    const events = countries.map(target => ({ id: target, kind: 'tariff', size: 25, target, ...always }));
+    const scenario = { net: SAMPLES.templates[sample](), goals: {}, sites: {}, blocked: [], events };
+    const r = ANALYSIS.tariffs(scenario, MODEL.solve(scenario));
+    return 1 - r.same / r.pay;
+  };
+  const share = off('northAmerica', ['MX', 'CN']);
+  assert.ok(share > 0.2 && share < 0.3, `a quarter: ${share}`);
+  assert.ok(off('europe', ['CN', 'TR']) > 0.5);
+});

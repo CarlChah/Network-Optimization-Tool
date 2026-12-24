@@ -44,6 +44,10 @@ The decision is large, hard to undo, and usually waits for a study. This tool gi
 
 ![What today's sites can still give, one step on top of the other, and what new sites add](docs/right-away.jpg)
 
+If a tariff is what brought you here, one more question comes first: **pay it, switch suppliers or move?** The tool shows the bill if you keep buying as before, whom to buy from instead, the most a new supplier may ask before that stops paying, and from what tariff on it is worth the trouble. On the North American sample, switching takes a quarter off the bill without touching a warehouse; on the European one, more than half.
+
+![What a new tariff costs if you keep buying, switch suppliers or also move sites](docs/tariff.jpg)
+
 **4. See if it is worth doing.** Changing nothing, the best single move, a step-by-step plan, everything at once, and renting instead of building stand next to each other, with the investment, the payback month by month and the value over the coming years. Then the questions that decide it: what today's network costs if nothing changes, what is left when demand or freight comes out 20% lower, the moves cost double or everything runs a year late, and the most each new site may cost before another place is better. For sales it names the customers who get their orders later and has you tell them first; for finance it says how much more or less money sits in stock.
 
 ![Is it worth doing? The options, their payback and the cost of waiting](docs/decision.jpg)
@@ -54,7 +58,7 @@ The decision is large, hard to undo, and usually waits for a study. This tool gi
 
 **Export plan** writes what you send before and leave behind after:
 
-- **An email to the boss** in five short paragraphs: the proposal, what doing nothing costs, what is left if the numbers come out worse, and what you need a yes for. Change it, copy it, send it.
+- **An email to the boss** in a few short paragraphs: the proposal, what doing nothing costs, what is left if the numbers come out worse, and what you need a yes for. Change it, copy it, send it.
 - **A brief** of three pages as a PDF. The first page is the decision: what to do, what it takes, when the money is back and what the alternatives are. The other two hold the dated next steps, where the saving comes from, what could go wrong, and what the numbers rest on.
 - **Slides** with the same story for PowerPoint. Nothing on them is a picture: the titles, tables, charts and the map can all be edited.
 - **A business case** for finance in Excel, year by year and with live formulas. Change the discount rate, the tax rate, the share of the savings you believe in or the size of an overrun, and see what is left.
