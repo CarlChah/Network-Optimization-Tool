@@ -95,6 +95,8 @@ APP.today = (() => {
   // whoever starts working does not have to wait for the end, only for the plan
   const skip = () => (ready() ? finish() : (hurry = true));
   for (const e of ['pointerdown', 'keydown', 'wheel']) addEventListener(e, skip, { capture: true, passive: true });
+  // and whoever picks a question before the plan is final gets that one
+  $('#side-questions').addEventListener('click', e => e.target.closest('[data-q]') && ready() && (next = ''));
 
   APP.on('first', ({ first: plan, trouble }) => {
     if (act === 'wait' && plan && plan.lanes && plan.open.length) showToday(plan, trouble);
