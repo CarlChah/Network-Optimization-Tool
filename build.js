@@ -27,6 +27,7 @@ const PAGE = [
     'dashboard',
     'questions',
     'live',
+    'today',
     'data',
     'brief',
     'start',

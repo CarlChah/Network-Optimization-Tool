@@ -178,6 +178,9 @@ const NetworkMap = (() => {
       at: {},
       plan: null,
       lanes: new Map(),
+      on: {}, // site -> 0..1, on its way to closed or running
+      pace: 130, // ms, how fast that and the lanes change
+      slow: false,
       blocked: [],
       rounds: [], // trucks that visit several customers: { site, stops, on }
       ghosts: [], // suggested sites that are not part of the network yet
@@ -242,14 +245,23 @@ const NetworkMap = (() => {
       g.drawImage(ground, 0, 0);
       g.setTransform(ratio, 0, 0, ratio, 0, 0);
     }
+    const isOpen = id => !!(M.plan && M.plan.sites && M.plan.sites[id] && M.plan.sites[id].open);
     function paint(now) {
       frame = 0;
       const dt = Math.min(60, now - last);
       last = now;
       if (M.motion) phase = (phase + dt * 0.018) % 1e6;
+      const step = calm.matches ? 1 : Math.min(1, dt / M.pace);
       let easing = false;
+      for (const n of M.nodes) {
+        if (n.type !== 'W') continue;
+        const goal = isOpen(n.id) ? 1 : 0;
+        const now = M.on[n.id] ?? goal;
+        M.on[n.id] = Math.abs(goal - now) < 0.01 ? goal : now + (goal - now) * step;
+        if (M.on[n.id] !== goal) easing = true;
+      }
       for (const [k, l] of M.lanes) {
-        l.now += (l.goal - l.now) * (calm.matches ? 1 : Math.min(1, dt / 130));
+        l.now += (l.goal - l.now) * step;
         if (Math.abs(l.goal - l.now) < 0.02) l.now = l.goal;
         else easing = true;
         if (!l.goal && l.now < 0.05) M.lanes.delete(k);
@@ -428,7 +440,19 @@ const NetworkMap = (() => {
       if (n.type === 'W') {
         const open = site && site.open;
         const down = (site && site.offline) || (live && live.down);
+        const on = M.on[n.id] ?? (open ? 1 : 0);
+        if (M.slow && on > 0 && on < 1) {
+          // a ring that spreads when a site opens and shrinks when it closes
+          g.beginPath();
+          g.arc(x, y, r + 6 + 26 * on, 0, 7);
+          g.strokeStyle = open ? DASH.out : COLORS.in;
+          g.lineWidth = 2.5;
+          g.globalAlpha = open ? 1 - on : on;
+          g.stroke();
+          g.globalAlpha = 1;
+        }
         if (open && !down) {
+          g.globalAlpha = on;
           g.beginPath();
           g.arc(x, y, r + 5.5, 0, 7);
           g.fillStyle = 'rgba(11,13,16,.72)';
@@ -442,11 +466,16 @@ const NetworkMap = (() => {
               ? COLORS.bad
               : COLORS.ink;
           ring(x, y, r + 5.5, share, color);
+          g.globalAlpha = 1;
         }
-        siteShape(g, x, y, open ? r - 1.5 : r - 2.5);
+        siteShape(g, x, y, r - 2.5 + on);
         const rented = open && site.way === 'contract';
-        g.fillStyle = rented ? '#12304f' : open ? COLORS.out : COLORS.sea;
+        g.fillStyle = COLORS.sea;
         g.fill();
+        g.fillStyle = rented ? '#12304f' : COLORS.out;
+        g.globalAlpha = on;
+        g.fill();
+        g.globalAlpha = 1;
         g.lineWidth = 1.6;
         g.strokeStyle = down ? COLORS.bad : rented ? COLORS.out : open ? '#dcebfd' : COLORS.muted;
         g.stroke();
@@ -570,8 +599,11 @@ const NetworkMap = (() => {
       M.blocked = blocked || [];
       draw();
     }
-    function setPlan(plan) {
+    // slow: let the eye follow what opens and what closes
+    function setPlan(plan, slow = false) {
       M.plan = plan;
+      M.pace = slow ? 420 : 130;
+      M.slow = slow;
       const flows = new Map();
       for (const l of (plan && plan.lanes) || []) {
         const key = l.from + '|' + l.to;

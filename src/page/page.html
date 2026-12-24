@@ -40,7 +40,7 @@
       <div class="map-tools" id="tools" role="group" aria-label="Map tool">
         <button data-tool="move" aria-pressed="true" title="Select and drag">Select</button><button data-tool="W" aria-pressed="false">+ Site</button><button data-tool="C" aria-pressed="false">+ Customer</button><button data-tool="S" aria-pressed="false">+ Source</button>
       </div>
-      <div class="map-live"><button class="btn primary" id="startLive">▶ Live run</button></div>
+      <div class="map-live"><div class="seg" id="between" role="group" aria-label="Network on the map" hidden><button id="showToday" aria-pressed="false" title="The sites that run now">Today</button><button id="showBest" aria-pressed="true">Best plan</button></div><button class="btn primary" id="startLive">▶ Live run</button></div>
       <div class="map-view">
         <label>Color customers by <select id="paint"><option value="">nothing</option><option value="days">delivery days</option><option value="cost">cost to serve</option></select></label>
         <div class="seg"><button id="zoomOut" aria-label="Zoom out">−</button><button id="zoomIn" aria-label="Zoom in">+</button><button id="zoomFit">Fit</button><button id="flows" aria-pressed="true" title="Move the flows along their lanes">Motion</button></div>

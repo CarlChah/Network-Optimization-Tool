@@ -50,6 +50,7 @@ APP.start = (() => {
     box.close();
     if (pick.network === 'own') return APP.data.open(settings());
     const net = SAMPLES.templates[pick.network]();
+    APP.today.open();
     APP.load(APP.fresh(net, settings(net)), 'Here is the best network');
     if (pick.network === 'blank') APP.place.setTool('W');
   }

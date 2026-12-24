@@ -524,6 +524,15 @@ input[type='range']:hover::-webkit-slider-thumb {
   left: 50%;
   top: 12px;
   transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.map-live .seg {
+  background: rgba(18, 21, 27, 0.92);
+}
+.map-live .seg button {
+  padding: 7px 11px;
 }
 .map-live .btn {
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
@@ -596,6 +605,14 @@ input[type='range']:hover::-webkit-slider-thumb {
   padding: 6px 7px 6px 13px;
   font-size: 13px;
   white-space: nowrap;
+}
+.looking .count {
+  font-variant-numeric: tabular-nums;
+}
+.is-opening .looking {
+  font-size: 17px;
+  padding: 10px 18px;
+  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.5);
 }
 .legend span {
   display: inline-flex;
@@ -1783,6 +1800,18 @@ h2 + .event {
   .map-live {
     top: 52px;
   }
+  .looking {
+    top: 96px;
+    width: max-content;
+    max-width: calc(100% - 16px);
+    white-space: normal;
+    font-size: 12.5px;
+  }
+  .is-opening .looking {
+    font-size: 14px;
+    padding: 8px 12px;
+    text-align: center;
+  }
   .is-live .legend {
     display: none;
   }
@@ -1874,7 +1903,7 @@ h2 + .event {
       <div class="map-tools" id="tools" role="group" aria-label="Map tool">
         <button data-tool="move" aria-pressed="true" title="Select and drag">Select</button><button data-tool="W" aria-pressed="false">+ Site</button><button data-tool="C" aria-pressed="false">+ Customer</button><button data-tool="S" aria-pressed="false">+ Source</button>
       </div>
-      <div class="map-live"><button class="btn primary" id="startLive">▶ Live run</button></div>
+      <div class="map-live"><div class="seg" id="between" role="group" aria-label="Network on the map" hidden><button id="showToday" aria-pressed="false" title="The sites that run now">Today</button><button id="showBest" aria-pressed="true">Best plan</button></div><button class="btn primary" id="startLive">▶ Live run</button></div>
       <div class="map-view">
         <label>Color customers by <select id="paint"><option value="">nothing</option><option value="days">delivery days</option><option value="cost">cost to serve</option></select></label>
         <div class="seg"><button id="zoomOut" aria-label="Zoom out">−</button><button id="zoomIn" aria-label="Zoom in">+</button><button id="zoomFit">Fit</button><button id="flows" aria-pressed="true" title="Move the flows along their lanes">Motion</button></div>
@@ -8524,6 +8553,9 @@ const NetworkMap = (() => {
       at: {},
       plan: null,
       lanes: new Map(),
+      on: {}, // site -> 0..1, on its way to closed or running
+      pace: 130, // ms, how fast that and the lanes change
+      slow: false,
       blocked: [],
       rounds: [], // trucks that visit several customers: { site, stops, on }
       ghosts: [], // suggested sites that are not part of the network yet
@@ -8588,14 +8620,23 @@ const NetworkMap = (() => {
       g.drawImage(ground, 0, 0);
       g.setTransform(ratio, 0, 0, ratio, 0, 0);
     }
+    const isOpen = id => !!(M.plan && M.plan.sites && M.plan.sites[id] && M.plan.sites[id].open);
     function paint(now) {
       frame = 0;
       const dt = Math.min(60, now - last);
       last = now;
       if (M.motion) phase = (phase + dt * 0.018) % 1e6;
+      const step = calm.matches ? 1 : Math.min(1, dt / M.pace);
       let easing = false;
+      for (const n of M.nodes) {
+        if (n.type !== 'W') continue;
+        const goal = isOpen(n.id) ? 1 : 0;
+        const now = M.on[n.id] ?? goal;
+        M.on[n.id] = Math.abs(goal - now) < 0.01 ? goal : now + (goal - now) * step;
+        if (M.on[n.id] !== goal) easing = true;
+      }
       for (const [k, l] of M.lanes) {
-        l.now += (l.goal - l.now) * (calm.matches ? 1 : Math.min(1, dt / 130));
+        l.now += (l.goal - l.now) * step;
         if (Math.abs(l.goal - l.now) < 0.02) l.now = l.goal;
         else easing = true;
         if (!l.goal && l.now < 0.05) M.lanes.delete(k);
@@ -8774,7 +8815,19 @@ const NetworkMap = (() => {
       if (n.type === 'W') {
         const open = site && site.open;
         const down = (site && site.offline) || (live && live.down);
+        const on = M.on[n.id] ?? (open ? 1 : 0);
+        if (M.slow && on > 0 && on < 1) {
+          // a ring that spreads when a site opens and shrinks when it closes
+          g.beginPath();
+          g.arc(x, y, r + 6 + 26 * on, 0, 7);
+          g.strokeStyle = open ? DASH.out : COLORS.in;
+          g.lineWidth = 2.5;
+          g.globalAlpha = open ? 1 - on : on;
+          g.stroke();
+          g.globalAlpha = 1;
+        }
         if (open && !down) {
+          g.globalAlpha = on;
           g.beginPath();
           g.arc(x, y, r + 5.5, 0, 7);
           g.fillStyle = 'rgba(11,13,16,.72)';
@@ -8788,11 +8841,16 @@ const NetworkMap = (() => {
               ? COLORS.bad
               : COLORS.ink;
           ring(x, y, r + 5.5, share, color);
+          g.globalAlpha = 1;
         }
-        siteShape(g, x, y, open ? r - 1.5 : r - 2.5);
+        siteShape(g, x, y, r - 2.5 + on);
         const rented = open && site.way === 'contract';
-        g.fillStyle = rented ? '#12304f' : open ? COLORS.out : COLORS.sea;
+        g.fillStyle = COLORS.sea;
         g.fill();
+        g.fillStyle = rented ? '#12304f' : COLORS.out;
+        g.globalAlpha = on;
+        g.fill();
+        g.globalAlpha = 1;
         g.lineWidth = 1.6;
         g.strokeStyle = down ? COLORS.bad : rented ? COLORS.out : open ? '#dcebfd' : COLORS.muted;
         g.stroke();
@@ -8916,8 +8974,11 @@ const NetworkMap = (() => {
       M.blocked = blocked || [];
       draw();
     }
-    function setPlan(plan) {
+    // slow: let the eye follow what opens and what closes
+    function setPlan(plan, slow = false) {
       M.plan = plan;
+      M.pace = slow ? 420 : 130;
+      M.slow = slow;
       const flows = new Map();
       for (const l of (plan && plan.lanes) || []) {
         const key = l.from + '|' + l.to;
@@ -10440,6 +10501,7 @@ const APP = (() => {
   function work(job, post) {
     const { kind, scenario, plan, options } = job;
     if (kind === 'plan') {
+      if (job.first) post({ first: MODEL.today(scenario) }); // known at once, and something to look at
       const best = MODEL.solve(scenario, { timeLimit: 6000 });
       if (job.quick || !best.lanes) return { plan: best };
       post({ plan: best });
@@ -10578,6 +10640,7 @@ const APP = (() => {
     clearTimeout(curveTimer);
     busyTimer = setTimeout(() => arrived < mine && emit('busy', true), 350);
     const take = r => {
+      if (r.first) return mine === version && emit('first', r.first);
       if (mine < arrived || mine <= loaded || !r.plan) return;
       const isNew = mine > arrived || !S.plan;
       arrived = mine;
@@ -10601,7 +10664,7 @@ const APP = (() => {
       if (mine === version) emit('busy', false);
       emit('plan', { quick, complete: !!r.months });
     };
-    planner.ask({ kind: 'plan', scenario: S.scenario, quick }, take).then(take, error => {
+    planner.ask({ kind: 'plan', scenario: S.scenario, quick, first: !S.plan }, take).then(take, error => {
       if (mine !== version) return;
       S.plan = { status: 'error', error: error.message };
       emit('busy', false);
@@ -11017,7 +11080,8 @@ APP.place = (() => {
   }
 
   let looking = null;
-  const seen = () => (looking ? looking.plan : shown()); // the plan on the map
+  let held = null; // { plan }: what the opening of a new network shows, whatever else happens
+  const seen = () => (held ? held.plan : looking ? looking.plan : shown()); // the plan on the map
 
   /* ---------------- coloring the customers ---------------- */
   const DAY_STEPS = ['up to 1 day', '1 to 2', '2 to 3', '3 to 4', 'over 4 days'];
@@ -11317,24 +11381,36 @@ APP.place = (() => {
   APP.on('scenario', sync);
   APP.on('panels', renderInspector);
   APP.on('load', () => {
+    looking = null;
+    note('');
+    map.setPlan(null);
     map.select(null);
     map.ghosts([]);
     sync();
     map.fit();
   });
-  function refresh() {
-    map.setPlan(seen());
+  function refresh(slow) {
+    map.setPlan(seen(), slow === true);
     sync();
     renderLegend();
     liveInspector();
   }
   // show another plan on the map for a while, such as a year of the long-term plan
-  function look(plan, text) {
+  function look(plan, text, { slow = false, back = true } = {}) {
     if (!plan && !looking) return;
     looking = plan ? { plan } : null;
-    $('#looking').hidden = !plan;
-    $('#looking').innerHTML = plan ? `${text}<button class="btn small" data-back>Back to the best plan</button>` : '';
-    refresh();
+    note(plan ? text + (back ? '<button class="btn small" data-back>Back to the best plan</button>' : '') : '');
+    refresh(slow);
+    APP.emit('looking');
+  }
+  // a line in the middle of the map
+  function note(html) {
+    $('#looking').hidden = !html;
+    $('#looking').innerHTML = html;
+  }
+  function hold(what, slow) {
+    held = what;
+    refresh(slow);
   }
   $('#looking').addEventListener('click', e => e.target.dataset.back !== undefined && APP.emit('look', null));
   APP.on('plan', () => {
@@ -11347,6 +11423,9 @@ APP.place = (() => {
   return {
     map,
     look,
+    lookingAt: () => looking && looking.plan,
+    note,
+    hold,
     add,
     addAt: add,
     remove,
@@ -13773,12 +13852,14 @@ APP.live = (() => {
     L.time = 0;
     L.broken.clear();
     L.again = null;
+    APP.place.look(null);
     document.body.classList.add('is-live');
     $('#liveBar').hidden = false;
     $('#startLive').hidden = true;
     APP.dashboard.open({ title: 'Live run', draw: drawDock });
     renderBar();
     APP.place.renderInspector();
+    APP.today.render();
     play(true);
   }
   function stop() {
@@ -13790,6 +13871,7 @@ APP.live = (() => {
     $('#startLive').hidden = false;
     APP.place.map.live(null);
     APP.place.renderInspector();
+    APP.today.render();
   }
   function play(yes) {
     L.playing = yes;
@@ -14052,6 +14134,109 @@ APP.live = (() => {
   return { on, begin, stop, disturb, about, isBroken: id => on() && L.run.broken.has(id) };
 })();
 
+// Today's network next to the best plan: a switch on the map, and the opening of a new network. While the best plan is
+// worked out the map shows what runs today, and then turns it into the best plan while the cost counts along.
+APP.today = (() => {
+  const { $, S, ready, place } = APP;
+  const { money, percent } = CHARTS;
+  const { count } = APP.dashboard;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  const STAY = 1700; // ms that today's network is on the map, at least
+  const CHANGE = 1300; // ms in which it becomes the best plan
+  const READ = 2600; // ms the result stays in the middle of the map
+  let act = ''; // the opening: 'wait' for today's network, 'today' is on the map, 'best' takes over
+  let shown = null; // the network of the second act
+  let since = 0;
+  let timer = 0;
+  let frame = 0;
+  let hurry = false;
+
+  const known = () => !!(ready() && !S.behind && S.today && S.today.lanes && S.today.open.length);
+  const words = (name, p, cost = p.cost) =>
+    `<span><b>${name}</b> ${count(p.open.length, 'site')}, <b class="count">${money(cost)}</b> a year, ` +
+    `${percent(p.fast)} within ${+S.scenario.goals.fastDays} days</span>`;
+
+  function render() {
+    const at = place.lookingAt();
+    const now = act ? act : at === S.today ? 'today' : at ? '' : 'best';
+    $('#between').hidden = !known() || APP.live.on();
+    $('#showToday').setAttribute('aria-pressed', now === 'today');
+    $('#showBest').setAttribute('aria-pressed', now === 'best');
+  }
+  function show(today) {
+    if (today) return place.look(S.today, words('Today', S.today), { back: false });
+    APP.emit('look', null);
+    place.look(null);
+  }
+
+  /* ---------------- the opening ---------------- */
+  // call it right before a network is loaded
+  function open() {
+    finish();
+    if (calm.matches) return;
+    act = 'wait';
+    hurry = false;
+    place.hold({ plan: null });
+  }
+  function showToday(plan) {
+    act = 'today';
+    shown = plan;
+    since = performance.now();
+    document.body.classList.add('is-opening');
+    place.hold({ plan }, true);
+    place.note(words('Today', plan));
+  }
+  function change() {
+    act = 'best';
+    render();
+    place.hold({ plan: S.plan }, true);
+    const from = shown.cost;
+    const began = performance.now();
+    const tick = now => {
+      const t = Math.min(1, Math.max(0, (now - began) / CHANGE));
+      place.note(words('Best plan', S.plan, S.plan.cost + (from - S.plan.cost) * (1 - t) ** 3));
+      if (t < 1) frame = requestAnimationFrame(tick);
+      else timer = setTimeout(finish, READ);
+    };
+    tick(began);
+  }
+  // the plan as it is, without the rest of the show
+  function finish() {
+    if (!act) return;
+    clearTimeout(timer);
+    cancelAnimationFrame(frame);
+    act = '';
+    document.body.classList.remove('is-opening');
+    place.note('');
+    place.hold(null);
+    render();
+  }
+
+  $('#showToday').addEventListener('click', () => show(true));
+  $('#showBest').addEventListener('click', () => show(false));
+  // whoever starts working does not have to wait for the end, only for the plan
+  const skip = () => (ready() ? finish() : (hurry = true));
+  for (const e of ['pointerdown', 'keydown', 'wheel']) addEventListener(e, skip, { capture: true, passive: true });
+
+  APP.on('first', plan => {
+    if (act === 'wait' && plan.lanes && plan.open.length) showToday(plan);
+  });
+  APP.on('plan', ({ complete }) => {
+    if (act === 'best') finish();
+    if (act && (complete || !ready())) {
+      const changes = known() && Math.abs(S.today.cost - S.plan.cost) > S.plan.cost * 1e-3;
+      if (!changes || hurry) finish();
+      else {
+        if (act === 'wait') showToday(S.today);
+        timer = setTimeout(change, Math.max(0, STAY - (performance.now() - since)));
+      }
+    }
+    render();
+  });
+  APP.on('looking', render);
+  return { open, finish, render };
+})();
+
 // Your own data in and out: what is needed, the workbook to fill in, reading files or pasted cells with a report that
 // says what to fix, a look at the network before it is used, and the plan as a workbook.
 APP.data = (() => {
@@ -14261,6 +14446,7 @@ APP.data = (() => {
       box.close();
       const chosen = APP.panels.goalsOf(settings.goals || {}, result.net);
       const own = { ...settings, goals: { ...MODEL.GOALS, ...chosen, lostSale: lostSale(result.net) } };
+      APP.today.open();
       APP.load(APP.fresh(result.net, own), 'Here is the best plan for your network');
     }
   });
@@ -14696,6 +14882,7 @@ APP.start = (() => {
     box.close();
     if (pick.network === 'own') return APP.data.open(settings());
     const net = SAMPLES.templates[pick.network]();
+    APP.today.open();
     APP.load(APP.fresh(net, settings(net)), 'Here is the best network');
     if (pick.network === 'blank') APP.place.setTool('W');
   }
@@ -14798,7 +14985,7 @@ APP.tour = (() => {
       at: '#mapBox',
       title: 'The map is the plan',
       text: () =>
-        'Houses are warehouses, and the ring shows how full each one is. Amber lanes bring goods in, blue lanes go out to customers. Drag to move around, scroll to zoom.',
+        'Houses are warehouses, and the ring shows how full each one is. Amber lanes bring goods in, blue lanes go out to customers. “Today” and “Best plan” switch between what runs now and what the tool suggests. Drag to move around, scroll to zoom.',
       task: 'Click a warehouse on the map.',
       show: () => place.select(aSite()),
       done: () => isSite(S.selected),
@@ -14985,6 +15172,7 @@ APP.tour = (() => {
   }
   function begin() {
     if (at >= 0) return;
+    APP.today.finish();
     const { facilities, nodes } = S.scenario.net;
     const bare = !facilities.length || !nodes.some(n => n.type === 'C');
     waiting = bare || !ready();

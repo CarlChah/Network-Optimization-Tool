@@ -101,6 +101,7 @@ const APP = (() => {
   function work(job, post) {
     const { kind, scenario, plan, options } = job;
     if (kind === 'plan') {
+      if (job.first) post({ first: MODEL.today(scenario) }); // known at once, and something to look at
       const best = MODEL.solve(scenario, { timeLimit: 6000 });
       if (job.quick || !best.lanes) return { plan: best };
       post({ plan: best });
@@ -239,6 +240,7 @@ const APP = (() => {
     clearTimeout(curveTimer);
     busyTimer = setTimeout(() => arrived < mine && emit('busy', true), 350);
     const take = r => {
+      if (r.first) return mine === version && emit('first', r.first);
       if (mine < arrived || mine <= loaded || !r.plan) return;
       const isNew = mine > arrived || !S.plan;
       arrived = mine;
@@ -262,7 +264,7 @@ const APP = (() => {
       if (mine === version) emit('busy', false);
       emit('plan', { quick, complete: !!r.months });
     };
-    planner.ask({ kind: 'plan', scenario: S.scenario, quick }, take).then(take, error => {
+    planner.ask({ kind: 'plan', scenario: S.scenario, quick, first: !S.plan }, take).then(take, error => {
       if (mine !== version) return;
       S.plan = { status: 'error', error: error.message };
       emit('busy', false);

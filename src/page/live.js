@@ -27,12 +27,14 @@ APP.live = (() => {
     L.time = 0;
     L.broken.clear();
     L.again = null;
+    APP.place.look(null);
     document.body.classList.add('is-live');
     $('#liveBar').hidden = false;
     $('#startLive').hidden = true;
     APP.dashboard.open({ title: 'Live run', draw: drawDock });
     renderBar();
     APP.place.renderInspector();
+    APP.today.render();
     play(true);
   }
   function stop() {
@@ -44,6 +46,7 @@ APP.live = (() => {
     $('#startLive').hidden = false;
     APP.place.map.live(null);
     APP.place.renderInspector();
+    APP.today.render();
   }
   function play(yes) {
     L.playing = yes;

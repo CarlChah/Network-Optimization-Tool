@@ -53,7 +53,7 @@ APP.tour = (() => {
       at: '#mapBox',
       title: 'The map is the plan',
       text: () =>
-        'Houses are warehouses, and the ring shows how full each one is. Amber lanes bring goods in, blue lanes go out to customers. Drag to move around, scroll to zoom.',
+        'Houses are warehouses, and the ring shows how full each one is. Amber lanes bring goods in, blue lanes go out to customers. “Today” and “Best plan” switch between what runs now and what the tool suggests. Drag to move around, scroll to zoom.',
       task: 'Click a warehouse on the map.',
       show: () => place.select(aSite()),
       done: () => isSite(S.selected),
@@ -240,6 +240,7 @@ APP.tour = (() => {
   }
   function begin() {
     if (at >= 0) return;
+    APP.today.finish();
     const { facilities, nodes } = S.scenario.net;
     const bare = !facilities.length || !nodes.some(n => n.type === 'C');
     waiting = bare || !ready();

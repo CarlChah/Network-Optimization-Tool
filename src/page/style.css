@@ -514,6 +514,15 @@ input[type='range']:hover::-webkit-slider-thumb {
   left: 50%;
   top: 12px;
   transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.map-live .seg {
+  background: rgba(18, 21, 27, 0.92);
+}
+.map-live .seg button {
+  padding: 7px 11px;
 }
 .map-live .btn {
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
@@ -586,6 +595,14 @@ input[type='range']:hover::-webkit-slider-thumb {
   padding: 6px 7px 6px 13px;
   font-size: 13px;
   white-space: nowrap;
+}
+.looking .count {
+  font-variant-numeric: tabular-nums;
+}
+.is-opening .looking {
+  font-size: 17px;
+  padding: 10px 18px;
+  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.5);
 }
 .legend span {
   display: inline-flex;
@@ -1772,6 +1789,18 @@ h2 + .event {
   }
   .map-live {
     top: 52px;
+  }
+  .looking {
+    top: 96px;
+    width: max-content;
+    max-width: calc(100% - 16px);
+    white-space: normal;
+    font-size: 12.5px;
+  }
+  .is-opening .looking {
+    font-size: 14px;
+    padding: 8px 12px;
+    text-align: center;
   }
   .is-live .legend {
     display: none;

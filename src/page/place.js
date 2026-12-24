@@ -192,7 +192,8 @@ APP.place = (() => {
   }
 
   let looking = null;
-  const seen = () => (looking ? looking.plan : shown()); // the plan on the map
+  let held = null; // { plan }: what the opening of a new network shows, whatever else happens
+  const seen = () => (held ? held.plan : looking ? looking.plan : shown()); // the plan on the map
 
   /* ---------------- coloring the customers ---------------- */
   const DAY_STEPS = ['up to 1 day', '1 to 2', '2 to 3', '3 to 4', 'over 4 days'];
@@ -492,24 +493,36 @@ APP.place = (() => {
   APP.on('scenario', sync);
   APP.on('panels', renderInspector);
   APP.on('load', () => {
+    looking = null;
+    note('');
+    map.setPlan(null);
     map.select(null);
     map.ghosts([]);
     sync();
     map.fit();
   });
-  function refresh() {
-    map.setPlan(seen());
+  function refresh(slow) {
+    map.setPlan(seen(), slow === true);
     sync();
     renderLegend();
     liveInspector();
   }
   // show another plan on the map for a while, such as a year of the long-term plan
-  function look(plan, text) {
+  function look(plan, text, { slow = false, back = true } = {}) {
     if (!plan && !looking) return;
     looking = plan ? { plan } : null;
-    $('#looking').hidden = !plan;
-    $('#looking').innerHTML = plan ? `${text}<button class="btn small" data-back>Back to the best plan</button>` : '';
-    refresh();
+    note(plan ? text + (back ? '<button class="btn small" data-back>Back to the best plan</button>' : '') : '');
+    refresh(slow);
+    APP.emit('looking');
+  }
+  // a line in the middle of the map
+  function note(html) {
+    $('#looking').hidden = !html;
+    $('#looking').innerHTML = html;
+  }
+  function hold(what, slow) {
+    held = what;
+    refresh(slow);
   }
   $('#looking').addEventListener('click', e => e.target.dataset.back !== undefined && APP.emit('look', null));
   APP.on('plan', () => {
@@ -522,6 +535,9 @@ APP.place = (() => {
   return {
     map,
     look,
+    lookingAt: () => looking && looking.plan,
+    note,
+    hold,
     add,
     addAt: add,
     remove,

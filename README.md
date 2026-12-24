@@ -16,7 +16,7 @@ New to it? Press **Show me around**. Nine short stops let you try each part on a
 
 | Question | What you get |
 |---|---|
-| Which network is best? | Sites to open, extend, close and keep, who serves whom, and what it saves against today |
+| Which network is best? | Sites to open, extend, close and keep, who serves whom, and what it saves. A switch on the map shows today's network next to it |
 | How many sites do we need? | The cost of running one more or one fewer |
 | Why this site, why not that one? | Click a site: what it saves and adds, and what would have to change for the answer to turn |
 | Where should new sites go? | The best spots anywhere on the map, tested against your own candidates |

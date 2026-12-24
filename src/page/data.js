@@ -207,6 +207,7 @@ APP.data = (() => {
       box.close();
       const chosen = APP.panels.goalsOf(settings.goals || {}, result.net);
       const own = { ...settings, goals: { ...MODEL.GOALS, ...chosen, lostSale: lostSale(result.net) } };
+      APP.today.open();
       APP.load(APP.fresh(result.net, own), 'Here is the best plan for your network');
     }
   });
