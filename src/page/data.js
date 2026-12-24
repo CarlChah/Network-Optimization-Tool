@@ -63,7 +63,7 @@ APP.data = (() => {
       .map(chip)
       .join('')}</p>
       <p>${t.text}</p>
-      <div class="table-wrap"><table><thead><tr><th>Column</th><th></th><th>What to enter</th><th>Example</th><th>If you leave it out</th></tr></thead><tbody>${t.columns
+      <div class="table-wrap" tabindex="0"><table><thead><tr><th>Column</th><th></th><th>What to enter</th><th>Example</th><th>If you leave it out</th></tr></thead><tbody>${t.columns
         .map(
           ([c, , required, text, example, without]) =>
             `<tr><td><code>${c}</code></td><td>${required ? `<em class="must">${t === LIST && c !== 'origin' ? 'one of the two' : 'required'}</em>` : '<span class="hint">optional</span>'}</td><td>${text}</td><td><code>${escape(example)}</code></td><td>${escape(without)}</td></tr>`,

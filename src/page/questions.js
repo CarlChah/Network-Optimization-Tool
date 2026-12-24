@@ -124,7 +124,7 @@ APP.questions = (() => {
     return `<p class="wait">${text}${a.progress ? ` ${percent(a.progress)}` : ''}</p><div class="progress"><i style="width:${(a.progress || 0.04) * 100}%"></i></div>`;
   }
   const layout = (body, text, left, right) =>
-    (body.innerHTML = `${text}<div class="finding"><div class="plot" data-left>${left || ''}</div><div class="facts" data-right>${right || ''}</div></div>`);
+    (body.innerHTML = `${text}<div class="finding"><div class="plot" data-left>${left || ''}</div><div class="facts" data-right tabindex="0">${right || ''}</div></div>`);
   const plot = body => body.querySelector('[data-left]');
 
   const stop = { months: 3, every: 10 }; // how long the largest foreign origin stops, and how often
