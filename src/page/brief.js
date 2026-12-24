@@ -31,6 +31,7 @@ APP.brief = (() => {
       G.maxCountry < 100 && `at most ${G.maxCountry}% bought in one foreign country`,
       G.spare && `${G.spare}% of capacity kept free`,
       G.single && 'one site per customer',
+      !G.everyone && 'customers who cost more than a lost sale may be left out',
       G.direct && `up to ${G.direct}% shipped directly from the sources`,
       G.carbonPrice && `carbon at $${G.carbonPrice} a tonne`,
       G.dayValue && `a day of delivery worth $${G.dayValue} a unit`,

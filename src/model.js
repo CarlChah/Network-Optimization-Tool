@@ -54,6 +54,7 @@ const MODEL = (() => {
     rent: 0, // 1 = the model may use a contract warehouse instead of a site of your own
     direct: 0, // most of a customer's demand that may come straight from a source, %
     single: 0, // 1 = every customer is served by one site only
+    everyone: 1, // 0 = a customer may be left out when serving them costs more than the lost sale
     // how it operates
     deliveries: 5, // deliveries per customer and week: sets how full the trucks are
     fill: 90, // how full a full truck really is, %
@@ -71,6 +72,9 @@ const MODEL = (() => {
     autoSaves: 60, // share of the handling cost that automation saves, %
     rentExtra: 20, // what a contract warehouse asks on top of the cost per unit in a full site of your own, %
   };
+  // what the plan is steered by for every unit not delivered: far more than the sale is worth, so nobody is left out
+  // who can be reached, unless that is allowed
+  const leftOut = goals => (goals.everyone ? 10 * Math.max(goals.lostSale, 100) : goals.lostSale);
   // share of an average month, a consumer-goods year with a November peak
   const SEASON = [0.86, 0.85, 0.93, 0.95, 0.98, 0.98, 0.96, 1.0, 1.05, 1.12, 1.24, 1.08];
 
@@ -663,7 +667,7 @@ const MODEL = (() => {
     }
     const unmet = Object.keys(demand)
       .filter(d => demand[d] > 0)
-      .map(d => ({ at: d, x: P.addVar({ ub: demand[d], obj: goals.lostSale, name: () => `unmet[${d}]` }) }));
+      .map(d => ({ at: d, x: P.addVar({ ub: demand[d], obj: leftOut(goals), name: () => `unmet[${d}]` }) }));
 
     /* everyone gets what they ask for, or it is counted as lost */
     for (const u of unmet) {
@@ -1227,7 +1231,8 @@ const MODEL = (() => {
       plan.cost +
       goals.dayValue * plan.days * plan.served +
       goals.carbonPrice * plan.co2 +
-      MISSED_TARGET * goals.lostSale * short
+      MISSED_TARGET * goals.lostSale * short +
+      (leftOut(goals) - goals.lostSale) * plan.unmet
     );
   }
 
@@ -1286,7 +1291,12 @@ const MODEL = (() => {
         if (tied.length) why.push(`${tied[0].id} must sell you more than the ${n(total)} units wanted`);
         if (empty.length) why.push(`${empty[0].id} needs at least ${n(empty[0].least)} units to run`);
       }
-      if (!why.length) why.push('serving it would cost more than the lost sale, or its lanes are closed');
+      if (!why.length)
+        why.push(
+          goals.everyone
+            ? 'no open lane leads there'
+            : 'serving it would cost more than the lost sale, or no open lane leads there',
+        );
       const share = ((100 * plan.unmet) / plan.demand).toFixed(1);
       notes.push({ level: 'bad', text: `${n(plan.unmet)} units (${share}%) are not delivered: ${why.join('; ')}.` });
     }

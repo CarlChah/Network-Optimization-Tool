@@ -282,3 +282,12 @@ test("the new network's rules and goals do not make today's network look dearer"
   close(same.cost, plain.cost, 1e-9);
   assert.equal(same.unmet, 0);
 });
+
+test('nobody is left out for being dear to serve, unless that is allowed', () => {
+  // so little demand that no site is worth its running cost
+  const plan = goals => MODEL.solve(sample({ goals: { demand: 0.01, lostSale: 200, ...goals } }));
+  const [all, some] = [plan({}), plan({ everyone: 0 })];
+  assert.equal(all.unmet, 0);
+  assert.ok(some.unmet > 0 && some.cost < all.cost);
+  assert.match(some.notes[0].text, /cost more than the lost sale/);
+});

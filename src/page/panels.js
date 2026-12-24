@@ -237,6 +237,11 @@ APP.panels = (() => {
     `<div class="cards one" role="group">${SCOPES.map(([id, name, text]) => `<button class="card" data-scope="${id}" aria-pressed="${S.scenario.scope === id}"><b>${name}</b><span>${text}</span></button>`).join('')}</div>`;
   const RULES = [
     [
+      'everyone',
+      'Serve every customer',
+      'Switch it off to see whom you could leave out: anyone who costs more to serve than the lost sale. That cost is under “Operations and costs”.',
+    ],
+    [
       'sizes',
       'Let the model pick building sizes',
       'Small, as listed or large for new sites; an extension for today’s. Twice the size costs about 1.6 times as much.',
