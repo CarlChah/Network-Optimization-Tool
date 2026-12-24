@@ -139,6 +139,11 @@ test('the plan can be presented and taken along', () =>
       assert.ok(size > 5000, `${download.suggestedFilename()} holds ${size} bytes`);
     };
     for (const what of ['case', 'quotes', 'workbook']) await file(() => pick(what), /\.xlsx$/);
+    await pick('letter');
+    const letter = page.locator('#letter textarea');
+    assert.match(await letter.inputValue(), /My proposal: open .*go-ahead/s);
+    assert.doesNotMatch(await letter.inputValue(), NONSENSE);
+    await page.click('#letter [data-letter=close]');
     await pick('brief');
     await file(() => page.click('#brief button:has-text("PDF")'), /\.pdf$/);
     await file(() => page.click('#brief button:has-text("lides")'), /\.pptx$/);

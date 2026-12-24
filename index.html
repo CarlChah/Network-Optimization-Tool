@@ -1984,6 +1984,37 @@ h2 + .event {
   width: 90px;
 }
 
+#letter {
+  width: min(680px, calc(100vw - 28px));
+}
+#letter label {
+  display: grid;
+  gap: 5px;
+  margin-top: 13px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+#letter input,
+#letter textarea {
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--bg);
+  padding: 9px 12px;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink);
+  resize: vertical;
+}
+#letter footer {
+  flex-wrap: wrap;
+}
+#letter a.btn {
+  text-align: center;
+  color: var(--ink);
+  text-decoration: none;
+}
+
 /* ---------------- smaller screens ---------------- */
 .export {
   position: relative;
@@ -2461,7 +2492,7 @@ h2 + .event {
   <button class="btn" id="openTour" title="A short tour that teaches how to use this">Show me around</button>
   <button class="btn" id="openData">Your data</button>
   <div class="export"><button class="btn primary" id="saveResults" aria-haspopup="true" aria-expanded="false" aria-controls="exportMenu">Export plan</button>
-    <div class="menu" id="exportMenu" hidden><button data-export="present"><b>Present it</b><span>The decision as a short show on this screen: today, each step, the money and the risk</span></button><button data-export="brief"><b>Decision brief</b><span>What to do, what it is worth and when, as a PDF or as slides</span></button><button data-export="case"><b>Business case</b><span>Year by year with live formulas, for finance to check in Excel</span></button><button data-export="quotes"><b>Request for quotes</b><span>What warehouse providers and carriers need to price the plan. Drop their answers on the page to compare them</span></button><button data-export="workbook"><b>Workbook</b><span>Costs, sites, customers, lanes and months, for Excel</span></button></div></div>
+    <div class="menu" id="exportMenu" hidden><button data-export="present"><b>Present it</b><span>The decision as a short show on this screen: today, each step, the money and the risk</span></button><button data-export="letter"><b>Email to the boss</b><span>The proposal in a few sentences, to change and copy</span></button><button data-export="brief"><b>Decision brief</b><span>What to do, what it is worth and when, as a PDF or as slides</span></button><button data-export="case"><b>Business case</b><span>Year by year with live formulas, for finance to check in Excel</span></button><button data-export="quotes"><b>Request for quotes</b><span>What warehouse providers and carriers need to price the plan. Drop their answers on the page to compare them</span></button><button data-export="workbook"><b>Workbook</b><span>Costs, sites, customers, lanes and months, for Excel</span></button></div></div>
 </header>
 
 <div class="app">
@@ -2511,6 +2542,7 @@ h2 + .event {
 <dialog id="start" class="sheet"></dialog>
 <dialog id="data" class="sheet"></dialog>
 <dialog id="brief" class="sheet"></dialog>
+<dialog id="letter" class="sheet"></dialog>
 <script id="engine">
 // Linear programs: minimise c.x with rows a.x (<, =, >) b and bounds on every x.
 //
@@ -18522,6 +18554,7 @@ APP.decision = (() => {
     month,
     later,
     WRONG,
+    ASK,
     headline,
     leave,
     excel,
@@ -21087,6 +21120,8 @@ APP.brief = (() => {
   let pages = null;
   let told = null; // what the pages say, for the slides
 
+  const madeUp = () => [...SAMPLES.list.map(s => s.name), 'Example distributor'].includes(net().name);
+
   /* ---------------- what the plan rests on, in sentences ---------------- */
   function basis(r) {
     const G = { ...MODEL.GOALS, ...goals() };
@@ -21094,7 +21129,7 @@ APP.brief = (() => {
     const o = r && r.options;
     const count = dashboard.count;
     const out = [
-      `${count(ofType('C').length, 'customer')}, ${count(ofType('W').length, 'possible site')} and ${count(ofType('S').length, 'source')}, with a demand of ${number(p.demand)} ${unit()} a year.${[...SAMPLES.list.map(s => s.name), 'Example distributor'].includes(net().name) ? ' This is a sample network with made-up data.' : ''}`,
+      `${count(ofType('C').length, 'customer')}, ${count(ofType('W').length, 'possible site')} and ${count(ofType('S').length, 'source')}, with a demand of ${number(p.demand)} ${unit()} a year.${madeUp() ? ' This is a sample network with made-up data.' : ''}`,
     ];
     const scope = {
       all: 'any site may open or close',
@@ -21277,6 +21312,7 @@ APP.brief = (() => {
     toggle(false);
     if (b.dataset.export === 'brief') open();
     else if (b.dataset.export === 'present') APP.present.open();
+    else if (b.dataset.export === 'letter') APP.letter.open();
     else if (b.dataset.export === 'case') APP.decision.excel();
     else if (b.dataset.export === 'quotes') APP.data.askForQuotes();
     else APP.data.exportPlan();
@@ -21287,7 +21323,7 @@ APP.brief = (() => {
     toggle(false);
     button.focus();
   });
-  return { open, basis };
+  return { open, basis, madeUp };
 })();
 
 // "Present it": the decision as a short show for a room. The map fills the screen and walks from today's network through
@@ -21594,6 +21630,103 @@ APP.present = (() => {
   for (const event of ['answer', 'plan']) APP.on(event, prepare);
   APP.on('load', leave);
   return { open, leave, on: () => on };
+})();
+
+// The decision as a short email to whoever has to say yes: what it is about, the proposal, what doing nothing costs, what
+// is left if the numbers come out worse, and the one thing that is asked for. It can be changed before it is copied.
+APP.letter = (() => {
+  const { $, ready } = APP;
+  const { escape, money } = CHARTS;
+  const D = APP.decision;
+  const box = $('#letter');
+  let text = null; // { subject, body } as last written, until the dialog is closed
+
+  const small = s => s[0].toLowerCase() + s.slice(1);
+
+  function write(r) {
+    const told = D.forBrief(r);
+    const p = D.best(r);
+    const moves = p.steps.flatMap(s => s.moves);
+    const title = small(told.title.replace(/^Not now: /, ''));
+    const wait = told.figures.find(f => /waiting/.test(f[1]));
+    const all = (r.wrong || []).find(w => w.id === 'all');
+    const quick = APP.inplace.summary();
+    const quotes = told.agenda.find(a => a[1] === D.ASK);
+    const signed = told.agenda.find(a => /^Sign /.test(a[1]));
+    const parts = [
+      told.problem,
+      moves.length
+        ? `I compared the ways our warehouses could run over the next ${told.years} years. My proposal: ${title}. ${told.text}`
+        : `I compared the ways our warehouses could run over the next ${told.years} years, and ${title}. ${told.text.replace(' at the pace you set', '')}`,
+      moves.length && told.nothing + (wait ? ` Every month of waiting costs ${wait[0]}.` : ''),
+      moves.length &&
+        p.value > 0 &&
+        all &&
+        (all.value > 0
+          ? `If demand and freight come out 20% lower, the moves cost double and everything runs a year late, all at once, we are still ${money(all.value)} better off.`
+          : `The risk: if demand and freight come out 20% lower, the moves cost double and everything runs a year late, all at once, we lose ${money(-all.value)}.`),
+      quick &&
+        `${moves.length ? 'Whatever we decide about new sites' : 'What we can do'}: running today’s sites better is worth ${money(quick.won)} a year without moving one. For that we ${small(quick.how)}.`,
+      quotes
+        ? `To start I need your go-ahead to ask for quotes ${quotes[2]}. That commits us to nothing${signed ? `; the first contract would be signed in ${signed[0]}` : ''}.`
+        : 'I would look at this again in a year, or sooner if freight, duties or demand change a lot.',
+      APP.brief.madeUp()
+        ? '(The figures are those of a sample network with made-up data.)'
+        : (APP.net().assumed || []).length > 0 &&
+          'Some costs are planning values until we have quotes. The brief lists each of them.',
+    ];
+    return { subject: `Our warehouses: ${title}`, body: parts.filter(Boolean).join('\n\n') };
+  }
+
+  function render() {
+    if (!box.open) return;
+    const { state, result: r } = D.ask();
+    if (APP.inplace.can()) APP.inplace.ask();
+    const busy = state === 'busy' || (APP.answerTo('inplace') || {}).state === 'busy';
+    if (!busy && !text && r && r.rows) text = write(r);
+    const rows = text && text.body.split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 78)), 1);
+    const mail = t => `mailto:?subject=${encodeURIComponent(t.subject)}&body=${encodeURIComponent(t.body.replace(/\n/g, '\r\n'))}`; // prettier-ignore
+    box.innerHTML = `<div class="sheet-in"><header><div><h2 class="big">Email to the boss</h2><p>${text ? 'The decision in under a minute of reading. Change what you like, then copy it.' : busy ? 'Playing the options through the years…' : 'There is no decision to write about yet: no site runs today.'}</p></div><button class="x" data-letter="close" aria-label="Close">×</button></header>
+      ${text ? `<label>Subject<input type="text" name="subject" value="${escape(text.subject)}"></label><label>Message<textarea name="body" rows="${Math.min(18, rows)}">${escape(text.body)}</textarea></label><footer><span class="hint" role="status"></span><a class="btn" target="_blank" rel="noopener" href="${escape(mail(text))}" data-letter="mail">Open in your mail program</a><button class="btn primary" data-letter="copy">Copy the message</button></footer>` : ''}</div>`;
+    const link = box.querySelector('[data-letter=mail]');
+    if (link)
+      box.querySelector('.sheet-in').addEventListener('input', e => {
+        text = { ...text, [e.target.name]: e.target.value };
+        link.href = mail(text);
+      });
+  }
+  function open() {
+    if (!ready()) return;
+    text = null;
+    if (!box.open) box.showModal();
+    render();
+  }
+  async function copy() {
+    let done = await navigator.clipboard?.writeText(text.body).then(
+      () => true,
+      () => false,
+    );
+    if (!done) {
+      // a page inside another one may not use the clipboard that way: copy what is selected instead
+      const area = document.createElement('textarea');
+      area.value = text.body;
+      box.append(area);
+      area.select();
+      done = document.execCommand('copy');
+      area.remove();
+    }
+    if (!done) box.querySelector('[name=body]').select();
+    box.querySelector('[role=status]').textContent = done ? 'Copied.' : 'Press Ctrl+C or ⌘C to copy the marked text.';
+  }
+  box.addEventListener('click', e => {
+    if (e.target === box) return box.close();
+    const what = e.target.closest('[data-letter]')?.dataset.letter;
+    if (what === 'close') box.close();
+    if (what === 'copy') copy();
+  });
+  APP.on('answer', () => !text && render());
+
+  return { open };
 })();
 
 // The first screen: say what the problem is, pick a network, and go. What may change, what matters most and how far to
@@ -21931,7 +22064,7 @@ APP.tour = (() => {
       title: 'Only the numbers you need',
       go: () => dashboard.show('strategy'),
       text: () =>
-        'The tabs hold cost, service, risk and carbon, all compared with today. “Save plan” keeps a plan to compare the next one with, and “Export plan” presents the decision full screen, or writes a brief, slides and a business case for your meeting.',
+        'The tabs hold cost, service, risk and carbon, all compared with today. “Save plan” keeps a plan to compare the next one with, and “Export plan” presents the decision full screen, or writes an email to the boss, a brief, slides and a business case.',
       task: 'Open “My view”.',
       show: () => dashboard.show('mine'),
       done: () => S.view === 'mine',
@@ -22221,6 +22354,8 @@ APP.tour = (() => {
       out.push({ text: 'What can we win right away?', run: () => APP.questions.ask('inplace') });
     if (/^(present|presentation|show it|tell|story|play the decision)\b/.test(s))
       out.push({ text: 'Present the decision', run: () => APP.present.open() });
+    if (/^(e.?mail|mail|letter|message|boss)\b/.test(s))
+      out.push({ text: 'Email to the boss', run: () => APP.letter.open() });
     if (/\b(offers?|quotes?|rfq|bids?|3pl|outsourc\w*|provider)\b/.test(s))
       out.push({ text: 'Is this offer any good?', run: () => APP.questions.ask('offer') });
     if (/\b(hold|holds|newer|update|updated|latest|next year|still|look again|changed)\b/.test(s)) {

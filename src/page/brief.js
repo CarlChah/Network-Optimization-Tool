@@ -8,6 +8,8 @@ APP.brief = (() => {
   let pages = null;
   let told = null; // what the pages say, for the slides
 
+  const madeUp = () => [...SAMPLES.list.map(s => s.name), 'Example distributor'].includes(net().name);
+
   /* ---------------- what the plan rests on, in sentences ---------------- */
   function basis(r) {
     const G = { ...MODEL.GOALS, ...goals() };
@@ -15,7 +17,7 @@ APP.brief = (() => {
     const o = r && r.options;
     const count = dashboard.count;
     const out = [
-      `${count(ofType('C').length, 'customer')}, ${count(ofType('W').length, 'possible site')} and ${count(ofType('S').length, 'source')}, with a demand of ${number(p.demand)} ${unit()} a year.${[...SAMPLES.list.map(s => s.name), 'Example distributor'].includes(net().name) ? ' This is a sample network with made-up data.' : ''}`,
+      `${count(ofType('C').length, 'customer')}, ${count(ofType('W').length, 'possible site')} and ${count(ofType('S').length, 'source')}, with a demand of ${number(p.demand)} ${unit()} a year.${madeUp() ? ' This is a sample network with made-up data.' : ''}`,
     ];
     const scope = {
       all: 'any site may open or close',
@@ -198,6 +200,7 @@ APP.brief = (() => {
     toggle(false);
     if (b.dataset.export === 'brief') open();
     else if (b.dataset.export === 'present') APP.present.open();
+    else if (b.dataset.export === 'letter') APP.letter.open();
     else if (b.dataset.export === 'case') APP.decision.excel();
     else if (b.dataset.export === 'quotes') APP.data.askForQuotes();
     else APP.data.exportPlan();
@@ -208,5 +211,5 @@ APP.brief = (() => {
     toggle(false);
     button.focus();
   });
-  return { open, basis };
+  return { open, basis, madeUp };
 })();

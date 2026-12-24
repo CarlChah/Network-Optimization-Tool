@@ -52,8 +52,9 @@ The decision is large, hard to undo, and usually waits for a study. This tool gi
 
 ![The decision as a short show: one step on the map, what it costs and what it brings](docs/present.jpg)
 
-**Export plan** writes three things to leave behind:
+**Export plan** writes what you send before and leave behind after:
 
+- **An email to the boss** in five short paragraphs: the proposal, what doing nothing costs, what is left if the numbers come out worse, and what you need a yes for. Change it, copy it, send it.
 - **A brief** of three pages as a PDF. The first page is the decision: what to do, what it takes, when the money is back and what the alternatives are. The other two hold the dated next steps, where the saving comes from, what could go wrong, and what the numbers rest on.
 - **Slides** with the same story for PowerPoint. Nothing on them is a picture: the titles, tables, charts and the map can all be edited.
 - **A business case** for finance in Excel, year by year and with live formulas. Change the discount rate, the tax rate, the share of the savings you believe in or the size of an overrun, and see what is left.

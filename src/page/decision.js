@@ -608,6 +608,7 @@ APP.decision = (() => {
     month,
     later,
     WRONG,
+    ASK,
     headline,
     leave,
     excel,

@@ -1974,6 +1974,37 @@ h2 + .event {
   width: 90px;
 }
 
+#letter {
+  width: min(680px, calc(100vw - 28px));
+}
+#letter label {
+  display: grid;
+  gap: 5px;
+  margin-top: 13px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+#letter input,
+#letter textarea {
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--bg);
+  padding: 9px 12px;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink);
+  resize: vertical;
+}
+#letter footer {
+  flex-wrap: wrap;
+}
+#letter a.btn {
+  text-align: center;
+  color: var(--ink);
+  text-decoration: none;
+}
+
 /* ---------------- smaller screens ---------------- */
 .export {
   position: relative;
