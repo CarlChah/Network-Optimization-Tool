@@ -130,6 +130,7 @@ APP.decision = (() => {
     late: ['Everything a year late', 'The first move happens in year 2'],
     all: ['All four together', 'The worst case of the ones above'],
   };
+  const ASK = 'Ask for quotes';
   // what has to happen, in order: [when, what, detail]
   function next(r) {
     const p = best(r);
@@ -146,18 +147,14 @@ APP.decision = (() => {
       .flatMap(s => s.moves)
       .filter(m => m[0] === 'close')
       .map(m => m[1]);
-    add(
-      0,
-      'Check the few numbers this rests on',
-      [
-        'quotes for the new sites',
-        closing.length &&
-          `what leaving ${names(closing)} costs: ${money(closing.reduce((t, id) => t + (+(facility(id) || {}).close_cost || 0), 0))} is planned`,
-        'freight rates on the largest lanes',
-      ]
-        .filter(Boolean)
-        .join('; '),
-    );
+    const fresh = [...new Set(p.steps.flatMap(s => s.moves).filter(m => ['open', 'rent'].includes(m[0])).map(m => m[1]))]; // prettier-ignore
+    add(0, ASK, `${fresh.length ? `for space in ${names(fresh)}, and ` : ''}for freight on the largest lanes`);
+    if (closing.length)
+      add(
+        0,
+        `Check what leaving ${names(closing)} costs`,
+        `${money(closing.reduce((t, id) => t + (+(facility(id) || {}).close_cost || 0), 0))} is planned`,
+      );
     for (const id of closing) {
       const lease = +(facility(id) || {}).lease || 0;
       if (lease)
@@ -365,16 +362,23 @@ APP.decision = (() => {
     const p = best(r);
     const rent = r.rows.find(x => x.id === 'rent');
     return rent && p.id !== 'stay' && rent.value > p.value * 0.95 && rent.invest < p.invest * 0.6
-      ? `Renting the same places needs ${money(rent.invest)} instead of ${money(p.invest)} and is worth about as much, so it deserves a quote.`
+      ? `Renting the same places needs ${money(rent.invest)} instead of ${money(p.invest)} and is worth ${rent.value > p.value * 1.03 ? 'more' : 'about as much'}, at an assumed price. Real quotes would settle it.`
       : '';
   }
+  const quotes = `<button class="btn small" data-ask title="An Excel file for warehouse providers and carriers to fill in. Drop their answers on this page to compare them">Get the file to send</button>`;
   const PART = {
     options(el, r) {
       const p = best(r);
       const { years, pace } = r.options;
       const cheap = renting(r);
       const why = x =>
-        x === p ? 'recommended' : x.id !== 'rent' && x.moves > pace ? `${x.moves} moves in one year` : '';
+        x === p
+          ? 'recommended'
+          : x.id === 'rent'
+            ? 'at an assumed price'
+            : x.moves > pace
+              ? `${x.moves} moves in one year`
+              : '';
       el.innerHTML = `<table class="pick"><thead><tr><th>Option</th><th class="num">One-off</th><th class="num">Pays back</th><th class="num">Worth over ${years} years</th><th class="num">Cost in year ${years}</th><th class="num">On time</th></tr></thead><tbody>${r.rows
         .map(
           x =>
@@ -382,7 +386,7 @@ APP.decision = (() => {
         )
         .join('')}</tbody></table>
         ${SHIPMENTS.guessed(APP.net()) ? `<p class="hint">The goods are taken to arrive at today’s sites, which holds back new ones. ${APP.data.asks() ? '<button class="btn small" data-inbound>Say where they come from</button>' : 'Put your ports, plants or suppliers on the map to change that.'}</p>` : ''}
-        ${cheap ? `<p class="hint">${escape(cheap)} <button class="btn small" data-allow-rent>Let the plan rent</button></p>` : ''}
+        ${cheap ? `<p class="hint">${escape(cheap)} ${quotes} <button class="btn small" data-allow-rent>Let the plan rent</button></p>` : ''}
         ${leftOut(r) ? `<p class="hint">${escape(leftOut(r))}</p>` : ''}
         <p class="hint">Worth is the saving against changing nothing, less the one-off costs, in today’s money at ${r.options.discount}% a year. Costs rise ${r.options.inflation}% a year. On time: within ${+S.scenario.goals.fastDays} days.</p>`;
     },
@@ -440,7 +444,7 @@ APP.decision = (() => {
       el.innerHTML = `<ol class="agenda">${next(r)
         .map(
           ([when, what, more]) =>
-            `<li><span>${escape(when)}</span><div><b>${escape(what)}</b> ${escape(more)}</div></li>`,
+            `<li><span>${escape(when)}</span><div><b>${escape(what)}</b> ${escape(more)}${what === ASK ? ` ${quotes}` : ''}</div></li>`,
         )
         .join('')}</ol>`;
     },
@@ -455,6 +459,7 @@ APP.decision = (() => {
     if (b.dataset.memo !== undefined) APP.brief.open();
     if (b.dataset.finance !== undefined) excel();
     if (b.dataset.inbound !== undefined) return APP.data.again('inbound');
+    if (b.dataset.ask !== undefined) APP.data.askForQuotes({ plan: best(ask().result).plan });
     if (b.dataset.allowRent !== undefined)
       APP.change('The plan may rent space', s => (s.goals.rent = 1), { panels: true });
     if (b.dataset.option) {

@@ -188,7 +188,7 @@ APP.offer = (() => {
       asked = { name: '', ...net().offers[+q.dataset.quote] };
       return APP.dashboard.render();
     }
-    if (e.target.closest('[data-quotes]')) return APP.data.askForQuotes(asked.site);
+    if (e.target.closest('[data-quotes]')) return APP.data.askForQuotes({ extra: asked.site });
     const b = e.target.closest('[data-take]');
     if (!b || !asked) return;
     const on = +b.dataset.take;

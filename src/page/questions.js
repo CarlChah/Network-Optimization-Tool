@@ -20,7 +20,7 @@ APP.questions = (() => {
     ],
     'How to run it': [
       ['ways', 'Own, automate or rent?', 'From what volume each way pays'],
-      ['offer', 'Is this offer any good?', 'A warehouse quote, and the most it may ask'],
+      ['offer', 'Is this offer any good?', 'What a warehouse quote is worth'],
       ['rounds', 'Which orders share a truck?', 'Delivery rounds, and what they save'],
       ['daily', 'Does it work day to day?', 'A live run with random orders'],
     ],

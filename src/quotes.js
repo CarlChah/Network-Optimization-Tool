@@ -93,7 +93,10 @@ const QUOTES = (() => {
       const from = id => all.filter(l => l.from === id);
       const week = loads => (loads ? round(loads / M.WEEKS, loads < 520 ? 1 : 0) : '');
       const busy = id => {
-        const list = (months || []).map(m => (m.sites && m.sites[id] ? m.sites[id].units : 0));
+        const year = plan.sites[id].units / 12;
+        const list = months
+          ? months.map(m => (m.sites && m.sites[id] ? m.sites[id].units : 0))
+          : (net.season || M.SEASON).map(v => year * (1 + (v - 1) * G.season));
         const most = Math.max(...list, 0);
         return most > 0 ? { units: most, name: MONTHS[list.indexOf(most)] } : null;
       };

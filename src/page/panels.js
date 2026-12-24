@@ -84,7 +84,7 @@ APP.panels = (() => {
       300,
       1,
       v => number(v),
-      'Each keeps a safety stock of its own at every site, so many articles make many sites dear. 1 if every product in your data is a single article.',
+      'Each keeps a safety stock of its own at every site, so many articles make many sites expensive. 1 if every product in your data is a single article.',
     ],
     ['service', 'Weeks the safety stock covers', 0, 99, 1, v => off(v, v + '%', 'leave stock out')],
     ['variability', 'Weekly swing in demand', 0, 100, 5, v => v + '%'],
@@ -474,7 +474,7 @@ APP.panels = (() => {
     },
     {
       name: 'Bring production closer',
-      text: 'A new plant near your largest market, 10% dearer to make in. Does it pay?',
+      text: 'A new plant near your largest market, at 10% higher production cost. Does it pay?',
       fits: n => type(n, 'C').length && type(n, 'S').length,
       run: ({ net: n }) => {
         const home = bySize(n)[0];

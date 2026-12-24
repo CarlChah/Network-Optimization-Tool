@@ -2,7 +2,7 @@
 
 **[Open the live tool](https://carlchah.github.io/Network-Optimization-Tool/)**
 
-**Built for a manufacturer, retailer or distributor whose freight keeps getting dearer, or whose tariffs just changed, and who has to decide which warehouses to open, close or move.** Bring last year's shipments, and it tells you what to do first, what that takes, when it pays back, and what every month of waiting costs.
+**Built for a manufacturer, retailer or distributor whose freight costs keep rising, or whose tariffs just changed, and who has to decide which warehouses to open, close or move.** Bring last year's shipments, and it tells you what to do first, what that takes, when it pays back, and what every month of waiting costs.
 
 ![Freight goes up 20%: today's network, the best one, and whether the change is worth it](docs/opening.gif)
 
@@ -18,7 +18,7 @@ The decision is large, hard to undo, and usually waits for a study. This tool gi
 
 ## From a problem to a decision
 
-**1. Say what you are facing.** Freight keeps getting dearer, tariffs just changed, space is running out, customers want it faster, you bought a competitor, costs have to come down, or one stop would hurt too much. Each one sets the study up for you. Try it on one of six made-up networks, or on your own.
+**1. Say what you are facing.** Freight keeps going up, tariffs just changed, space is running out, customers want it faster, you bought a competitor, costs have to come down, or one stop would hurt too much. Each one sets the study up for you. Try it on one of six made-up networks, or on your own.
 
 **2. Bring last year's shipments.** An Excel or CSV export from the transport or order system is enough, as it comes. More on that [below](#your-own-data).
 

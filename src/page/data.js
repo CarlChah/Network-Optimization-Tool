@@ -187,9 +187,8 @@ APP.data = (() => {
     if (offers.length) APP.offer.show(offers[0]);
   }
   // the workbook that asks for them: for the new sites of the plan, those that run on a contract, and one more place
-  function askForQuotes(extra) {
-    if (!ready()) return;
-    const p = S.plan;
+  function askForQuotes({ extra = '', plan: p = S.plan } = {}) {
+    if (!ready() || !p.lanes) return;
     const wanted = Object.keys(p.sites).filter(id => p.sites[id].open && (!p.sites[id].existing || p.sites[id].way === 'contract' || id === extra)); // prettier-ignore
     const where = id => {
       const n = APP.node(id);
@@ -202,7 +201,7 @@ APP.data = (() => {
         net: net(),
         plan: p,
         goals: goals(),
-        months: S.months,
+        months: p === S.plan ? S.months : null,
         sites: wanted,
         unit: APP.unit(),
         lead: S.scenario.longTerm.lead,

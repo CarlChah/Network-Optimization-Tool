@@ -463,7 +463,7 @@ const CHARTS = (() => {
     hover(root, i => {
       const v = ((i + 0.5) * far) / 30;
       const s = at(v);
-      return `<b>At $${number(v, 2)} a unit</b><br>${money(Math.abs(s))} a year ${s >= 0 ? 'cheaper than without it' : 'dearer than without it'}`;
+      return `<b>At $${number(v, 2)} a unit</b><br>${money(Math.abs(s))} a year ${s >= 0 ? 'less than without it' : 'more than without it'}`;
     });
     refocus();
   }

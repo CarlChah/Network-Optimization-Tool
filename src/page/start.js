@@ -12,7 +12,7 @@ APP.start = (() => {
   const PROBLEMS = [
     {
       id: 'freight',
-      name: 'Freight keeps getting dearer',
+      name: 'Freight keeps going up',
       text: 'Rates are up 20%. Which sites win it back?',
       net: 'northAmerica',
       run: s => s.events.push(panels.event({ kind: 'fuel', size: 20 })),
