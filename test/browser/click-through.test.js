@@ -206,3 +206,17 @@ test('without purchase prices, switching suppliers says up to what price it pays
     await page.click('button[data-tariff=prices]');
     assert.ok(await page.isVisible('#dockBody [data-edit=purchase_price]'));
   }));
+
+test('a plan that costs more says what it buys, and what that has to be worth', () =>
+  visit(DESK, async page => {
+    await start(page, 'speed', 'east');
+    await page.waitForFunction(() => APP.answerTo('decide')?.state === 'done');
+    assert.match(
+      await page.innerText('#answer'),
+      /costs \$.* more than changing nothing[^]*arrives within .* instead of/,
+    );
+    assert.match(
+      await page.innerText('#dockBody .say'),
+      /It pays if that is worth \$[\d.]+ on every one of the pallets/,
+    );
+  }));

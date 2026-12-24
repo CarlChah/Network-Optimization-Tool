@@ -18342,23 +18342,32 @@ APP.decision = (() => {
     if (p.value < 0)
       return [
         `${moves(p)}.`,
-        `It takes ${money(p.invest)} and costs ${money(-p.value)} more than changing nothing over ${years} years in today’s money.${gains ? ` For that, ${gains}.` : ''}`,
+        `It takes ${money(p.invest)} and costs ${money(-p.value)} more than changing nothing over ${years} years in today’s money.${gains ? ` For that, ${gains}. It pays if that is worth ${CHARTS.price(each(r), each(r) < 10 ? 2 : 0)} on every one of the ${unit()} you deliver.` : ''}`,
       ];
+    const more = aims(r, { fast: false });
     return [
       `${moves(p)}.`,
-      `It takes ${money(p.invest)}, ${p.payback == null ? `does not pay back within ${years} years` : `pays back in ${pays(p.payback)}`} and is worth ${money(p.value)} over ${years} years in today’s money.${dry(r) ? ` ${dry(r)}` : ''}`,
+      `It takes ${money(p.invest)}, ${p.payback == null ? `does not pay back within ${years} years` : `pays back in ${pays(p.payback)}`} and is worth ${money(p.value)} over ${years} years in today’s money.${more ? ` ${more[0].toUpperCase()}${more.slice(1)}.` : ''}${dry(r) ? ` ${dry(r)}` : ''}`,
     ];
   }
+  // what a network that costs more has to bring in on every unit, over the same years and in the same money
+  function each(r) {
+    const { years, growth, discount } = r.options;
+    const yearly = i => ((1 + growth / 100) / (1 + discount / 100)) ** i;
+    const units = Array.from({ length: years }, (_, i) => S.plan.demand * yearly(i)).reduce((a, b) => a + b, 0);
+    return -best(r).value / Math.max(1, units);
+  }
   // what the goals asked for, and what the plan makes of it, measured in the last year
-  function aims(r) {
+  function aims(r, { fast = true } = {}) {
     const G = { ...MODEL.GOALS, ...S.scenario.goals };
     const [p, old] = [best(r), r.rows[0]];
     const parts = [
-      p.end.fast - old.end.fast > 0.01 &&
+      fast &&
+        p.end.fast - old.end.fast > 0.01 &&
         `${percent(p.end.fast)} of demand arrives within ${+G.fastDays} days instead of ${percent(old.end.fast)}`,
       G.maxShare < 100 &&
         old.largest - p.largest > 0.01 &&
-        `the largest site carries ${percent(p.largest)} instead of ${percent(old.largest)}`,
+        `the largest site carries ${percent(p.largest)} of the volume instead of ${percent(old.largest)}`,
       G.carbonPrice > 0 &&
         old.end.co2 - p.end.co2 > old.end.co2 * 0.01 &&
         `freight emits ${percent(1 - p.end.co2 / old.end.co2)} less CO₂`,
@@ -18663,15 +18672,21 @@ APP.decision = (() => {
     const years = `over ${r.options.years} years`;
     const { today, plan } = S;
     const saves = today && today.lanes ? today.cost - plan.cost : 0;
+    // what was asked for besides low cost comes first, so that a price is never named without what it buys
+    const G = { ...MODEL.GOALS, ...S.scenario.goals };
+    const asked = x === best(r) && (x.value < 0 || G.maxShare < 100 || G.carbonPrice > 0 || G.fastShare > 0);
+    const gains = asked && x.id !== 'stay' ? aims(r) : '';
     const alike = x.plan.open.length === plan.open.length && x.plan.open.every(id => plan.open.includes(id));
     return {
       main:
         x.id === 'stay'
           ? `<b>Keep the sites you run today.</b> ${x === best(r) ? (dry(r) ? 'The sources run short before they do.' : `No change pays for itself ${years}.`) : `They cost ${money(x.end.cost)} in year ${r.options.years}.`}`
           : `<b>${escape(moves(x))}.</b> ${x.value >= 0 ? `That is worth <em>${money(x.value)}</em> ${years}.` : `That costs ${money(-x.value)} more than changing nothing ${years}, for the goals you set.`}`,
-      hint: alike
-        ? 'It is the best network for a single year as well.'
-        : `For a single year ${count(plan.open.length, 'site')} would be best${saves > 0 ? `, saving ${money(saves)}` : ''}. This also counts the cost and delay of each move, and growth.`,
+      hint: `${gains ? `${gains[0].toUpperCase()}${gains.slice(1)}. ` : ''}${
+        alike
+          ? 'It is the best network for a single year as well.'
+          : `For a single year ${count(plan.open.length, 'site')} would be best${saves > 0 ? `, saving ${money(saves)}` : ''}. This also counts the cost and delay of each move, and growth.`
+      }`,
     };
   }
   // contract space in the same places, where that is as good for much less money up front
