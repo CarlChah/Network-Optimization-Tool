@@ -185,7 +185,7 @@
         goal(
           'carbonPrice',
           Math.min(600, Math.abs(percentOf(s))),
-          `Carbon price $${Math.min(600, Math.abs(percentOf(s)))} a tonne`,
+          `Carbon price ${MONEY.sign()}${Math.min(600, Math.abs(percentOf(s)))} a tonne`,
         ),
       );
     if ((m = /^(?:add|new)\s+(site|warehouse|dc|customer|source|plant|supplier)\s+(?:in |at |near )?(.+)/.exec(s))) {

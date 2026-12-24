@@ -1,7 +1,7 @@
 // Everything on the map as plain tables, for reading and for editing many rows quickly.
 APP.tables = (() => {
   const { $, S, change, net, facility, ofType, demandOf, modeOf, short, sum, shown } = APP;
-  const { escape, number, money } = CHARTS;
+  const { escape, number, money, price } = CHARTS;
   const place = APP.place;
   let tab = 'sites';
   const TABS = {
@@ -47,7 +47,7 @@ APP.tables = (() => {
   };
 
   const table = (head, rows) =>
-    `<table><thead><tr>${head.map(h => (h[0] === '#' ? `<th class="num">${h.slice(1)}</th>` : `<th>${h}</th>`)).join('')}</tr></thead><tbody>${rows
+    `<table><thead><tr>${head.map(h => (h[0] === '#' ? `<th class="num">${MONEY.words(h.slice(1))}</th>` : `<th>${MONEY.words(h)}</th>`)).join('')}</tr></thead><tbody>${rows
       .map(
         r => `<tr>${r.map((c, i) => `<td${head[i][0] === '#' ? ' class="num"' : ''}>${c ?? ''}</td>`).join('')}</tr>`,
       )
@@ -139,7 +139,7 @@ APP.tables = (() => {
               c && c.days != null ? number(c.days, 1) : '',
               c && c.km != null ? number(APP.far().show.far(c.km)) : '',
             ],
-            ...[r ? '$' + number(r.each) : '', r ? money(r.cost) : '', input(n.id, 'max_days', n.max_days || 0, 0.5)],
+            ...[r ? price(r.each) : '', r ? money(r.cost) : '', input(n.id, 'max_days', n.max_days || 0, 0.5)],
           ];
         }),
       );
@@ -183,7 +183,7 @@ APP.tables = (() => {
               number(l.qty),
               number(APP.far().show.far(l.km)),
               number(l.days, 1),
-              '$' + number(l.freight, l.freight < 10 ? 2 : 0),
+              price(l.freight, l.freight < 10 ? 2 : 0),
             ],
             `<button class="btn small" data-lane="${escape(l.from + '|' + l.to)}">Close</button>`,
           ]),
@@ -194,7 +194,7 @@ APP.tables = (() => {
   for (const name of Object.keys(PLAIN))
     BODY[name] = () => {
       const far = APP.far();
-      const title = ([, heading, , how]) => heading.replace('@', how === 'per' ? far.one : far.unit);
+      const title = ([, heading, , how]) => MONEY.words(heading.replace('@', how === 'per' ? far.one : far.unit));
       const cell = (r, i, c) => {
         const [k, , type, how] = c;
         const v = how && r[k] != null ? far.show[how](r[k]) : r[k];

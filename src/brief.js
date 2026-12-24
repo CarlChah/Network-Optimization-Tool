@@ -1,7 +1,8 @@
 // The decision brief: printed pages with what to do, what it is worth, how to do it and what could go wrong.
 // It gets finished numbers and only lays them out, so the same pages serve the screen and the PDF.
 const BRIEF = (() => {
-  const { money, number, percent, listed } = CHARTS;
+  const MONEY_ = typeof MONEY !== 'undefined' ? MONEY : require('./money.js');
+  const { money, price, number, percent, listed } = CHARTS;
   const short = id => NetworkMap.short(id);
   const INK = '#15181d';
   const SOFT = '#5d636d';
@@ -62,7 +63,7 @@ const BRIEF = (() => {
         page.text(
           LEFT,
           H - 26,
-          `Costs are per year in US dollars unless stated. ${capital(d.unit)} are the unit of demand.`,
+          `Costs are per year in ${MONEY_.name()} unless stated. ${capital(d.unit)} are the unit of demand.`,
           look,
         );
       });
@@ -137,7 +138,7 @@ const BRIEF = (() => {
       const at = [tx + (right - tx) * 0.74, right];
       const facts = [
         ['Cost a year', v => money(v.cost)],
-        ['Cost per unit', v => '$' + number(v.cost / Math.max(1, v.served), 2)],
+        ['Cost per unit', v => price(v.cost / Math.max(1, v.served), 2)],
         ['Sites running', v => number(v.open.length)],
         [`Within ${d.fastDays} days`, v => percent(v.fast)],
         ['Days to customers', v => number(v.days, 1)],
@@ -205,7 +206,7 @@ const BRIEF = (() => {
         small(x0 - 6, Y(v) + 3, money(v), 'right');
       }
       p.line(x0, Y(0), x1, Y(0), SOFT, 0.7);
-      small(x0 - 6, Y(0) + 3, '$0', 'right');
+      small(x0 - 6, Y(0) + 3, money(0), 'right');
       for (let i = 0; i < months / 12; i++) small(X(i * 12 + 6), y + h, `year ${i + 1}`, 'center');
       for (const l of lines)
         p.path(

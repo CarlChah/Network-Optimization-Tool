@@ -3,7 +3,7 @@
 APP.dashboard = (() => {
   const { $, S, change, net, goals, facility, ofType, demandOf, modeOf, unit, short, sum, ready, shown, reference } =
     APP;
-  const { escape, number, money, percent, MONTHS } = CHARTS;
+  const { escape, number, money, percent, MONTHS, price } = CHARTS;
   const place = APP.place;
   const count = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
@@ -18,7 +18,7 @@ APP.dashboard = (() => {
       p.terms.filter(t => labels.includes(t.label)),
       t => t.cost,
     );
-  const perUnit = (p, v) => '$' + number(v / Math.max(1, p.served), v / Math.max(1, p.served) < 100 ? 2 : 0);
+  const perUnit = (p, v) => price(v / Math.max(1, p.served), v / Math.max(1, p.served) < 100 ? 2 : 0);
   // one-off money the plan needs: opening, extending and closing
   function investment(p) {
     let cost = 0;
@@ -282,10 +282,10 @@ APP.dashboard = (() => {
             label: r.id,
             value: r.each,
             mark: average,
-            text: `$${number(r.each)}`,
+            text: `${price(r.each)}`,
             note: number(r.qty),
             id: r.id,
-            tip: `<b>${escape(r.id)}</b><br>$${number(r.each)} a unit: $${number(r.delivery / r.qty)} delivery, $${number(r.supply / r.qty)} getting goods to the site, $${number(r.site / r.qty)} site and stock<br>Average: $${number(average)}`,
+            tip: `<b>${escape(r.id)}</b><br>${price(r.each)} a unit: ${price(r.delivery / r.qty)} delivery, ${price(r.supply / r.qty)} getting goods to the site, ${price(r.site / r.qty)} site and stock<br>Average: ${price(average)}`,
           })),
           { pick: r => place.select(r.id) },
         );
@@ -381,7 +381,9 @@ APP.dashboard = (() => {
       current,
       pick: p =>
         change(
-          speed ? `Aim for ${percent(p.set.fastShare / 100)} on time` : `Carbon price $${p.set.carbonPrice}`,
+          speed
+            ? `Aim for ${percent(p.set.fastShare / 100)} on time`
+            : `Carbon price ${MONEY.sign()}${p.set.carbonPrice}`,
           s => Object.assign(s.goals, p.set),
           { panels: true },
         ),

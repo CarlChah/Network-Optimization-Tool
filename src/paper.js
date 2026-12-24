@@ -17,6 +17,7 @@ const PAPER = (() => {
     '”': [0x94, 333, 500],
     '•': [0x95, 350, 350],
     '…': [0x85, 1000, 1000],
+    '€': [0x80, 556, 556],
   };
   // what the fonts cannot write is written as close as it gets: a minus as a dash, Poznań as Poznan
   function tidy(text) {

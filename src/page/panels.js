@@ -1,7 +1,7 @@
 // The controls on the left: goals, events and the setup of the study.
 APP.panels = (() => {
   const { $, S, change, net, goals, node, ofType, demandOf, short, sum, ready } = APP;
-  const { escape, number, MONTHS } = CHARTS;
+  const { escape, number, MONTHS, price } = CHARTS;
   const signed = (v, unit) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v) + unit;
   const off = (v, text, none = 'off') => (+v ? text : none);
 
@@ -37,14 +37,22 @@ APP.panels = (() => {
       'Spreads the risk of a trade war or a closed port.',
     ],
     ['spare', 'Capacity kept free', 0, 50, 5, v => v + '%', 'Room for busy months and growth.'],
-    ['carbonPrice', 'Carbon price', 0, 600, 20, v => off(v, `$${v} a tonne`), 'Steers the plan; not booked as a cost.'],
+    [
+      'carbonPrice',
+      'Carbon price',
+      0,
+      600,
+      20,
+      v => off(v, `${MONEY.sign()}${v} a tonne`),
+      'Steers the plan; not booked as a cost.',
+    ],
     [
       'dayValue',
       'Worth of a day faster',
       0,
       60,
       2,
-      v => off(v, `$${number(v, v < 10 ? 1 : 0)} a unit`),
+      v => off(v, `${price(v, v < 10 ? 1 : 0)} a unit`),
       'Steers the plan; not booked as a cost.',
     ],
   ];
@@ -67,7 +75,7 @@ APP.panels = (() => {
       v => (v > 1 ? 'up to ' + v : 'one'),
       'Trucks that are not full go on a round.',
     ],
-    ['stopCharge', 'Charge for every extra stop', 0, 300, 10, v => '$' + number(v)],
+    ['stopCharge', 'Charge for every extra stop', 0, 300, 10, v => price(v)],
     [
       'reorder',
       'An article is reordered',
@@ -89,7 +97,7 @@ APP.panels = (() => {
     ['service', 'Weeks the safety stock covers', 0, 99, 1, v => off(v, v + '%', 'leave stock out')],
     ['variability', 'Weekly swing in demand', 0, 100, 5, v => v + '%'],
     ['holding', 'Yearly cost of holding stock', 0, 50, 1, v => v + '% of value'],
-    ['lostSale', 'Cost of a lost sale', 0, 5000, 50, v => `$${number(v)} a unit`],
+    ['lostSale', 'Cost of a lost sale', 0, 5000, 50, v => `${price(v)} a unit`],
     ['years', 'Years to spread one-off costs', 1, 15, 1, v => v + (v > 1 ? ' years' : ' year')],
     ['road', 'Road distance vs straight line', 1, 1.6, 0.05, v => number(v, 2) + '×'],
   ];
@@ -101,7 +109,7 @@ APP.panels = (() => {
       6,
       0.25,
       v => `${v} year${v === 1 ? '' : 's'} of running cost`,
-      'One-off. 2 means a site that costs $1.3M a year to run takes $2.6M to automate.',
+      'One-off. 2 means a site that costs 1 million a year to run takes 2 million to automate.',
     ],
     ['autoSaves', 'Handling cost it saves', 10, 90, 5, v => v + '%'],
     [
@@ -175,7 +183,7 @@ APP.panels = (() => {
   const STYLES = [
     ['Lowest cost', 'The cheapest network that delivers everything', {}],
     ['Fast delivery', '90% of demand within a day and a half', { fastDays: 1.5, fastShare: 90, dayValue: 10 }],
-    ['Low carbon', 'Pays up to $400 to avoid a tonne of CO₂', { carbonPrice: 400 }],
+    ['Low carbon', 'Pays up to 400 to avoid a tonne of CO₂', { carbonPrice: 400 }],
     ['Low risk', 'No site carries more than 25%, a quarter stays free', { maxShare: 25, spare: 25 }],
   ];
   const STEERING = [
@@ -564,7 +572,7 @@ APP.panels = (() => {
     },
     {
       name: 'Carbon gets a price',
-      text: 'Every tonne of freight CO₂ weighs $300 in the plan',
+      text: 'Every tonne of freight CO₂ weighs 300 in the plan',
       fits: () => true,
       run: s => (s.goals.carbonPrice = 300),
     },

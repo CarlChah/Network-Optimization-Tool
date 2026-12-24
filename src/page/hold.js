@@ -2,7 +2,7 @@
 // freight prices may move until it is time to look again.
 APP.hold = (() => {
   const { $, S, change, net, unit, short, ready } = APP;
-  const { escape, number, money, percent } = CHARTS;
+  const { escape, number, money, percent, price } = CHARTS;
   const { count } = APP.dashboard;
   let base = null; // id of the plan to hold against; null: the latest one made with other numbers
   let last = '';
@@ -103,7 +103,7 @@ APP.hold = (() => {
   function changed(r, b) {
     const { then, now } = r;
     const diff = UPDATE.compare(b.scenario.net, net());
-    const each = (cost, units) => `$${number(cost / Math.max(1, units), 2)}`;
+    const each = (cost, units) => `${price(cost / Math.max(1, units), 2)}`;
     const served = b.summary.served || b.summary.demand;
     const line = (name, was, is, note = '') =>
       `<tr><td>${name}</td><td class="num">${was}</td><td class="num">${is}</td><td class="num hint">${note}</td></tr>`;

@@ -2,7 +2,7 @@
 // one sentence, the evidence, and what to do with it.
 APP.questions = (() => {
   const { $, S, change, net, unit, short, sum, ready } = APP;
-  const { escape, number, money, percent } = CHARTS;
+  const { escape, number, money, percent, price } = CHARTS;
   const { count } = APP.dashboard;
   const place = APP.place;
   const signed = v => money(v, true);
@@ -313,7 +313,7 @@ APP.questions = (() => {
         if (!o) return '<td class="num hint">–</td>';
         if (x.units > o.most * 1.0001) return '<td class="num hint">too small</td>';
         const low = Math.min(...x.options.filter(y => x.units <= y.most * 1.0001).map(y => y.cost));
-        return `<td class="num${o.cost <= low + 1e-9 ? ' least' : ''}">$${number(o.cost, 2)}</td>`;
+        return `<td class="num${o.cost <= low + 1e-9 ? ' least' : ''}">${price(o.cost, 2)}</td>`;
       };
       layout(
         body,
@@ -480,7 +480,7 @@ APP.questions = (() => {
         ),
         '',
         r.list.length
-          ? `<table class="rounds"><thead><tr><th>Round</th><th class="num">Full</th><th class="num">${APP.far().title}</th><th class="num">Days</th><th class="num">Cost</th><th class="num">Alone</th></tr></thead><tbody>${r.list.map((x, i) => `<tr data-round="${i}" tabindex="0"><td>From ${escape(short(x.site))}: ${escape(x.stops.map(short).join(' → '))}</td><td class="num">${percent(x.full)}</td><td class="num">${number(APP.far().show.far(x.km))}</td><td class="num">${number(x.days[x.days.length - 1], 1)}</td><td class="num">$${number(x.cost)}</td><td class="num">$${number(x.alone)}</td></tr>`).join('')}</tbody></table><p class="hint">One trip each. Point at a round to see its stops in order.</p>`
+          ? `<table class="rounds"><thead><tr><th>Round</th><th class="num">Full</th><th class="num">${APP.far().title}</th><th class="num">Days</th><th class="num">Cost</th><th class="num">Alone</th></tr></thead><tbody>${r.list.map((x, i) => `<tr data-round="${i}" tabindex="0"><td>From ${escape(short(x.site))}: ${escape(x.stops.map(short).join(' → '))}</td><td class="num">${percent(x.full)}</td><td class="num">${number(APP.far().show.far(x.km))}</td><td class="num">${number(x.days[x.days.length - 1], 1)}</td><td class="num">${price(x.cost)}</td><td class="num">${price(x.alone)}</td></tr>`).join('')}</tbody></table><p class="hint">One trip each. Point at a round to see its stops in order.</p>`
           : '',
       );
       const left = plot(body);
@@ -609,7 +609,7 @@ APP.questions = (() => {
               `<tr${x.cap === r.now ? ' class="now"' : ''}><td>${x.name}</td><td class="num">${percent(x.share)}</td><td class="num">${x.extra < 500 ? '–' : money(x.extra)}</td><td class="num">${x.stop < 500 ? '–' : money(x.stop)}</td><td>${x.cap == null || x.cap === r.now ? '' : `<button class="btn small" data-country="${x.cap}">Use</button>`}</td></tr>`,
           )
           .join('')}</tbody></table>
-          <p class="hint">In a stop, only sources the plan already buys from can step in, up to what they can deliver. A lost sale costs $${number({ ...MODEL.GOALS, ...S.scenario.goals }.lostSale)} a unit. Extra stock is priced at what holding it costs, without the space.</p>`,
+          <p class="hint">In a stop, only sources the plan already buys from can step in, up to what they can deliver. A lost sale costs ${price({ ...MODEL.GOALS, ...S.scenario.goals }.lostSale)} a unit. Extra stock is priced at what holding it costs, without the space.</p>`,
       );
       const left = plot(body);
       left.innerHTML = '<h3>What each answer costs a year at this risk</h3><div class="plot"></div>';

@@ -175,13 +175,13 @@ const UPLOAD_CHECK = (() => {
       .trim();
     return s in {} ? `“${s}”` : s;
   }
-  // Numbers as people type them: "1,234", "12 %", "$5", " 7 ". Returns NaN when it is not a number.
+  // Numbers as people type them: "1,234", "12 %", "$5", "C$5", " 7 ". Returns NaN when it is not a number.
   function num(v) {
     if (typeof v === 'number') return v;
     if (blank(v)) return NaN;
     const s = String(v)
       .trim()
-      .replace(/[$€£\s]/g, '')
+      .replace(/^(CA?|AU?|US)(?=\$)|^CHF|[$€£\s]/g, '')
       .replace(/,(?=\d{3}\b)/g, '');
     if (!s) return NaN;
     const pc = /%$/.test(s),

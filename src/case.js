@@ -1,6 +1,7 @@
 // The business case as a workbook that finance can check and change: every sum is a formula, and the few numbers people
 // argue about stand on top as inputs. Takes what decision.js worked out, returns sheets for xlsx.js.
 const CASE = (() => {
+  const MONEY_ = typeof MONEY !== 'undefined' ? MONEY : require('./money.js');
   const col = i => String.fromCharCode(65 + i); // enough for ten years and a total
   const sum = list => list.reduce((a, b) => a + b, 0);
   const round = v => Math.round(v * 100) / 100;
@@ -31,13 +32,13 @@ const CASE = (() => {
     put({ v: title, s: 'title' });
     put({ v: text });
     put({
-      v: `${net}. Costs are in US dollars. Yellow cells are yours to change; everything else follows.`,
+      v: `${net}. Costs are in ${MONEY_.name()}. Yellow cells are yours to change; everything else follows.`,
       s: 'note',
     });
     put();
     put({ v: 'What you can change', s: 'head' }, { v: '', s: 'head' }, { v: '', s: 'head' });
     const input = (name, v, s, note) => `$B$${put({ v: name }, { v, s }, { v: note, s: 'note' })}`;
-    const rate = input('Discount rate', discount / 100, 'inputPct', 'What a dollar loses by coming a year later');
+    const rate = input('Discount rate', discount / 100, 'inputPct', 'What money loses by coming a year later');
     const come = input('Share of the savings that comes true', 1, 'inputPct', 'Set it to 80% to see a cautious case');
     const over = input('One-off costs against the plan', 1, 'inputPct', '130% is a budget that runs over by 30%');
     const tax = input('Tax rate', 0, 'inputPct', 'One-off costs are deducted in the year they are paid');
@@ -128,7 +129,7 @@ const CASE = (() => {
     ];
     grid[out + 2] = [{ v: 'Most money tied up', s: 'bold' }, { v: Math.max(0, -Math.min(...sums)), f: `MAX(0,-MIN(${M}F2:F${end}))`, s: 'boldMoney' }, { v: 'The deepest point on the way, before tax', s: 'note' }]; // prettier-ignore
     grid[out + 3] = [
-      { v: 'Worth for every dollar spent once', s: 'bold' },
+      { v: 'Worth against what is spent once', s: 'bold' },
       { v: spent ? worth / spent : 0, f: `IF(SUMPRODUCT(B${paid}:${last}${paid},B${weight}:${last}${weight})=0,0,B${out + 1}/-SUMPRODUCT(B${paid}:${last}${paid},B${weight}:${last}${weight}))`, s: 'ratio' }, // prettier-ignore
       { v: 'After the money itself is back', s: 'note' },
     ];

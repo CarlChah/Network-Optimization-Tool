@@ -1,6 +1,7 @@
 // Small charts and number formats. Each chart draws into an element, explains its marks on hover, and calls back when
 // one is picked. Blue is the plan on screen; a light mark is what it is compared with.
 const CHARTS = (() => {
+  const MONEY_ = typeof MONEY !== 'undefined' ? MONEY : require('./money.js');
   const BLUE = '#338ced';
   const ORANGE = '#f18a59';
   const GREEN = '#1fa37a';
@@ -32,8 +33,9 @@ const CHARTS = (() => {
           : a >= 1e3
             ? (a / 1e3).toFixed(0) + 'k'
             : a.toFixed(0);
-    return (v < 0 && text !== '0' ? '−' : sign && text !== '0' ? '+' : '') + '$' + text;
+    return (v < 0 && text !== '0' ? '−' : sign && text !== '0' ? '+' : '') + MONEY_.sign() + text;
   }
+  const price = (v, digits = 0) => MONEY_.sign() + number(v, digits);
   // “a, b and c”, also when a name has a comma of its own
   const listed = words => (words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words.join(''));
   const percent = (v, digits = 0) => number(v * 100, digits) + '%';
@@ -53,7 +55,7 @@ const CHARTS = (() => {
     const [by, unit] = top >= 1e9 ? [1e9, 'B'] : top >= 1e6 ? [1e6, 'M'] : top >= 1e3 ? [1e3, 'k'] : [1, ''];
     const exact = d => marks.every(v => Math.abs(+(v / by).toFixed(d) - v / by) < 1e-6 * (top / by));
     const digits = [0, 1].find(exact) ?? 2;
-    return v => (v < 0 ? '−' : '') + '$' + (Math.abs(v) / by).toFixed(digits) + unit;
+    return v => (v < 0 ? '−' : '') + MONEY_.sign() + (Math.abs(v) / by).toFixed(digits) + unit;
   }
 
   /* ---------------- hover, focus and picking, the same for every chart ---------------- */
@@ -435,7 +437,7 @@ const CHARTS = (() => {
       const [a, b] = [points[i - 1], points[i] || points[i - 1]];
       return b.price > a.price ? a.saves + ((b.saves - a.saves) * (v - a.price)) / (b.price - a.price) : a.saves;
     };
-    const cash = v => '$' + number(v, far < 20 ? 2 : 0);
+    const cash = v => price(v, far < 20 ? 2 : 0);
     // the line falls, so a name has room above it on the right and below it on the left
     const name = (v, up, text, first) => {
       const wide = text.length * 6.4 + 14;
@@ -449,7 +451,7 @@ const CHARTS = (() => {
       svg(
         W,
         H,
-        `What the offer saves a year at every price, in dollars a ${unit}`,
+        `What the offer saves a year, by its price a ${unit}`,
         gridY(ticks(y0, y1, 4), y, L, W - R) +
           ticks(0, far, W < 420 ? 3 : 5)
             .map(v => `<text x="${x(v)}" y="${H - 20}" text-anchor="middle">${cash(v)}</text>`)
@@ -458,9 +460,9 @@ const CHARTS = (() => {
           `<path d="M${L} ${y(0)}H${W - R}" stroke="${INK}" stroke-opacity=".55"/>` +
           `<path d="${line(points.map(p => [x(p.price), y(p.saves)]))}" fill="none" stroke="${BLUE}" stroke-width="2" stroke-linejoin="round"/>` +
           (most != null
-            ? `<circle cx="${x(most)}" cy="${y(0)}" r="5" fill="${SURFACE}" stroke="${INK}" stroke-width="2"/>${both ? '' : name(most, 0, `worth it up to $${number(most, 2)}`, 'left')}`
+            ? `<circle cx="${x(most)}" cy="${y(0)}" r="5" fill="${SURFACE}" stroke="${INK}" stroke-width="2"/>${both ? '' : name(most, 0, `worth it up to ${price(most, 2)}`, 'left')}`
             : '') +
-          `<circle cx="${x(asked)}" cy="${y(at(asked))}" r="6" fill="${INK}" stroke="${SURFACE}" stroke-width="2"/>${name(asked, at(asked), both ? `asked $${number(asked, 2)}, the limit` : `asked $${number(asked, 2)}`, 'right')}` +
+          `<circle cx="${x(asked)}" cy="${y(at(asked))}" r="6" fill="${INK}" stroke="${SURFACE}" stroke-width="2"/>${name(asked, at(asked), both ? `asked ${price(asked, 2)}, the limit` : `asked ${price(asked, 2)}`, 'right')}` +
           Array.from({ length: 30 }, (_, i) =>
             hot(i, cash(((i + 0.5) * far) / 30), L + i * cell, T, cell, H - T - B),
           ).join(''),
@@ -469,7 +471,7 @@ const CHARTS = (() => {
     hover(root, i => {
       const v = ((i + 0.5) * far) / 30;
       const s = at(v);
-      return `<b>At $${number(v, 2)} a unit</b><br>${money(Math.abs(s))} a year ${s >= 0 ? 'less than without it' : 'more than without it'}`;
+      return `<b>At ${price(v, 2)} a unit</b><br>${money(Math.abs(s))} a year ${s >= 0 ? 'less than without it' : 'more than without it'}`;
     });
     refocus();
   }
@@ -505,7 +507,7 @@ const CHARTS = (() => {
         W,
         H,
         `Cost per unit by yearly volume for ${ways.map(w => w.name).join(', ')}`,
-        gridY(ticks(y0, y1, 3), y, L, W - R, v => '$' + number(v, y1 < 8 ? 1 : 0)) +
+        gridY(ticks(y0, y1, 3), y, L, W - R, v => price(v, y1 < 8 ? 1 : 0)) +
           ticks(0, far, W < 420 ? 2 : 4)
             .map(v => `<text x="${x(v)}" y="${H - 20}" text-anchor="middle">${format(v)}</text>`)
             .join('') +
@@ -537,7 +539,7 @@ const CHARTS = (() => {
         .map(w =>
           v > w.most
             ? `${escape(w.name)}: too small`
-            : `${escape(w.name)}: $${number(cost(w, v), 2)}${w === best ? ', the cheapest' : ''}`,
+            : `${escape(w.name)}: ${price(cost(w, v), 2)}${w === best ? ', the cheapest' : ''}`,
         )
         .join('<br>')}`;
     });
@@ -756,6 +758,7 @@ const CHARTS = (() => {
     short,
     number,
     money,
+    price,
     percent,
     listed,
     ticks,

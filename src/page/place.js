@@ -1,7 +1,7 @@
 // The map on the page: dragging, adding and removing places, the panel that edits the selected one, and the legend.
 APP.place = (() => {
   const { $, S, change, net, node, facility, ofType, demandOf, modeOf, unit, short, sum, shown } = APP;
-  const { escape, number, money, MONTHS, percent } = CHARTS;
+  const { escape, number, money, MONTHS, percent, price } = CHARTS;
   const COLORS = NetworkMap.COLORS;
 
   /* ---------------- adding, removing, renaming ---------------- */
@@ -330,7 +330,7 @@ APP.place = (() => {
     const q = sum(rows, l => l.qty);
     const modes = [...new Set(rows.map(l => l.mode))].map(escape).join(' and ');
     const each = sum(rows, l => l.qty * l.freight) / q;
-    return `${number(q)} ${escape(unit())} ${span()} by ${modes}<br>${number(APP.far().show.far(rows[0].km))} ${APP.far().unit}, ${number(sum(rows, l => l.qty * l.days) / q, 1)} days, $${number(each, each < 10 ? 2 : 0)} freight each${rows[0].stops ? `<br>On a round with ${rows[0].stops - 1} other${rows[0].stops > 2 ? 's' : ''}` : ''}`;
+    return `${number(q)} ${escape(unit())} ${span()} by ${modes}<br>${number(APP.far().show.far(rows[0].km))} ${APP.far().unit}, ${number(sum(rows, l => l.qty * l.days) / q, 1)} days, ${price(each, each < 10 ? 2 : 0)} freight each${rows[0].stops ? `<br>On a round with ${rows[0].stops - 1} other${rows[0].stops > 2 ? 's' : ''}` : ''}`;
   }
 
   /* ---------------- selecting and editing ---------------- */
@@ -365,7 +365,7 @@ APP.place = (() => {
     const here = LOCAL.at(n);
     if (!here) return '';
     const off = v => `${v < 0.995 ? '−' : '+'}${percent(Math.abs(v - 1))}`;
-    const more = `Warehouse rent ${here.market ? 'here' : 'in the markets of this state'}: about $${number(here.perFoot, 2)} a square foot a year (Cushman & Wakefield, 2nd quarter 2026, asking rent). Wages in the state: $${number(here.perHour, 2)} an hour (US Bureau of Labor Statistics, May 2025, median for hand movers).`;
+    const more = `Warehouse rent ${here.market ? 'here' : 'in the markets of this state'}: about ${price(here.perFoot, 2)} a square foot a year (Cushman & Wakefield, 2nd quarter 2026, asking rent). Wages in the state: ${price(here.perHour, 2)} an hour (US Bureau of Labor Statistics, May 2025, median for hand movers).`;
     return `<p class="hint going" title="${escape(more)}">Rent ${off(here.rent)}, wages ${off(here.wage)} against the US</p>`;
   }
   function renderInspector() {
@@ -412,14 +412,14 @@ APP.place = (() => {
           `<label for="i-${key}${i}">${escape(p.id)} ${label}</label><input type="number" id="i-${key}${i}" data-supply="${key}" data-product="${escape(p.id)}" min="0" step="${step}" value="${value}">`;
         return (
           input('qty', 'a year', 1000, s.qty || 0) +
-          input('purchase_price', 'price ($)', 5, s.purchase_price ?? p.value ?? 0)
+          input('purchase_price', MONEY.words('price ($)'), 5, s.purchase_price ?? p.value ?? 0)
         );
       });
       box.innerHTML =
         head +
         choice(id, { auto: 'Model decides', open: 'Always buy', closed: 'Do not use' }) +
         `<div class="grid2">${rows.join('')}
-        <label for="i-contract">Contract cost a year ($)</label><input type="number" id="i-contract" data-terms="fixed_cost" min="0" step="50000" value="${terms.fixed_cost || 0}">
+        <label for="i-contract">${MONEY.words('Contract cost a year ($)')}</label><input type="number" id="i-contract" data-terms="fixed_cost" min="0" step="50000" value="${terms.fixed_cost || 0}">
         <label for="i-least">Least we must take (%)</label><input type="number" id="i-least" data-terms="min_share" min="0" max="100" step="5" value="${terms.min_share || 0}">
         <label for="i-country">Goods come from (country)</label><input type="text" id="i-country" data-do="country" maxlength="20" value="${escape(APP.nation(n.country))}"></div>` +
         foot('<button class="btn small" data-do="outage">Take it down</button>');

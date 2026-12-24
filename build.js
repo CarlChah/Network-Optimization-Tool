@@ -7,6 +7,7 @@ const path = require('path');
 const ENGINE = ['simplex.js', 'solver.js', 'rounds.js', 'model.js', 'analysis.js', 'decision.js', 'simulate.js'];
 const PAGE = [
   ...[
+    'money.js',
     'cities.js',
     'states.js',
     'places.js',

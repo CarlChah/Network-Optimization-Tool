@@ -86,6 +86,7 @@ const APP = (() => {
     }
   }
   const net = () => S.scenario.net;
+  MONEY.speak(() => (APP.data && APP.data.currency()) || net().currency);
   const goals = () => S.scenario.goals;
   const node = id => net().nodes.find(n => n.id === id);
   const facility = id => net().facilities.find(f => f.id === id);

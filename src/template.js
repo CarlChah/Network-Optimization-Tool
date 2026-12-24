@@ -6,6 +6,7 @@ const TEMPLATE = (() => {
   const WHERE = typeof PLACES !== 'undefined' ? PLACES : require('./places.js');
   const HERE = typeof LOCAL !== 'undefined' ? LOCAL : require('./local.js');
   const DEFAULTS = typeof SAMPLES !== 'undefined' ? SAMPLES : require('./samples.js');
+  const MONEY_ = typeof MONEY !== 'undefined' ? MONEY : require('./money.js');
   const FAR = typeof DISTANCE !== 'undefined' ? DISTANCE : require('./distance.js');
   const YEAR = (typeof MODEL !== 'undefined' ? MODEL : require('./model.js')).SEASON;
 
@@ -716,11 +717,11 @@ const TEMPLATE = (() => {
 
   // tables: { name: { headers, rows: [{ header: value }] } } from a workbook, CSV files or pasted cells
   //   options: name, unit, perVehicle (how many units fill a truck; scales the default costs), parcel (units may also go
-  //   as parcels, one each), locate(lat, lon) -> country
+  //   as parcels, one each), currency (of the data; the default costs are converted to it), locate(lat, lon) -> country
   // -> { report, net, defaults: [what was filled in] }
   function read(
     tables,
-    { name = 'My network', unit = 'units', perVehicle = 26, parcel = false, locate = () => '' } = {},
+    { name = 'My network', unit = 'units', perVehicle = 26, parcel = false, currency = 'USD', locate = () => '' } = {},
   ) {
     const R = CHECK.report(name);
     const t = {};
@@ -754,8 +755,11 @@ const TEMPLATE = (() => {
     if (!R.ok) return { report: R };
     const defaults = [];
     const scale = 26 / perVehicle; // the default costs are for pallets, 26 to a truck
-    const cents = v => Math.round(v * scale * 100) / 100;
-    const dollars = v => '$' + (Number.isInteger(cents(v)) ? cents(v) : cents(v).toFixed(2));
+    const x = MONEY_.rate(currency); // and in US dollars
+    const cents = v => (x === 1 ? Math.round(v * scale * 100) / 100 : +(v * scale * x).toPrecision(3));
+    const sign = MONEY_.sign(currency);
+    const each = v => sign + (Number.isInteger(cents(v)) ? cents(v) : cents(v).toFixed(2));
+    const large = v => sign + Math.round(+(v * x).toPrecision(3)).toLocaleString('en-US');
 
     keepApart(R, t);
 
@@ -848,7 +852,7 @@ const TEMPLATE = (() => {
           'Write it exactly as in the products table, or add it there.',
         );
     if (products.some(p => row(p.id).value == null))
-      defaults.push(`Value of ${products.length > 1 ? 'some products' : 'the product'}: ${dollars(500)} a unit`);
+      defaults.push(`Value of ${products.length > 1 ? 'some products' : 'the product'}: ${each(500)} a unit`);
 
     /* customers and sites */
     const demand = t.customers.map(r => ({ customer: r.customer, product: r.product || only, qty: r.demand }));
@@ -858,11 +862,11 @@ const TEMPLATE = (() => {
     const facilities = t.sites.map(r => ({
       id: r.site,
       capacity: r.capacity,
-      fixed_cost: r.running_cost ?? COSTS.run(r.capacity, scale, local[r.site]),
-      open_cost: r.opening_cost ?? (r.runs_today ? 0 : COSTS.open(r.capacity, scale)),
-      close_cost: r.closing_cost ?? COSTS.close(r.capacity, scale),
+      fixed_cost: r.running_cost ?? Math.round(x * COSTS.run(r.capacity, scale, local[r.site])),
+      open_cost: r.opening_cost ?? (r.runs_today ? 0 : Math.round(x * COSTS.open(r.capacity, scale))),
+      close_cost: r.closing_cost ?? Math.round(x * COSTS.close(r.capacity, scale)),
       existing: r.runs_today ? 1 : 0,
-      handling_cost: r.handling_cost ?? +(7 * scale * (local[r.site] ? local[r.site].wage : 1)).toPrecision(3),
+      handling_cost: r.handling_cost ?? +(7 * scale * x * (local[r.site] ? local[r.site].wage : 1)).toPrecision(3),
       ...(r.min_load ? { min_load: r.min_load } : {}),
       ...(r.lease_years > 0 && r.runs_today ? { lease: Math.min(50, Math.ceil(r.lease_years)) } : {}),
       ...(r.products ? { products: r.products } : {}),
@@ -870,10 +874,10 @@ const TEMPLATE = (() => {
     const lacking = key => t.sites.filter(r => r[key] == null).length;
     const some = (n, of) => (n === of ? '' : ` (${n} of ${of})`);
     for (const [key, text] of [
-      ['running_cost', `Running cost: $350,000 a year and ${dollars(7)} per unit of capacity`],
-      ['handling_cost', `Handling: ${dollars(7)} a unit`],
-      ['opening_cost', `Opening a site: $400,000 and ${dollars(9)} per unit of capacity`],
-      ['closing_cost', `Closing a site: $200,000 and ${dollars(5)} per unit of capacity`],
+      ['running_cost', `Running cost: ${large(350000)} a year and ${each(7)} per unit of capacity`],
+      ['handling_cost', `Handling: ${each(7)} a unit`],
+      ['opening_cost', `Opening a site: ${large(400000)} and ${each(9)} per unit of capacity`],
+      ['closing_cost', `Closing a site: ${large(200000)} and ${each(5)} per unit of capacity`],
     ])
       if (lacking(key)) defaults.push(text + some(lacking(key), t.sites.length));
     // which places are dear and which are cheap, where that was used
@@ -883,7 +887,7 @@ const TEMPLATE = (() => {
       const say = (k, unit) => {
         const list = [...priced].sort((a, b) => by(k, a) - by(k, b));
         const ends = [...new Set([list[0], list[list.length - 1]])];
-        return `${ends.map(r => `$${by(k, r).toFixed(2)} in ${r.site.replace(/^DC /, '')}`).join(' to ')} ${unit}`;
+        return `${ends.map(r => `${sign}${(by(k, r) * x).toFixed(2)} in ${r.site.replace(/^DC /, '')}`).join(' to ')} ${unit}`;
       };
       defaults.push(
         `Those are for the US average. Rents and wages follow the place: ${say('perFoot', 'a square foot')}, ${say('perHour', 'an hour')}`,
@@ -960,16 +964,19 @@ const TEMPLATE = (() => {
           'Write them as distance: price, without thousands separators, such as 240: 7.9, 480: 8.4.',
         );
     if (!modes.length) {
+      const times = (m, by, fields) =>
+        Object.fromEntries(fields.filter(k => m[k]).map(k => [k, by === 1 ? m[k] : +(m[k] * by).toPrecision(4)]));
+      const priced = m => ({
+        ...m,
+        ...times(m, x, ['cost_per_km', 'cost_per_trip', 'cost_per_unit', 'cost_per_unit_km', 'min_charge']),
+        ...(m.zones && { zones: m.zones.replace(/(:\s*)([\d.]+)/g, (all, mark, v) => mark + +(v * x).toPrecision(4)) }),
+      });
       const fit = m => ({
         ...m,
         ...(m.vehicle_units ? { vehicle_units: perVehicle } : {}),
-        ...Object.fromEntries(
-          ['cost_per_unit', 'cost_per_unit_km', 'ef_kg_per_unit_km']
-            .filter(k => m[k])
-            .map(k => [k, +(m[k] * scale).toPrecision(4)]),
-        ),
+        ...times(m, scale, ['cost_per_unit', 'cost_per_unit_km', 'ef_kg_per_unit_km']),
       });
-      modes.push(...DEFAULTS.MODES.map(fit), ...(parcel ? [{ ...DEFAULTS.PARCEL }] : []));
+      modes.push(...DEFAULTS.MODES.map(m => fit(priced(m))), ...(parcel ? [priced(DEFAULTS.PARCEL)] : []));
       defaults.push(
         `Transport: truck, part load, rail${parcel ? ', express and parcel' : ' and express'} at typical rates, ${perVehicle} units to a truck${parcel ? ', one unit to a parcel' : ''}`,
       );
@@ -1028,6 +1035,10 @@ const TEMPLATE = (() => {
       if (all > 0) season = units.map(u => Math.round((u / all) * 12000) / 1000);
     }
     if (!R.ok) return { report: R };
+    if (x !== 1 && defaults.length)
+      defaults.push(
+        `Those values are converted from US dollars at ${sign}${x.toFixed(2)}, the Federal Reserve’s rate of 18 December 2026`,
+      );
     if (looked.length)
       defaults.push(
         `Position of ${looked.length === nodes.length ? 'every place' : `${looked.length} of ${nodes.length} places`}: looked up by city`,
@@ -1038,6 +1049,7 @@ const TEMPLATE = (() => {
       net: {
         name,
         unit,
+        ...(currency !== 'USD' && { currency }),
         nodes,
         products,
         modes,

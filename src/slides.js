@@ -1,6 +1,7 @@
 // The decision as slides that can be edited in PowerPoint: real titles, tables and charts (with their numbers behind
 // them), and a map made of shapes. Takes the same finished numbers as the printed brief.
 const SLIDES = (() => {
+  const MONEY_ = typeof MONEY !== 'undefined' ? MONEY : require('./money.js');
   const CHART = typeof OFFICE_CHART !== 'undefined' ? OFFICE_CHART : require('./office-chart.js');
   const BOOK = typeof XLSX_MIN !== 'undefined' ? XLSX_MIN : require('./xlsx.js');
   const [W, H] = [960, 540]; // a wide slide, in points
@@ -221,8 +222,8 @@ const SLIDES = (() => {
       s.chart('Cost a year', LEFT, 112, WIDE, 316, {
         type: 'bar',
         size: 12,
-        format: '$#,##0.0,,"M"',
-        axisFormat: '$#,##0,,"M"',
+        format: `${MONEY_.format()}#,##0.0,,"M"`,
+        axisFormat: `${MONEY_.format()}#,##0,,"M"`,
         cats: D.steps.map(x => `Year ${x.year}`),
         series: [
           { name: 'Cost to run if nothing changes', values: D.steps.map(x => Math.round(x.stay)), color: GREY },
@@ -336,7 +337,7 @@ const SLIDES = (() => {
     const months = lines[0].values.length - 1;
     s.chart('Money', LEFT, top, WIDE, high, {
       size: 11,
-      format: step < 1e6 ? '$#,##0,"k"' : step % 1e6 ? '$#,##0.0,,"M"' : '$#,##0,,"M"',
+      format: MONEY_.format() + (step < 1e6 ? '#,##0,"k"' : step % 1e6 ? '#,##0.0,,"M"' : '#,##0,,"M"'),
       range,
       plot,
       cats: lines[0].values.map((_, m) => m),

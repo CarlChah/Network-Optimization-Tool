@@ -1,6 +1,7 @@
 // A saved study, from a file or from the last visit. It may come from someone else, so nothing in it is taken as it is:
 // the study is put together again from the fields the tool knows, with text where text belongs and numbers elsewhere.
 const STUDY = (() => {
+  const MONEY_ = typeof MONEY !== 'undefined' ? MONEY : require('./money.js');
   const { GOALS } = typeof MODEL !== 'undefined' ? MODEL : require('./model.js');
   const { LONG_TERM } = typeof DECISION !== 'undefined' ? DECISION : require('./decision.js');
 
@@ -54,6 +55,7 @@ const STUDY = (() => {
     if (!isObject(n) || !NEEDED.every(k => Array.isArray(n[k]))) return null;
     const net = { name: text(n.name) || 'My network', unit: text(n.unit, 20) || 'units' };
     if (n.distance === 'miles' || n.distance === 'km') net.distance = n.distance;
+    if (MONEY_.has(n.currency)) net.currency = n.currency;
     for (const [k, fields] of Object.entries(TABLES)) if (n[k] != null) net[k] = table(n[k], fields);
     if (list(n.season).length === 12) net.season = n.season.map(number);
     if (list(n.assumed).length)

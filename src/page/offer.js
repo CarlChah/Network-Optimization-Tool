@@ -2,7 +2,7 @@
 // price, what the plan would look like with it, and what an offer may ask at every other place.
 APP.offer = (() => {
   const { $, S, change, net, facility, node, unit, short, ready } = APP;
-  const { escape, number, money, percent } = CHARTS;
+  const { escape, number, money, percent, price } = CHARTS;
   const { count } = APP.dashboard;
   const place = APP.place;
   let asked = null; // { site, name, price, fee, once, capacity }
@@ -42,7 +42,7 @@ APP.offer = (() => {
   /* ---------------- the offer ---------------- */
   function form() {
     const sites = net().facilities.filter(f => node(f.id));
-    const field = (key, text, step, before = '$') =>
+    const field = (key, text, step, before = MONEY.sign()) =>
       `<label>${text} <span class="step">${before}<input type="number" data-offer="${key}" value="${asked[key] || (key === 'capacity' ? '' : 0)}"${key === 'capacity' ? ` placeholder="${+facility(asked.site).capacity || ''}"` : ''} min="0" step="${step}"></span></label>`;
     return `<div class="knobs offer" data-form><label>From <input type="text" data-offer="name" value="${escape(asked.name)}" placeholder="provider"></label>
       <label>Space in <select data-offer="site">${sites
@@ -79,7 +79,7 @@ APP.offer = (() => {
   }
 
   /* ---------------- the answer ---------------- */
-  const each = v => `$${number(v, 2)}`;
+  const each = v => `${price(v, 2)}`;
   function words(r) {
     const name = escape(short(r.asked.site));
     if (!r.used)

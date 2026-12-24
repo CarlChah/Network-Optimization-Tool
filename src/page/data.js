@@ -15,6 +15,7 @@ APP.data = (() => {
   let unit = 'pallets';
   let perVehicle = 26;
   let bills = {}; // what was paid last year, to hold the model against
+  let coin = ''; // the currency the person picked
 
   /* ---------------- files out ---------------- */
   // a page shown inside Claude may not start downloads itself: there the viewer offers the file
@@ -28,10 +29,21 @@ APP.data = (() => {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
+  // every “($)” in a file is written in the currency of the network
+  const own = x =>
+    typeof x === 'string'
+      ? MONEY.words(x)
+      : Array.isArray(x)
+        ? x.map(own)
+        : x && typeof x === 'object'
+          ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, own(v)]))
+          : x;
   const workbook = (name, sheets) =>
     save(
       name,
-      new Blob([XLSX_MIN.write(sheets)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+      new Blob([XLSX_MIN.write(MONEY.sign() === '$' ? sheets : own(sheets))], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      }),
     );
   const project = () =>
     save(
@@ -66,7 +78,7 @@ APP.data = (() => {
       <div class="table-wrap" tabindex="0"><table><thead><tr><th>Column</th><th></th><th>What to enter</th><th>Example</th><th>If you leave it out</th></tr></thead><tbody>${t.columns
         .map(
           ([c, , required, text, example, without]) =>
-            `<tr><td><code>${c}</code></td><td>${required ? `<em class="must">${t === LIST && c !== 'origin' ? 'one of the two' : 'required'}</em>` : '<span class="hint">optional</span>'}</td><td>${text}</td><td><code>${escape(example)}</code></td><td>${escape(without)}</td></tr>`,
+            `<tr><td><code>${c}</code></td><td>${required ? `<em class="must">${t === LIST && c !== 'origin' ? 'one of the two' : 'required'}</em>` : '<span class="hint">optional</span>'}</td><td>${MONEY.words(text)}</td><td><code>${escape(example)}</code></td><td>${escape(without)}</td></tr>`,
         )
         .join('')}</tbody></table></div></div>`;
   }
@@ -114,7 +126,7 @@ APP.data = (() => {
         : off < 0.01
           ? `now ${money(b.after[k])}: ${k === 'freight' ? 'freight prices' : 'running and handling costs'} set to ${number(by * 100)}% of typical`
           : `cannot be reached: the model gets ${money(b.after[k])}`;
-      return `<tr><td><b>${name}</b><br><span class="hint">${hint}</span></td><td class="num">${money(b.before[k])}</td><td class="num">$ <input type="text" inputmode="decimal" data-bill="${k}" value="${bills[k] > 0 ? number(bills[k]) : ''}" placeholder="last year" aria-label="${name} last year"></td><td>${says}</td></tr>`;
+      return `<tr><td><b>${name}</b><br><span class="hint">${hint}</span></td><td class="num">${money(b.before[k])}</td><td class="num">${MONEY.sign().trim()} <input type="text" inputmode="decimal" data-bill="${k}" value="${bills[k] > 0 ? number(bills[k]) : ''}" placeholder="last year" aria-label="${name} last year"></td><td>${says}</td></tr>`;
     };
     const far = Object.keys(b.by).filter(k => bills[k] > 0 && (b.by[k] > 2.5 || b.by[k] < 0.4));
     return `<h4>Does it match last year’s books?</h4><table class="books"><thead><tr><th>Today’s network</th><th class="num">The model</th><th class="num">You paid</th><th></th></tr></thead><tbody>
@@ -161,7 +173,14 @@ APP.data = (() => {
     const filled = assumed();
     return `<div class="outcome good"><h3>Your network is ready</h3><div class="look"><canvas data-preview></canvas><div>
         <div class="tiles">${facts.map(([v, t]) => `<div class="tile"><span class="value">${v}</span><span class="sub">${t}</span></div>`).join('')}</div>
-        </div></div>${questions()}${books()}<div class="knobs"><label>One unit is a <input type="text" data-unit value="${escape(unit)}" maxlength="20" aria-label="Unit"></label><label>Units on a full truck <input type="number" data-per min="1" step="1" value="${perVehicle}"></label></div>
+        </div></div>${questions()}${books()}<div class="knobs"><label>One unit is a <input type="text" data-unit value="${escape(unit)}" maxlength="20" aria-label="Unit"></label><label>Units on a full truck <input type="number" data-per min="1" step="1" value="${perVehicle}"></label><label>Money is in <select data-money>${Object.entries(
+          MONEY.LIST,
+        )
+          .map(
+            ([k, [sign, name]]) =>
+              `<option value="${k}"${k === n.currency || (k === 'USD' && !n.currency) ? ' selected' : ''}>${name} (${sign.trim()})</option>`,
+          )
+          .join('')}</select></label></div>
         ${filled.length ? `<h4>Assumed for you</h4><ul class="issues soft">${filled.map(d => `<li>${escape(d)}</li>`).join('')}</ul><p class="hint">Everything can be changed in the tables later.</p>` : ''}${columns()}${adjusted}
       <div class="actions go"><span class="hint">${seen}</span><button class="btn" data-again>Start over</button><button class="btn primary large" data-use>Show me the answer</button></div></div>`;
   }
@@ -263,6 +282,7 @@ APP.data = (() => {
     bills = {};
     unit = 'pallets';
     perVehicle = 26;
+    coin = '';
   }
 
   // a lost sale costs about twice what the goods are worth, whatever a unit is
@@ -274,11 +294,20 @@ APP.data = (() => {
         1,
         sum(n.demand, d => d.qty),
       );
-    return +(2 * average || MODEL.GOALS.lostSale).toPrecision(2);
+    return +(2 * average || MODEL.GOALS.lostSale * MONEY.rate(n.currency)).toPrecision(2);
   }
 
   /* ---------------- files in ---------------- */
 
+  // the names of the columns, and amounts that have a sign with them
+  function clues() {
+    const all = [...(ship ? [ship.table] : []), ...Object.values(given || {})];
+    const amount = v =>
+      typeof v === 'string' && v.length < 20 && /^[^\d]{1,5}\d[\d.,\s]*$|^\d[\d.,\s]*[^\d]{1,5}$/.test(v.trim());
+    return all
+      .flatMap(t => [...t.headers, ...t.rows.slice(0, 50).flatMap(r => Object.values(r).filter(amount))])
+      .join(' | ');
+  }
   function understand(name, { stay = false } = {}) {
     called = name;
     let tables = given;
@@ -298,13 +327,21 @@ APP.data = (() => {
       if (bills.freight === undefined && made.facts.bill) bills.freight = made.facts.bill;
       tables = { ...given, ...made.tables };
     }
-    result = TEMPLATE.read(tables, {
-      name,
-      unit,
-      perVehicle,
-      parcel: !!ship && ship.made.parcel,
-      locate: (lat, lon) => NetworkMap.countryAt(APP.BASEMAP, lat, lon),
-    });
+    const read = currency =>
+      TEMPLATE.read(tables, {
+        name,
+        unit,
+        perVehicle,
+        parcel: !!ship && ship.made.parcel,
+        currency,
+        locate: (lat, lon) => NetworkMap.countryAt(APP.BASEMAP, lat, lon),
+      });
+    const known = settings.newer ? net().currency || 'USD' : coin;
+    result = read(known || 'USD');
+    if (result.net && !known) {
+      const currency = MONEY.guess(clues(), MODEL.homeOf(result.net));
+      if (currency !== 'USD') result = read(currency);
+    }
     if (ship) {
       result.report.warnings.unshift(...ship.made.report.warnings);
       result.report.notes.unshift(...ship.made.report.notes);
@@ -543,7 +580,7 @@ APP.data = (() => {
       box.close();
       const chosen = APP.panels.goalsOf(settings.goals || {}, result.net);
       const { run, ask = result.net.facilities.some(f => f.existing) ? 'decide' : '', tariffs, ...more } = settings; // prettier-ignore
-      const goals = { ...MODEL.GOALS, ...chosen, lostSale: lostSale(result.net) };
+      const goals = { ...MODEL.GOALS, ...chosen, lostSale: lostSale(result.net), stopCharge: Math.round(MODEL.GOALS.stopCharge * MONEY.rate(result.net.currency)) }; // prettier-ignore
       if (ship) goals.sizes = 1; // the file says nothing about how large a new site should be
       result.net.assumed = assumed();
       const scenario = APP.fresh(result.net, { ...more, goals });
@@ -568,7 +605,8 @@ APP.data = (() => {
     if (option) ship.options[option] = t.value;
     if (where) ship.options.where = { ...ship.options.where, [where]: t.value };
     if (bill) bills[bill] = Math.max(0, CHECK.num(t.value) || 0);
-    if (column || option || bill || where || t.dataset.unit != null || t.dataset.per != null) soon();
+    if (t.dataset.money != null) coin = t.value;
+    if (column || option || bill || where || ['unit', 'per', 'money'].some(k => t.dataset[k] != null)) soon();
   });
   for (const type of ['dragover', 'dragleave', 'drop'])
     box.addEventListener(type, e => {
@@ -794,5 +832,7 @@ APP.data = (() => {
       },
     ]);
   }
-  return { open, save, workbook, exportPlan, askForQuotes, asks, again };
+  // the currency of the network that is looked at here, before it is on the map
+  const currency = () => (box.open && result && result.net ? result.net.currency || 'USD' : '');
+  return { open, save, workbook, exportPlan, askForQuotes, asks, again, currency };
 })();

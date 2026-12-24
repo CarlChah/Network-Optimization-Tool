@@ -7693,6 +7693,48 @@ const SIMULATE = (() => {
 
 </script>
 <script>
+// The money of the network. The model only counts, so every figure is in the currency of the user's own data. What the
+// data leaves open comes from planning values in US dollars, and those are converted.
+const MONEY = (() => {
+  // sign, name, and how many of them a US dollar buys: Federal Reserve, release H.10, 18 December 2026
+  const LIST = {
+    USD: ['$', 'US dollars', 1],
+    CAD: ['C$', 'Canadian dollars', 1.4418],
+    EUR: ['€', 'Euros', 1 / 1.0693],
+    GBP: ['£', 'British pounds', 1 / 1.2787],
+    CHF: ['CHF ', 'Swiss francs', 0.8683],
+    AUD: ['A$', 'Australian dollars', 1 / 0.6475],
+  };
+  const HOME = { CA: 'CAD', EU: 'EUR', GB: 'GBP', CH: 'CHF', AU: 'AUD' };
+  const HINTS = {
+    EUR: /€|\beuros?\b|\beur\b/i,
+    GBP: /£|\bgbp\b/i,
+    CAD: /\bca?\$|\bcad\b/i,
+    AUD: /\bau?\$|\baud\b/i,
+    CHF: /\bchf\b/i,
+    USD: /\bus\$|\busd\b/i,
+  };
+  const known = code => (Object.hasOwn(LIST, code) ? code : 'USD');
+
+  // the currency of what is on screen; the page says where to look
+  let shown = () => 'USD';
+  const speak = look => (shown = look);
+  const sign = (code = shown()) => LIST[known(code)][0];
+  const name = (code = shown()) => LIST[known(code)][1];
+  const rate = code => LIST[known(code)][2];
+  // from what a file says, such as “Charges (GBP)” or “€ 120”, or else from the country of the customers
+  const guess = (text, home) =>
+    Object.keys(HINTS).find(k => HINTS[k].test(text)) || (Object.hasOwn(HOME, home) ? HOME[home] : 'USD');
+  // the sign in the number formats of Excel and PowerPoint
+  const format = code => (sign(code) === '$' ? '$' : `"${sign(code)}"`);
+
+  // “Running cost ($)” or “$ per unit” in the sign of the network
+  const words = text =>
+    sign() === '$' ? text : text.replace(/\(\$\)/g, `(${sign().trim()})`).replace(/^\$ (?=per)/, `${sign().trim()} `);
+
+  return { LIST, words, speak, sign, name, rate, guess, format, has: code => Object.hasOwn(LIST, code) };
+})();
+
 // Cities used to name places dropped on the map, to find places in an uploaded file, and to build the sample networks:
 // name, country, latitude, longitude, metro population in millions (rounded).
 const CITIES = (() => {
@@ -8823,13 +8865,13 @@ const UPLOAD_CHECK = (() => {
       .trim();
     return s in {} ? `“${s}”` : s;
   }
-  // Numbers as people type them: "1,234", "12 %", "$5", " 7 ". Returns NaN when it is not a number.
+  // Numbers as people type them: "1,234", "12 %", "$5", "C$5", " 7 ". Returns NaN when it is not a number.
   function num(v) {
     if (typeof v === 'number') return v;
     if (blank(v)) return NaN;
     const s = String(v)
       .trim()
-      .replace(/[$€£\s]/g, '')
+      .replace(/^(CA?|AU?|US)(?=\$)|^CHF|[$€£\s]/g, '')
       .replace(/,(?=\d{3}\b)/g, '');
     if (!s) return NaN;
     const pc = /%$/.test(s),
@@ -8852,6 +8894,7 @@ const UPLOAD_CHECK = (() => {
 //     whoever places the chart also writes what stands along the bottom,
 //     cats: { ref, values }, series: [{ name, at: cell of the name, ref, values, color, width }] }
 const OFFICE_CHART = (() => {
+  const MONEY_ = typeof MONEY !== 'undefined' ? MONEY : require('./money.js');
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const fill = color => `<a:solidFill><a:srgbClr val="${color}"/></a:solidFill>`;
   const list = (values, tag) =>
@@ -8871,7 +8914,7 @@ const OFFICE_CHART = (() => {
     step,
     cats,
     series,
-    format = '$#,##0',
+    format = `${MONEY_.format()}#,##0`,
     axisFormat = format,
     size = 9,
     range,
@@ -8911,6 +8954,7 @@ const OFFICE_CHART = (() => {
 
 /* Minimal .xlsx reader and writer (no dependencies). Reader: deflate via DecompressionStream. Writer: stored zip. */
 const XLSX_MIN = (() => {
+  const MONEY_ = typeof MONEY !== 'undefined' ? MONEY : require('./money.js');
   const CHECK = typeof UPLOAD_CHECK !== 'undefined' ? UPLOAD_CHECK : require('./validate.js');
   const CHART = typeof OFFICE_CHART !== 'undefined' ? OFFICE_CHART : require('./office-chart.js');
   const td = new TextDecoder();
@@ -9223,7 +9267,8 @@ const XLSX_MIN = (() => {
     return out;
   }
   function write(sheets) {
-    const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="5"><numFmt numFmtId="164" formatCode="0.0"/><numFmt numFmtId="165" formatCode="0.0%"/><numFmt numFmtId="166" formatCode="$#,##0;-$#,##0"/><numFmt numFmtId="167" formatCode="0.000"/><numFmt numFmtId="168" formatCode="$0.00"/></numFmts><fonts count="6"><font><sz val="10"/><name val="Arial"/></font><font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Arial"/></font><font><b/><sz val="14"/><name val="Arial"/></font><font><b/><sz val="10"/><name val="Arial"/></font><font><sz val="9"/><color rgb="FF6B6B6B"/><name val="Arial"/></font><font><b/><sz val="10"/><color rgb="FF1F3FBF"/><name val="Arial"/></font></fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F3A5F"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFF6CC"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border><border><left/><right/><top style="thin"><color rgb="FF8C8C8C"/></top><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFD9C36A"/></left><right style="thin"><color rgb="FFD9C36A"/></right><top style="thin"><color rgb="FFD9C36A"/></top><bottom style="thin"><color rgb="FFD9C36A"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${6 + Object.keys(LOOKS).length}"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment wrapText="1" vertical="center"/></xf><xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>${looks}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+    const cash = MONEY_.format().replace(/"/g, '&quot;');
+    const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="5"><numFmt numFmtId="164" formatCode="0.0"/><numFmt numFmtId="165" formatCode="0.0%"/><numFmt numFmtId="166" formatCode="${cash}#,##0;-${cash}#,##0"/><numFmt numFmtId="167" formatCode="0.000"/><numFmt numFmtId="168" formatCode="${cash}0.00"/></numFmts><fonts count="6"><font><sz val="10"/><name val="Arial"/></font><font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Arial"/></font><font><b/><sz val="14"/><name val="Arial"/></font><font><b/><sz val="10"/><name val="Arial"/></font><font><sz val="9"/><color rgb="FF6B6B6B"/><name val="Arial"/></font><font><b/><sz val="10"/><color rgb="FF1F3FBF"/><name val="Arial"/></font></fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F3A5F"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFF6CC"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border><border><left/><right/><top style="thin"><color rgb="FF8C8C8C"/></top><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFD9C36A"/></left><right style="thin"><color rgb="FFD9C36A"/></right><top style="thin"><color rgb="FFD9C36A"/></top><bottom style="thin"><color rgb="FFD9C36A"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${6 + Object.keys(LOOKS).length}"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment wrapText="1" vertical="center"/></xf><xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>${looks}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
     const FMT = { int: 2, dec: 3, pct: 4, dec2: 5 };
     const entries = [];
     const ct = [
@@ -9327,6 +9372,7 @@ const TEMPLATE = (() => {
   const WHERE = typeof PLACES !== 'undefined' ? PLACES : require('./places.js');
   const HERE = typeof LOCAL !== 'undefined' ? LOCAL : require('./local.js');
   const DEFAULTS = typeof SAMPLES !== 'undefined' ? SAMPLES : require('./samples.js');
+  const MONEY_ = typeof MONEY !== 'undefined' ? MONEY : require('./money.js');
   const FAR = typeof DISTANCE !== 'undefined' ? DISTANCE : require('./distance.js');
   const YEAR = (typeof MODEL !== 'undefined' ? MODEL : require('./model.js')).SEASON;
 
@@ -10037,11 +10083,11 @@ const TEMPLATE = (() => {
 
   // tables: { name: { headers, rows: [{ header: value }] } } from a workbook, CSV files or pasted cells
   //   options: name, unit, perVehicle (how many units fill a truck; scales the default costs), parcel (units may also go
-  //   as parcels, one each), locate(lat, lon) -> country
+  //   as parcels, one each), currency (of the data; the default costs are converted to it), locate(lat, lon) -> country
   // -> { report, net, defaults: [what was filled in] }
   function read(
     tables,
-    { name = 'My network', unit = 'units', perVehicle = 26, parcel = false, locate = () => '' } = {},
+    { name = 'My network', unit = 'units', perVehicle = 26, parcel = false, currency = 'USD', locate = () => '' } = {},
   ) {
     const R = CHECK.report(name);
     const t = {};
@@ -10075,8 +10121,11 @@ const TEMPLATE = (() => {
     if (!R.ok) return { report: R };
     const defaults = [];
     const scale = 26 / perVehicle; // the default costs are for pallets, 26 to a truck
-    const cents = v => Math.round(v * scale * 100) / 100;
-    const dollars = v => '$' + (Number.isInteger(cents(v)) ? cents(v) : cents(v).toFixed(2));
+    const x = MONEY_.rate(currency); // and in US dollars
+    const cents = v => (x === 1 ? Math.round(v * scale * 100) / 100 : +(v * scale * x).toPrecision(3));
+    const sign = MONEY_.sign(currency);
+    const each = v => sign + (Number.isInteger(cents(v)) ? cents(v) : cents(v).toFixed(2));
+    const large = v => sign + Math.round(+(v * x).toPrecision(3)).toLocaleString('en-US');
 
     keepApart(R, t);
 
@@ -10169,7 +10218,7 @@ const TEMPLATE = (() => {
           'Write it exactly as in the products table, or add it there.',
         );
     if (products.some(p => row(p.id).value == null))
-      defaults.push(`Value of ${products.length > 1 ? 'some products' : 'the product'}: ${dollars(500)} a unit`);
+      defaults.push(`Value of ${products.length > 1 ? 'some products' : 'the product'}: ${each(500)} a unit`);
 
     /* customers and sites */
     const demand = t.customers.map(r => ({ customer: r.customer, product: r.product || only, qty: r.demand }));
@@ -10179,11 +10228,11 @@ const TEMPLATE = (() => {
     const facilities = t.sites.map(r => ({
       id: r.site,
       capacity: r.capacity,
-      fixed_cost: r.running_cost ?? COSTS.run(r.capacity, scale, local[r.site]),
-      open_cost: r.opening_cost ?? (r.runs_today ? 0 : COSTS.open(r.capacity, scale)),
-      close_cost: r.closing_cost ?? COSTS.close(r.capacity, scale),
+      fixed_cost: r.running_cost ?? Math.round(x * COSTS.run(r.capacity, scale, local[r.site])),
+      open_cost: r.opening_cost ?? (r.runs_today ? 0 : Math.round(x * COSTS.open(r.capacity, scale))),
+      close_cost: r.closing_cost ?? Math.round(x * COSTS.close(r.capacity, scale)),
       existing: r.runs_today ? 1 : 0,
-      handling_cost: r.handling_cost ?? +(7 * scale * (local[r.site] ? local[r.site].wage : 1)).toPrecision(3),
+      handling_cost: r.handling_cost ?? +(7 * scale * x * (local[r.site] ? local[r.site].wage : 1)).toPrecision(3),
       ...(r.min_load ? { min_load: r.min_load } : {}),
       ...(r.lease_years > 0 && r.runs_today ? { lease: Math.min(50, Math.ceil(r.lease_years)) } : {}),
       ...(r.products ? { products: r.products } : {}),
@@ -10191,10 +10240,10 @@ const TEMPLATE = (() => {
     const lacking = key => t.sites.filter(r => r[key] == null).length;
     const some = (n, of) => (n === of ? '' : ` (${n} of ${of})`);
     for (const [key, text] of [
-      ['running_cost', `Running cost: $350,000 a year and ${dollars(7)} per unit of capacity`],
-      ['handling_cost', `Handling: ${dollars(7)} a unit`],
-      ['opening_cost', `Opening a site: $400,000 and ${dollars(9)} per unit of capacity`],
-      ['closing_cost', `Closing a site: $200,000 and ${dollars(5)} per unit of capacity`],
+      ['running_cost', `Running cost: ${large(350000)} a year and ${each(7)} per unit of capacity`],
+      ['handling_cost', `Handling: ${each(7)} a unit`],
+      ['opening_cost', `Opening a site: ${large(400000)} and ${each(9)} per unit of capacity`],
+      ['closing_cost', `Closing a site: ${large(200000)} and ${each(5)} per unit of capacity`],
     ])
       if (lacking(key)) defaults.push(text + some(lacking(key), t.sites.length));
     // which places are dear and which are cheap, where that was used
@@ -10204,7 +10253,7 @@ const TEMPLATE = (() => {
       const say = (k, unit) => {
         const list = [...priced].sort((a, b) => by(k, a) - by(k, b));
         const ends = [...new Set([list[0], list[list.length - 1]])];
-        return `${ends.map(r => `$${by(k, r).toFixed(2)} in ${r.site.replace(/^DC /, '')}`).join(' to ')} ${unit}`;
+        return `${ends.map(r => `${sign}${(by(k, r) * x).toFixed(2)} in ${r.site.replace(/^DC /, '')}`).join(' to ')} ${unit}`;
       };
       defaults.push(
         `Those are for the US average. Rents and wages follow the place: ${say('perFoot', 'a square foot')}, ${say('perHour', 'an hour')}`,
@@ -10281,16 +10330,19 @@ const TEMPLATE = (() => {
           'Write them as distance: price, without thousands separators, such as 240: 7.9, 480: 8.4.',
         );
     if (!modes.length) {
+      const times = (m, by, fields) =>
+        Object.fromEntries(fields.filter(k => m[k]).map(k => [k, by === 1 ? m[k] : +(m[k] * by).toPrecision(4)]));
+      const priced = m => ({
+        ...m,
+        ...times(m, x, ['cost_per_km', 'cost_per_trip', 'cost_per_unit', 'cost_per_unit_km', 'min_charge']),
+        ...(m.zones && { zones: m.zones.replace(/(:\s*)([\d.]+)/g, (all, mark, v) => mark + +(v * x).toPrecision(4)) }),
+      });
       const fit = m => ({
         ...m,
         ...(m.vehicle_units ? { vehicle_units: perVehicle } : {}),
-        ...Object.fromEntries(
-          ['cost_per_unit', 'cost_per_unit_km', 'ef_kg_per_unit_km']
-            .filter(k => m[k])
-            .map(k => [k, +(m[k] * scale).toPrecision(4)]),
-        ),
+        ...times(m, scale, ['cost_per_unit', 'cost_per_unit_km', 'ef_kg_per_unit_km']),
       });
-      modes.push(...DEFAULTS.MODES.map(fit), ...(parcel ? [{ ...DEFAULTS.PARCEL }] : []));
+      modes.push(...DEFAULTS.MODES.map(m => fit(priced(m))), ...(parcel ? [priced(DEFAULTS.PARCEL)] : []));
       defaults.push(
         `Transport: truck, part load, rail${parcel ? ', express and parcel' : ' and express'} at typical rates, ${perVehicle} units to a truck${parcel ? ', one unit to a parcel' : ''}`,
       );
@@ -10349,6 +10401,10 @@ const TEMPLATE = (() => {
       if (all > 0) season = units.map(u => Math.round((u / all) * 12000) / 1000);
     }
     if (!R.ok) return { report: R };
+    if (x !== 1 && defaults.length)
+      defaults.push(
+        `Those values are converted from US dollars at ${sign}${x.toFixed(2)}, the Federal Reserve’s rate of 18 December 2026`,
+      );
     if (looked.length)
       defaults.push(
         `Position of ${looked.length === nodes.length ? 'every place' : `${looked.length} of ${nodes.length} places`}: looked up by city`,
@@ -10359,6 +10415,7 @@ const TEMPLATE = (() => {
       net: {
         name,
         unit,
+        ...(currency !== 'USD' && { currency }),
         nodes,
         products,
         modes,
@@ -11604,6 +11661,7 @@ const QUOTES = (() => {
 // The business case as a workbook that finance can check and change: every sum is a formula, and the few numbers people
 // argue about stand on top as inputs. Takes what decision.js worked out, returns sheets for xlsx.js.
 const CASE = (() => {
+  const MONEY_ = typeof MONEY !== 'undefined' ? MONEY : require('./money.js');
   const col = i => String.fromCharCode(65 + i); // enough for ten years and a total
   const sum = list => list.reduce((a, b) => a + b, 0);
   const round = v => Math.round(v * 100) / 100;
@@ -11634,13 +11692,13 @@ const CASE = (() => {
     put({ v: title, s: 'title' });
     put({ v: text });
     put({
-      v: `${net}. Costs are in US dollars. Yellow cells are yours to change; everything else follows.`,
+      v: `${net}. Costs are in ${MONEY_.name()}. Yellow cells are yours to change; everything else follows.`,
       s: 'note',
     });
     put();
     put({ v: 'What you can change', s: 'head' }, { v: '', s: 'head' }, { v: '', s: 'head' });
     const input = (name, v, s, note) => `$B$${put({ v: name }, { v, s }, { v: note, s: 'note' })}`;
-    const rate = input('Discount rate', discount / 100, 'inputPct', 'What a dollar loses by coming a year later');
+    const rate = input('Discount rate', discount / 100, 'inputPct', 'What money loses by coming a year later');
     const come = input('Share of the savings that comes true', 1, 'inputPct', 'Set it to 80% to see a cautious case');
     const over = input('One-off costs against the plan', 1, 'inputPct', '130% is a budget that runs over by 30%');
     const tax = input('Tax rate', 0, 'inputPct', 'One-off costs are deducted in the year they are paid');
@@ -11731,7 +11789,7 @@ const CASE = (() => {
     ];
     grid[out + 2] = [{ v: 'Most money tied up', s: 'bold' }, { v: Math.max(0, -Math.min(...sums)), f: `MAX(0,-MIN(${M}F2:F${end}))`, s: 'boldMoney' }, { v: 'The deepest point on the way, before tax', s: 'note' }]; // prettier-ignore
     grid[out + 3] = [
-      { v: 'Worth for every dollar spent once', s: 'bold' },
+      { v: 'Worth against what is spent once', s: 'bold' },
       { v: spent ? worth / spent : 0, f: `IF(SUMPRODUCT(B${paid}:${last}${paid},B${weight}:${last}${weight})=0,0,B${out + 1}/-SUMPRODUCT(B${paid}:${last}${paid},B${weight}:${last}${weight}))`, s: 'ratio' }, // prettier-ignore
       { v: 'After the money itself is back', s: 'note' },
     ];
@@ -11809,6 +11867,7 @@ const CASE = (() => {
 // The decision as slides that can be edited in PowerPoint: real titles, tables and charts (with their numbers behind
 // them), and a map made of shapes. Takes the same finished numbers as the printed brief.
 const SLIDES = (() => {
+  const MONEY_ = typeof MONEY !== 'undefined' ? MONEY : require('./money.js');
   const CHART = typeof OFFICE_CHART !== 'undefined' ? OFFICE_CHART : require('./office-chart.js');
   const BOOK = typeof XLSX_MIN !== 'undefined' ? XLSX_MIN : require('./xlsx.js');
   const [W, H] = [960, 540]; // a wide slide, in points
@@ -12029,8 +12088,8 @@ const SLIDES = (() => {
       s.chart('Cost a year', LEFT, 112, WIDE, 316, {
         type: 'bar',
         size: 12,
-        format: '$#,##0.0,,"M"',
-        axisFormat: '$#,##0,,"M"',
+        format: `${MONEY_.format()}#,##0.0,,"M"`,
+        axisFormat: `${MONEY_.format()}#,##0,,"M"`,
         cats: D.steps.map(x => `Year ${x.year}`),
         series: [
           { name: 'Cost to run if nothing changes', values: D.steps.map(x => Math.round(x.stay)), color: GREY },
@@ -12144,7 +12203,7 @@ const SLIDES = (() => {
     const months = lines[0].values.length - 1;
     s.chart('Money', LEFT, top, WIDE, high, {
       size: 11,
-      format: step < 1e6 ? '$#,##0,"k"' : step % 1e6 ? '$#,##0.0,,"M"' : '$#,##0,,"M"',
+      format: MONEY_.format() + (step < 1e6 ? '#,##0,"k"' : step % 1e6 ? '#,##0.0,,"M"' : '#,##0,,"M"'),
       range,
       plot,
       cats: lines[0].values.map((_, m) => m),
@@ -12216,6 +12275,7 @@ const SLIDES = (() => {
 // A saved study, from a file or from the last visit. It may come from someone else, so nothing in it is taken as it is:
 // the study is put together again from the fields the tool knows, with text where text belongs and numbers elsewhere.
 const STUDY = (() => {
+  const MONEY_ = typeof MONEY !== 'undefined' ? MONEY : require('./money.js');
   const { GOALS } = typeof MODEL !== 'undefined' ? MODEL : require('./model.js');
   const { LONG_TERM } = typeof DECISION !== 'undefined' ? DECISION : require('./decision.js');
 
@@ -12269,6 +12329,7 @@ const STUDY = (() => {
     if (!isObject(n) || !NEEDED.every(k => Array.isArray(n[k]))) return null;
     const net = { name: text(n.name) || 'My network', unit: text(n.unit, 20) || 'units' };
     if (n.distance === 'miles' || n.distance === 'km') net.distance = n.distance;
+    if (MONEY_.has(n.currency)) net.currency = n.currency;
     for (const [k, fields] of Object.entries(TABLES)) if (n[k] != null) net[k] = table(n[k], fields);
     if (list(n.season).length === 12) net.season = n.season.map(number);
     if (list(n.assumed).length)
@@ -13272,6 +13333,7 @@ const NetworkMap = (() => {
 // Small charts and number formats. Each chart draws into an element, explains its marks on hover, and calls back when
 // one is picked. Blue is the plan on screen; a light mark is what it is compared with.
 const CHARTS = (() => {
+  const MONEY_ = typeof MONEY !== 'undefined' ? MONEY : require('./money.js');
   const BLUE = '#338ced';
   const ORANGE = '#f18a59';
   const GREEN = '#1fa37a';
@@ -13303,8 +13365,9 @@ const CHARTS = (() => {
           : a >= 1e3
             ? (a / 1e3).toFixed(0) + 'k'
             : a.toFixed(0);
-    return (v < 0 && text !== '0' ? '−' : sign && text !== '0' ? '+' : '') + '$' + text;
+    return (v < 0 && text !== '0' ? '−' : sign && text !== '0' ? '+' : '') + MONEY_.sign() + text;
   }
+  const price = (v, digits = 0) => MONEY_.sign() + number(v, digits);
   // “a, b and c”, also when a name has a comma of its own
   const listed = words => (words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words.join(''));
   const percent = (v, digits = 0) => number(v * 100, digits) + '%';
@@ -13324,7 +13387,7 @@ const CHARTS = (() => {
     const [by, unit] = top >= 1e9 ? [1e9, 'B'] : top >= 1e6 ? [1e6, 'M'] : top >= 1e3 ? [1e3, 'k'] : [1, ''];
     const exact = d => marks.every(v => Math.abs(+(v / by).toFixed(d) - v / by) < 1e-6 * (top / by));
     const digits = [0, 1].find(exact) ?? 2;
-    return v => (v < 0 ? '−' : '') + '$' + (Math.abs(v) / by).toFixed(digits) + unit;
+    return v => (v < 0 ? '−' : '') + MONEY_.sign() + (Math.abs(v) / by).toFixed(digits) + unit;
   }
 
   /* ---------------- hover, focus and picking, the same for every chart ---------------- */
@@ -13706,7 +13769,7 @@ const CHARTS = (() => {
       const [a, b] = [points[i - 1], points[i] || points[i - 1]];
       return b.price > a.price ? a.saves + ((b.saves - a.saves) * (v - a.price)) / (b.price - a.price) : a.saves;
     };
-    const cash = v => '$' + number(v, far < 20 ? 2 : 0);
+    const cash = v => price(v, far < 20 ? 2 : 0);
     // the line falls, so a name has room above it on the right and below it on the left
     const name = (v, up, text, first) => {
       const wide = text.length * 6.4 + 14;
@@ -13720,7 +13783,7 @@ const CHARTS = (() => {
       svg(
         W,
         H,
-        `What the offer saves a year at every price, in dollars a ${unit}`,
+        `What the offer saves a year, by its price a ${unit}`,
         gridY(ticks(y0, y1, 4), y, L, W - R) +
           ticks(0, far, W < 420 ? 3 : 5)
             .map(v => `<text x="${x(v)}" y="${H - 20}" text-anchor="middle">${cash(v)}</text>`)
@@ -13729,9 +13792,9 @@ const CHARTS = (() => {
           `<path d="M${L} ${y(0)}H${W - R}" stroke="${INK}" stroke-opacity=".55"/>` +
           `<path d="${line(points.map(p => [x(p.price), y(p.saves)]))}" fill="none" stroke="${BLUE}" stroke-width="2" stroke-linejoin="round"/>` +
           (most != null
-            ? `<circle cx="${x(most)}" cy="${y(0)}" r="5" fill="${SURFACE}" stroke="${INK}" stroke-width="2"/>${both ? '' : name(most, 0, `worth it up to $${number(most, 2)}`, 'left')}`
+            ? `<circle cx="${x(most)}" cy="${y(0)}" r="5" fill="${SURFACE}" stroke="${INK}" stroke-width="2"/>${both ? '' : name(most, 0, `worth it up to ${price(most, 2)}`, 'left')}`
             : '') +
-          `<circle cx="${x(asked)}" cy="${y(at(asked))}" r="6" fill="${INK}" stroke="${SURFACE}" stroke-width="2"/>${name(asked, at(asked), both ? `asked $${number(asked, 2)}, the limit` : `asked $${number(asked, 2)}`, 'right')}` +
+          `<circle cx="${x(asked)}" cy="${y(at(asked))}" r="6" fill="${INK}" stroke="${SURFACE}" stroke-width="2"/>${name(asked, at(asked), both ? `asked ${price(asked, 2)}, the limit` : `asked ${price(asked, 2)}`, 'right')}` +
           Array.from({ length: 30 }, (_, i) =>
             hot(i, cash(((i + 0.5) * far) / 30), L + i * cell, T, cell, H - T - B),
           ).join(''),
@@ -13740,7 +13803,7 @@ const CHARTS = (() => {
     hover(root, i => {
       const v = ((i + 0.5) * far) / 30;
       const s = at(v);
-      return `<b>At $${number(v, 2)} a unit</b><br>${money(Math.abs(s))} a year ${s >= 0 ? 'less than without it' : 'more than without it'}`;
+      return `<b>At ${price(v, 2)} a unit</b><br>${money(Math.abs(s))} a year ${s >= 0 ? 'less than without it' : 'more than without it'}`;
     });
     refocus();
   }
@@ -13776,7 +13839,7 @@ const CHARTS = (() => {
         W,
         H,
         `Cost per unit by yearly volume for ${ways.map(w => w.name).join(', ')}`,
-        gridY(ticks(y0, y1, 3), y, L, W - R, v => '$' + number(v, y1 < 8 ? 1 : 0)) +
+        gridY(ticks(y0, y1, 3), y, L, W - R, v => price(v, y1 < 8 ? 1 : 0)) +
           ticks(0, far, W < 420 ? 2 : 4)
             .map(v => `<text x="${x(v)}" y="${H - 20}" text-anchor="middle">${format(v)}</text>`)
             .join('') +
@@ -13808,7 +13871,7 @@ const CHARTS = (() => {
         .map(w =>
           v > w.most
             ? `${escape(w.name)}: too small`
-            : `${escape(w.name)}: $${number(cost(w, v), 2)}${w === best ? ', the cheapest' : ''}`,
+            : `${escape(w.name)}: ${price(cost(w, v), 2)}${w === best ? ', the cheapest' : ''}`,
         )
         .join('<br>')}`;
     });
@@ -14027,6 +14090,7 @@ const CHARTS = (() => {
     short,
     number,
     money,
+    price,
     percent,
     listed,
     ticks,
@@ -14072,6 +14136,7 @@ const PAPER = (() => {
     '”': [0x94, 333, 500],
     '•': [0x95, 350, 350],
     '…': [0x85, 1000, 1000],
+    '€': [0x80, 556, 556],
   };
   // what the fonts cannot write is written as close as it gets: a minus as a dash, Poznań as Poznan
   function tidy(text) {
@@ -14245,7 +14310,8 @@ const PAPER = (() => {
 // The decision brief: printed pages with what to do, what it is worth, how to do it and what could go wrong.
 // It gets finished numbers and only lays them out, so the same pages serve the screen and the PDF.
 const BRIEF = (() => {
-  const { money, number, percent, listed } = CHARTS;
+  const MONEY_ = typeof MONEY !== 'undefined' ? MONEY : require('./money.js');
+  const { money, price, number, percent, listed } = CHARTS;
   const short = id => NetworkMap.short(id);
   const INK = '#15181d';
   const SOFT = '#5d636d';
@@ -14306,7 +14372,7 @@ const BRIEF = (() => {
         page.text(
           LEFT,
           H - 26,
-          `Costs are per year in US dollars unless stated. ${capital(d.unit)} are the unit of demand.`,
+          `Costs are per year in ${MONEY_.name()} unless stated. ${capital(d.unit)} are the unit of demand.`,
           look,
         );
       });
@@ -14381,7 +14447,7 @@ const BRIEF = (() => {
       const at = [tx + (right - tx) * 0.74, right];
       const facts = [
         ['Cost a year', v => money(v.cost)],
-        ['Cost per unit', v => '$' + number(v.cost / Math.max(1, v.served), 2)],
+        ['Cost per unit', v => price(v.cost / Math.max(1, v.served), 2)],
         ['Sites running', v => number(v.open.length)],
         [`Within ${d.fastDays} days`, v => percent(v.fast)],
         ['Days to customers', v => number(v.days, 1)],
@@ -14449,7 +14515,7 @@ const BRIEF = (() => {
         small(x0 - 6, Y(v) + 3, money(v), 'right');
       }
       p.line(x0, Y(0), x1, Y(0), SOFT, 0.7);
-      small(x0 - 6, Y(0) + 3, '$0', 'right');
+      small(x0 - 6, Y(0) + 3, money(0), 'right');
       for (let i = 0; i < months / 12; i++) small(X(i * 12 + 6), y + h, `year ${i + 1}`, 'center');
       for (const l of lines)
         p.path(
@@ -15182,6 +15248,7 @@ const APP = (() => {
     }
   }
   const net = () => S.scenario.net;
+  MONEY.speak(() => (APP.data && APP.data.currency()) || net().currency);
   const goals = () => S.scenario.goals;
   const node = id => net().nodes.find(n => n.id === id);
   const facility = id => net().facilities.find(f => f.id === id);
@@ -15630,7 +15697,7 @@ const APP = (() => {
 // The map on the page: dragging, adding and removing places, the panel that edits the selected one, and the legend.
 APP.place = (() => {
   const { $, S, change, net, node, facility, ofType, demandOf, modeOf, unit, short, sum, shown } = APP;
-  const { escape, number, money, MONTHS, percent } = CHARTS;
+  const { escape, number, money, MONTHS, percent, price } = CHARTS;
   const COLORS = NetworkMap.COLORS;
 
   /* ---------------- adding, removing, renaming ---------------- */
@@ -15959,7 +16026,7 @@ APP.place = (() => {
     const q = sum(rows, l => l.qty);
     const modes = [...new Set(rows.map(l => l.mode))].map(escape).join(' and ');
     const each = sum(rows, l => l.qty * l.freight) / q;
-    return `${number(q)} ${escape(unit())} ${span()} by ${modes}<br>${number(APP.far().show.far(rows[0].km))} ${APP.far().unit}, ${number(sum(rows, l => l.qty * l.days) / q, 1)} days, $${number(each, each < 10 ? 2 : 0)} freight each${rows[0].stops ? `<br>On a round with ${rows[0].stops - 1} other${rows[0].stops > 2 ? 's' : ''}` : ''}`;
+    return `${number(q)} ${escape(unit())} ${span()} by ${modes}<br>${number(APP.far().show.far(rows[0].km))} ${APP.far().unit}, ${number(sum(rows, l => l.qty * l.days) / q, 1)} days, ${price(each, each < 10 ? 2 : 0)} freight each${rows[0].stops ? `<br>On a round with ${rows[0].stops - 1} other${rows[0].stops > 2 ? 's' : ''}` : ''}`;
   }
 
   /* ---------------- selecting and editing ---------------- */
@@ -15994,7 +16061,7 @@ APP.place = (() => {
     const here = LOCAL.at(n);
     if (!here) return '';
     const off = v => `${v < 0.995 ? '−' : '+'}${percent(Math.abs(v - 1))}`;
-    const more = `Warehouse rent ${here.market ? 'here' : 'in the markets of this state'}: about $${number(here.perFoot, 2)} a square foot a year (Cushman & Wakefield, 2nd quarter 2026, asking rent). Wages in the state: $${number(here.perHour, 2)} an hour (US Bureau of Labor Statistics, May 2025, median for hand movers).`;
+    const more = `Warehouse rent ${here.market ? 'here' : 'in the markets of this state'}: about ${price(here.perFoot, 2)} a square foot a year (Cushman & Wakefield, 2nd quarter 2026, asking rent). Wages in the state: ${price(here.perHour, 2)} an hour (US Bureau of Labor Statistics, May 2025, median for hand movers).`;
     return `<p class="hint going" title="${escape(more)}">Rent ${off(here.rent)}, wages ${off(here.wage)} against the US</p>`;
   }
   function renderInspector() {
@@ -16041,14 +16108,14 @@ APP.place = (() => {
           `<label for="i-${key}${i}">${escape(p.id)} ${label}</label><input type="number" id="i-${key}${i}" data-supply="${key}" data-product="${escape(p.id)}" min="0" step="${step}" value="${value}">`;
         return (
           input('qty', 'a year', 1000, s.qty || 0) +
-          input('purchase_price', 'price ($)', 5, s.purchase_price ?? p.value ?? 0)
+          input('purchase_price', MONEY.words('price ($)'), 5, s.purchase_price ?? p.value ?? 0)
         );
       });
       box.innerHTML =
         head +
         choice(id, { auto: 'Model decides', open: 'Always buy', closed: 'Do not use' }) +
         `<div class="grid2">${rows.join('')}
-        <label for="i-contract">Contract cost a year ($)</label><input type="number" id="i-contract" data-terms="fixed_cost" min="0" step="50000" value="${terms.fixed_cost || 0}">
+        <label for="i-contract">${MONEY.words('Contract cost a year ($)')}</label><input type="number" id="i-contract" data-terms="fixed_cost" min="0" step="50000" value="${terms.fixed_cost || 0}">
         <label for="i-least">Least we must take (%)</label><input type="number" id="i-least" data-terms="min_share" min="0" max="100" step="5" value="${terms.min_share || 0}">
         <label for="i-country">Goods come from (country)</label><input type="text" id="i-country" data-do="country" maxlength="20" value="${escape(APP.nation(n.country))}"></div>` +
         foot('<button class="btn small" data-do="outage">Take it down</button>');
@@ -16220,7 +16287,7 @@ APP.place = (() => {
 // The controls on the left: goals, events and the setup of the study.
 APP.panels = (() => {
   const { $, S, change, net, goals, node, ofType, demandOf, short, sum, ready } = APP;
-  const { escape, number, MONTHS } = CHARTS;
+  const { escape, number, MONTHS, price } = CHARTS;
   const signed = (v, unit) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v) + unit;
   const off = (v, text, none = 'off') => (+v ? text : none);
 
@@ -16256,14 +16323,22 @@ APP.panels = (() => {
       'Spreads the risk of a trade war or a closed port.',
     ],
     ['spare', 'Capacity kept free', 0, 50, 5, v => v + '%', 'Room for busy months and growth.'],
-    ['carbonPrice', 'Carbon price', 0, 600, 20, v => off(v, `$${v} a tonne`), 'Steers the plan; not booked as a cost.'],
+    [
+      'carbonPrice',
+      'Carbon price',
+      0,
+      600,
+      20,
+      v => off(v, `${MONEY.sign()}${v} a tonne`),
+      'Steers the plan; not booked as a cost.',
+    ],
     [
       'dayValue',
       'Worth of a day faster',
       0,
       60,
       2,
-      v => off(v, `$${number(v, v < 10 ? 1 : 0)} a unit`),
+      v => off(v, `${price(v, v < 10 ? 1 : 0)} a unit`),
       'Steers the plan; not booked as a cost.',
     ],
   ];
@@ -16286,7 +16361,7 @@ APP.panels = (() => {
       v => (v > 1 ? 'up to ' + v : 'one'),
       'Trucks that are not full go on a round.',
     ],
-    ['stopCharge', 'Charge for every extra stop', 0, 300, 10, v => '$' + number(v)],
+    ['stopCharge', 'Charge for every extra stop', 0, 300, 10, v => price(v)],
     [
       'reorder',
       'An article is reordered',
@@ -16308,7 +16383,7 @@ APP.panels = (() => {
     ['service', 'Weeks the safety stock covers', 0, 99, 1, v => off(v, v + '%', 'leave stock out')],
     ['variability', 'Weekly swing in demand', 0, 100, 5, v => v + '%'],
     ['holding', 'Yearly cost of holding stock', 0, 50, 1, v => v + '% of value'],
-    ['lostSale', 'Cost of a lost sale', 0, 5000, 50, v => `$${number(v)} a unit`],
+    ['lostSale', 'Cost of a lost sale', 0, 5000, 50, v => `${price(v)} a unit`],
     ['years', 'Years to spread one-off costs', 1, 15, 1, v => v + (v > 1 ? ' years' : ' year')],
     ['road', 'Road distance vs straight line', 1, 1.6, 0.05, v => number(v, 2) + '×'],
   ];
@@ -16320,7 +16395,7 @@ APP.panels = (() => {
       6,
       0.25,
       v => `${v} year${v === 1 ? '' : 's'} of running cost`,
-      'One-off. 2 means a site that costs $1.3M a year to run takes $2.6M to automate.',
+      'One-off. 2 means a site that costs 1 million a year to run takes 2 million to automate.',
     ],
     ['autoSaves', 'Handling cost it saves', 10, 90, 5, v => v + '%'],
     [
@@ -16394,7 +16469,7 @@ APP.panels = (() => {
   const STYLES = [
     ['Lowest cost', 'The cheapest network that delivers everything', {}],
     ['Fast delivery', '90% of demand within a day and a half', { fastDays: 1.5, fastShare: 90, dayValue: 10 }],
-    ['Low carbon', 'Pays up to $400 to avoid a tonne of CO₂', { carbonPrice: 400 }],
+    ['Low carbon', 'Pays up to 400 to avoid a tonne of CO₂', { carbonPrice: 400 }],
     ['Low risk', 'No site carries more than 25%, a quarter stays free', { maxShare: 25, spare: 25 }],
   ];
   const STEERING = [
@@ -16783,7 +16858,7 @@ APP.panels = (() => {
     },
     {
       name: 'Carbon gets a price',
-      text: 'Every tonne of freight CO₂ weighs $300 in the plan',
+      text: 'Every tonne of freight CO₂ weighs 300 in the plan',
       fits: () => true,
       run: s => (s.goals.carbonPrice = 300),
     },
@@ -16890,7 +16965,7 @@ APP.panels = (() => {
 // Everything on the map as plain tables, for reading and for editing many rows quickly.
 APP.tables = (() => {
   const { $, S, change, net, facility, ofType, demandOf, modeOf, short, sum, shown } = APP;
-  const { escape, number, money } = CHARTS;
+  const { escape, number, money, price } = CHARTS;
   const place = APP.place;
   let tab = 'sites';
   const TABS = {
@@ -16936,7 +17011,7 @@ APP.tables = (() => {
   };
 
   const table = (head, rows) =>
-    `<table><thead><tr>${head.map(h => (h[0] === '#' ? `<th class="num">${h.slice(1)}</th>` : `<th>${h}</th>`)).join('')}</tr></thead><tbody>${rows
+    `<table><thead><tr>${head.map(h => (h[0] === '#' ? `<th class="num">${MONEY.words(h.slice(1))}</th>` : `<th>${MONEY.words(h)}</th>`)).join('')}</tr></thead><tbody>${rows
       .map(
         r => `<tr>${r.map((c, i) => `<td${head[i][0] === '#' ? ' class="num"' : ''}>${c ?? ''}</td>`).join('')}</tr>`,
       )
@@ -17028,7 +17103,7 @@ APP.tables = (() => {
               c && c.days != null ? number(c.days, 1) : '',
               c && c.km != null ? number(APP.far().show.far(c.km)) : '',
             ],
-            ...[r ? '$' + number(r.each) : '', r ? money(r.cost) : '', input(n.id, 'max_days', n.max_days || 0, 0.5)],
+            ...[r ? price(r.each) : '', r ? money(r.cost) : '', input(n.id, 'max_days', n.max_days || 0, 0.5)],
           ];
         }),
       );
@@ -17072,7 +17147,7 @@ APP.tables = (() => {
               number(l.qty),
               number(APP.far().show.far(l.km)),
               number(l.days, 1),
-              '$' + number(l.freight, l.freight < 10 ? 2 : 0),
+              price(l.freight, l.freight < 10 ? 2 : 0),
             ],
             `<button class="btn small" data-lane="${escape(l.from + '|' + l.to)}">Close</button>`,
           ]),
@@ -17083,7 +17158,7 @@ APP.tables = (() => {
   for (const name of Object.keys(PLAIN))
     BODY[name] = () => {
       const far = APP.far();
-      const title = ([, heading, , how]) => heading.replace('@', how === 'per' ? far.one : far.unit);
+      const title = ([, heading, , how]) => MONEY.words(heading.replace('@', how === 'per' ? far.one : far.unit));
       const cell = (r, i, c) => {
         const [k, , type, how] = c;
         const v = how && r[k] != null ? far.show[how](r[k]) : r[k];
@@ -17208,7 +17283,7 @@ APP.tables = (() => {
 APP.dashboard = (() => {
   const { $, S, change, net, goals, facility, ofType, demandOf, modeOf, unit, short, sum, ready, shown, reference } =
     APP;
-  const { escape, number, money, percent, MONTHS } = CHARTS;
+  const { escape, number, money, percent, MONTHS, price } = CHARTS;
   const place = APP.place;
   const count = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
@@ -17223,7 +17298,7 @@ APP.dashboard = (() => {
       p.terms.filter(t => labels.includes(t.label)),
       t => t.cost,
     );
-  const perUnit = (p, v) => '$' + number(v / Math.max(1, p.served), v / Math.max(1, p.served) < 100 ? 2 : 0);
+  const perUnit = (p, v) => price(v / Math.max(1, p.served), v / Math.max(1, p.served) < 100 ? 2 : 0);
   // one-off money the plan needs: opening, extending and closing
   function investment(p) {
     let cost = 0;
@@ -17487,10 +17562,10 @@ APP.dashboard = (() => {
             label: r.id,
             value: r.each,
             mark: average,
-            text: `$${number(r.each)}`,
+            text: `${price(r.each)}`,
             note: number(r.qty),
             id: r.id,
-            tip: `<b>${escape(r.id)}</b><br>$${number(r.each)} a unit: $${number(r.delivery / r.qty)} delivery, $${number(r.supply / r.qty)} getting goods to the site, $${number(r.site / r.qty)} site and stock<br>Average: $${number(average)}`,
+            tip: `<b>${escape(r.id)}</b><br>${price(r.each)} a unit: ${price(r.delivery / r.qty)} delivery, ${price(r.supply / r.qty)} getting goods to the site, ${price(r.site / r.qty)} site and stock<br>Average: ${price(average)}`,
           })),
           { pick: r => place.select(r.id) },
         );
@@ -17586,7 +17661,9 @@ APP.dashboard = (() => {
       current,
       pick: p =>
         change(
-          speed ? `Aim for ${percent(p.set.fastShare / 100)} on time` : `Carbon price $${p.set.carbonPrice}`,
+          speed
+            ? `Aim for ${percent(p.set.fastShare / 100)} on time`
+            : `Carbon price ${MONEY.sign()}${p.set.carbonPrice}`,
           s => Object.assign(s.goals, p.set),
           { panels: true },
         ),
@@ -18565,7 +18642,7 @@ APP.decision = (() => {
 // price, what the plan would look like with it, and what an offer may ask at every other place.
 APP.offer = (() => {
   const { $, S, change, net, facility, node, unit, short, ready } = APP;
-  const { escape, number, money, percent } = CHARTS;
+  const { escape, number, money, percent, price } = CHARTS;
   const { count } = APP.dashboard;
   const place = APP.place;
   let asked = null; // { site, name, price, fee, once, capacity }
@@ -18605,7 +18682,7 @@ APP.offer = (() => {
   /* ---------------- the offer ---------------- */
   function form() {
     const sites = net().facilities.filter(f => node(f.id));
-    const field = (key, text, step, before = '$') =>
+    const field = (key, text, step, before = MONEY.sign()) =>
       `<label>${text} <span class="step">${before}<input type="number" data-offer="${key}" value="${asked[key] || (key === 'capacity' ? '' : 0)}"${key === 'capacity' ? ` placeholder="${+facility(asked.site).capacity || ''}"` : ''} min="0" step="${step}"></span></label>`;
     return `<div class="knobs offer" data-form><label>From <input type="text" data-offer="name" value="${escape(asked.name)}" placeholder="provider"></label>
       <label>Space in <select data-offer="site">${sites
@@ -18642,7 +18719,7 @@ APP.offer = (() => {
   }
 
   /* ---------------- the answer ---------------- */
-  const each = v => `$${number(v, 2)}`;
+  const each = v => `${price(v, 2)}`;
   function words(r) {
     const name = escape(short(r.asked.site));
     if (!r.used)
@@ -18774,7 +18851,7 @@ APP.offer = (() => {
 // freight prices may move until it is time to look again.
 APP.hold = (() => {
   const { $, S, change, net, unit, short, ready } = APP;
-  const { escape, number, money, percent } = CHARTS;
+  const { escape, number, money, percent, price } = CHARTS;
   const { count } = APP.dashboard;
   let base = null; // id of the plan to hold against; null: the latest one made with other numbers
   let last = '';
@@ -18875,7 +18952,7 @@ APP.hold = (() => {
   function changed(r, b) {
     const { then, now } = r;
     const diff = UPDATE.compare(b.scenario.net, net());
-    const each = (cost, units) => `$${number(cost / Math.max(1, units), 2)}`;
+    const each = (cost, units) => `${price(cost / Math.max(1, units), 2)}`;
     const served = b.summary.served || b.summary.demand;
     const line = (name, was, is, note = '') =>
       `<tr><td>${name}</td><td class="num">${was}</td><td class="num">${is}</td><td class="num hint">${note}</td></tr>`;
@@ -19106,7 +19183,7 @@ APP.inplace = (() => {
 // one sentence, the evidence, and what to do with it.
 APP.questions = (() => {
   const { $, S, change, net, unit, short, sum, ready } = APP;
-  const { escape, number, money, percent } = CHARTS;
+  const { escape, number, money, percent, price } = CHARTS;
   const { count } = APP.dashboard;
   const place = APP.place;
   const signed = v => money(v, true);
@@ -19417,7 +19494,7 @@ APP.questions = (() => {
         if (!o) return '<td class="num hint">–</td>';
         if (x.units > o.most * 1.0001) return '<td class="num hint">too small</td>';
         const low = Math.min(...x.options.filter(y => x.units <= y.most * 1.0001).map(y => y.cost));
-        return `<td class="num${o.cost <= low + 1e-9 ? ' least' : ''}">$${number(o.cost, 2)}</td>`;
+        return `<td class="num${o.cost <= low + 1e-9 ? ' least' : ''}">${price(o.cost, 2)}</td>`;
       };
       layout(
         body,
@@ -19584,7 +19661,7 @@ APP.questions = (() => {
         ),
         '',
         r.list.length
-          ? `<table class="rounds"><thead><tr><th>Round</th><th class="num">Full</th><th class="num">${APP.far().title}</th><th class="num">Days</th><th class="num">Cost</th><th class="num">Alone</th></tr></thead><tbody>${r.list.map((x, i) => `<tr data-round="${i}" tabindex="0"><td>From ${escape(short(x.site))}: ${escape(x.stops.map(short).join(' → '))}</td><td class="num">${percent(x.full)}</td><td class="num">${number(APP.far().show.far(x.km))}</td><td class="num">${number(x.days[x.days.length - 1], 1)}</td><td class="num">$${number(x.cost)}</td><td class="num">$${number(x.alone)}</td></tr>`).join('')}</tbody></table><p class="hint">One trip each. Point at a round to see its stops in order.</p>`
+          ? `<table class="rounds"><thead><tr><th>Round</th><th class="num">Full</th><th class="num">${APP.far().title}</th><th class="num">Days</th><th class="num">Cost</th><th class="num">Alone</th></tr></thead><tbody>${r.list.map((x, i) => `<tr data-round="${i}" tabindex="0"><td>From ${escape(short(x.site))}: ${escape(x.stops.map(short).join(' → '))}</td><td class="num">${percent(x.full)}</td><td class="num">${number(APP.far().show.far(x.km))}</td><td class="num">${number(x.days[x.days.length - 1], 1)}</td><td class="num">${price(x.cost)}</td><td class="num">${price(x.alone)}</td></tr>`).join('')}</tbody></table><p class="hint">One trip each. Point at a round to see its stops in order.</p>`
           : '',
       );
       const left = plot(body);
@@ -19713,7 +19790,7 @@ APP.questions = (() => {
               `<tr${x.cap === r.now ? ' class="now"' : ''}><td>${x.name}</td><td class="num">${percent(x.share)}</td><td class="num">${x.extra < 500 ? '–' : money(x.extra)}</td><td class="num">${x.stop < 500 ? '–' : money(x.stop)}</td><td>${x.cap == null || x.cap === r.now ? '' : `<button class="btn small" data-country="${x.cap}">Use</button>`}</td></tr>`,
           )
           .join('')}</tbody></table>
-          <p class="hint">In a stop, only sources the plan already buys from can step in, up to what they can deliver. A lost sale costs $${number({ ...MODEL.GOALS, ...S.scenario.goals }.lostSale)} a unit. Extra stock is priced at what holding it costs, without the space.</p>`,
+          <p class="hint">In a stop, only sources the plan already buys from can step in, up to what they can deliver. A lost sale costs ${price({ ...MODEL.GOALS, ...S.scenario.goals }.lostSale)} a unit. Extra stock is priced at what holding it costs, without the space.</p>`,
       );
       const left = plot(body);
       left.innerHTML = '<h3>What each answer costs a year at this risk</h3><div class="plot"></div>';
@@ -20328,6 +20405,7 @@ APP.data = (() => {
   let unit = 'pallets';
   let perVehicle = 26;
   let bills = {}; // what was paid last year, to hold the model against
+  let coin = ''; // the currency the person picked
 
   /* ---------------- files out ---------------- */
   // a page shown inside Claude may not start downloads itself: there the viewer offers the file
@@ -20341,10 +20419,21 @@ APP.data = (() => {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
+  // every “($)” in a file is written in the currency of the network
+  const own = x =>
+    typeof x === 'string'
+      ? MONEY.words(x)
+      : Array.isArray(x)
+        ? x.map(own)
+        : x && typeof x === 'object'
+          ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, own(v)]))
+          : x;
   const workbook = (name, sheets) =>
     save(
       name,
-      new Blob([XLSX_MIN.write(sheets)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+      new Blob([XLSX_MIN.write(MONEY.sign() === '$' ? sheets : own(sheets))], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      }),
     );
   const project = () =>
     save(
@@ -20379,7 +20468,7 @@ APP.data = (() => {
       <div class="table-wrap" tabindex="0"><table><thead><tr><th>Column</th><th></th><th>What to enter</th><th>Example</th><th>If you leave it out</th></tr></thead><tbody>${t.columns
         .map(
           ([c, , required, text, example, without]) =>
-            `<tr><td><code>${c}</code></td><td>${required ? `<em class="must">${t === LIST && c !== 'origin' ? 'one of the two' : 'required'}</em>` : '<span class="hint">optional</span>'}</td><td>${text}</td><td><code>${escape(example)}</code></td><td>${escape(without)}</td></tr>`,
+            `<tr><td><code>${c}</code></td><td>${required ? `<em class="must">${t === LIST && c !== 'origin' ? 'one of the two' : 'required'}</em>` : '<span class="hint">optional</span>'}</td><td>${MONEY.words(text)}</td><td><code>${escape(example)}</code></td><td>${escape(without)}</td></tr>`,
         )
         .join('')}</tbody></table></div></div>`;
   }
@@ -20427,7 +20516,7 @@ APP.data = (() => {
         : off < 0.01
           ? `now ${money(b.after[k])}: ${k === 'freight' ? 'freight prices' : 'running and handling costs'} set to ${number(by * 100)}% of typical`
           : `cannot be reached: the model gets ${money(b.after[k])}`;
-      return `<tr><td><b>${name}</b><br><span class="hint">${hint}</span></td><td class="num">${money(b.before[k])}</td><td class="num">$ <input type="text" inputmode="decimal" data-bill="${k}" value="${bills[k] > 0 ? number(bills[k]) : ''}" placeholder="last year" aria-label="${name} last year"></td><td>${says}</td></tr>`;
+      return `<tr><td><b>${name}</b><br><span class="hint">${hint}</span></td><td class="num">${money(b.before[k])}</td><td class="num">${MONEY.sign().trim()} <input type="text" inputmode="decimal" data-bill="${k}" value="${bills[k] > 0 ? number(bills[k]) : ''}" placeholder="last year" aria-label="${name} last year"></td><td>${says}</td></tr>`;
     };
     const far = Object.keys(b.by).filter(k => bills[k] > 0 && (b.by[k] > 2.5 || b.by[k] < 0.4));
     return `<h4>Does it match last year’s books?</h4><table class="books"><thead><tr><th>Today’s network</th><th class="num">The model</th><th class="num">You paid</th><th></th></tr></thead><tbody>
@@ -20474,7 +20563,14 @@ APP.data = (() => {
     const filled = assumed();
     return `<div class="outcome good"><h3>Your network is ready</h3><div class="look"><canvas data-preview></canvas><div>
         <div class="tiles">${facts.map(([v, t]) => `<div class="tile"><span class="value">${v}</span><span class="sub">${t}</span></div>`).join('')}</div>
-        </div></div>${questions()}${books()}<div class="knobs"><label>One unit is a <input type="text" data-unit value="${escape(unit)}" maxlength="20" aria-label="Unit"></label><label>Units on a full truck <input type="number" data-per min="1" step="1" value="${perVehicle}"></label></div>
+        </div></div>${questions()}${books()}<div class="knobs"><label>One unit is a <input type="text" data-unit value="${escape(unit)}" maxlength="20" aria-label="Unit"></label><label>Units on a full truck <input type="number" data-per min="1" step="1" value="${perVehicle}"></label><label>Money is in <select data-money>${Object.entries(
+          MONEY.LIST,
+        )
+          .map(
+            ([k, [sign, name]]) =>
+              `<option value="${k}"${k === n.currency || (k === 'USD' && !n.currency) ? ' selected' : ''}>${name} (${sign.trim()})</option>`,
+          )
+          .join('')}</select></label></div>
         ${filled.length ? `<h4>Assumed for you</h4><ul class="issues soft">${filled.map(d => `<li>${escape(d)}</li>`).join('')}</ul><p class="hint">Everything can be changed in the tables later.</p>` : ''}${columns()}${adjusted}
       <div class="actions go"><span class="hint">${seen}</span><button class="btn" data-again>Start over</button><button class="btn primary large" data-use>Show me the answer</button></div></div>`;
   }
@@ -20576,6 +20672,7 @@ APP.data = (() => {
     bills = {};
     unit = 'pallets';
     perVehicle = 26;
+    coin = '';
   }
 
   // a lost sale costs about twice what the goods are worth, whatever a unit is
@@ -20587,11 +20684,20 @@ APP.data = (() => {
         1,
         sum(n.demand, d => d.qty),
       );
-    return +(2 * average || MODEL.GOALS.lostSale).toPrecision(2);
+    return +(2 * average || MODEL.GOALS.lostSale * MONEY.rate(n.currency)).toPrecision(2);
   }
 
   /* ---------------- files in ---------------- */
 
+  // the names of the columns, and amounts that have a sign with them
+  function clues() {
+    const all = [...(ship ? [ship.table] : []), ...Object.values(given || {})];
+    const amount = v =>
+      typeof v === 'string' && v.length < 20 && /^[^\d]{1,5}\d[\d.,\s]*$|^\d[\d.,\s]*[^\d]{1,5}$/.test(v.trim());
+    return all
+      .flatMap(t => [...t.headers, ...t.rows.slice(0, 50).flatMap(r => Object.values(r).filter(amount))])
+      .join(' | ');
+  }
   function understand(name, { stay = false } = {}) {
     called = name;
     let tables = given;
@@ -20611,13 +20717,21 @@ APP.data = (() => {
       if (bills.freight === undefined && made.facts.bill) bills.freight = made.facts.bill;
       tables = { ...given, ...made.tables };
     }
-    result = TEMPLATE.read(tables, {
-      name,
-      unit,
-      perVehicle,
-      parcel: !!ship && ship.made.parcel,
-      locate: (lat, lon) => NetworkMap.countryAt(APP.BASEMAP, lat, lon),
-    });
+    const read = currency =>
+      TEMPLATE.read(tables, {
+        name,
+        unit,
+        perVehicle,
+        parcel: !!ship && ship.made.parcel,
+        currency,
+        locate: (lat, lon) => NetworkMap.countryAt(APP.BASEMAP, lat, lon),
+      });
+    const known = settings.newer ? net().currency || 'USD' : coin;
+    result = read(known || 'USD');
+    if (result.net && !known) {
+      const currency = MONEY.guess(clues(), MODEL.homeOf(result.net));
+      if (currency !== 'USD') result = read(currency);
+    }
     if (ship) {
       result.report.warnings.unshift(...ship.made.report.warnings);
       result.report.notes.unshift(...ship.made.report.notes);
@@ -20856,7 +20970,7 @@ APP.data = (() => {
       box.close();
       const chosen = APP.panels.goalsOf(settings.goals || {}, result.net);
       const { run, ask = result.net.facilities.some(f => f.existing) ? 'decide' : '', tariffs, ...more } = settings; // prettier-ignore
-      const goals = { ...MODEL.GOALS, ...chosen, lostSale: lostSale(result.net) };
+      const goals = { ...MODEL.GOALS, ...chosen, lostSale: lostSale(result.net), stopCharge: Math.round(MODEL.GOALS.stopCharge * MONEY.rate(result.net.currency)) }; // prettier-ignore
       if (ship) goals.sizes = 1; // the file says nothing about how large a new site should be
       result.net.assumed = assumed();
       const scenario = APP.fresh(result.net, { ...more, goals });
@@ -20881,7 +20995,8 @@ APP.data = (() => {
     if (option) ship.options[option] = t.value;
     if (where) ship.options.where = { ...ship.options.where, [where]: t.value };
     if (bill) bills[bill] = Math.max(0, CHECK.num(t.value) || 0);
-    if (column || option || bill || where || t.dataset.unit != null || t.dataset.per != null) soon();
+    if (t.dataset.money != null) coin = t.value;
+    if (column || option || bill || where || ['unit', 'per', 'money'].some(k => t.dataset[k] != null)) soon();
   });
   for (const type of ['dragover', 'dragleave', 'drop'])
     box.addEventListener(type, e => {
@@ -21107,7 +21222,9 @@ APP.data = (() => {
       },
     ]);
   }
-  return { open, save, workbook, exportPlan, askForQuotes, asks, again };
+  // the currency of the network that is looked at here, before it is on the map
+  const currency = () => (box.open && result && result.net ? result.net.currency || 'USD' : '');
+  return { open, save, workbook, exportPlan, askForQuotes, asks, again, currency };
 })();
 
 // The decision brief on screen: runs the analyses it needs, shows the pages and saves them as a PDF. Also the menu that
@@ -21147,8 +21264,8 @@ APP.brief = (() => {
       G.single && 'one site per customer',
       !G.everyone && 'customers who cost more than a lost sale may be left out',
       G.direct && `up to ${G.direct}% shipped directly from the sources`,
-      G.carbonPrice && `carbon at $${G.carbonPrice} a tonne`,
-      G.dayValue && `a day of delivery worth $${G.dayValue} a unit`,
+      G.carbonPrice && `carbon at ${MONEY.sign()}${G.carbonPrice} a tonne`,
+      G.dayValue && `a day of delivery worth ${MONEY.sign()}${G.dayValue} a unit`,
       G.automate && 'automation allowed',
       G.rent && 'contract warehouses allowed',
       G.stops > 1 && `trucks visiting up to ${G.stops} customers`,
@@ -22422,7 +22539,7 @@ APP.tour = (() => {
         goal(
           'carbonPrice',
           Math.min(600, Math.abs(percentOf(s))),
-          `Carbon price $${Math.min(600, Math.abs(percentOf(s)))} a tonne`,
+          `Carbon price ${MONEY.sign()}${Math.min(600, Math.abs(percentOf(s)))} a tonne`,
         ),
       );
     if ((m = /^(?:add|new)\s+(site|warehouse|dc|customer|source|plant|supplier)\s+(?:in |at |near )?(.+)/.exec(s))) {

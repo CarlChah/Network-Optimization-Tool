@@ -4,6 +4,7 @@
 //     whoever places the chart also writes what stands along the bottom,
 //     cats: { ref, values }, series: [{ name, at: cell of the name, ref, values, color, width }] }
 const OFFICE_CHART = (() => {
+  const MONEY_ = typeof MONEY !== 'undefined' ? MONEY : require('./money.js');
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const fill = color => `<a:solidFill><a:srgbClr val="${color}"/></a:solidFill>`;
   const list = (values, tag) =>
@@ -23,7 +24,7 @@ const OFFICE_CHART = (() => {
     step,
     cats,
     series,
-    format = '$#,##0',
+    format = `${MONEY_.format()}#,##0`,
     axisFormat = format,
     size = 9,
     range,

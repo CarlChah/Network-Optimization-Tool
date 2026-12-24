@@ -117,6 +117,8 @@ You can also type a change: `close Chicago`, `why not Memphis`, `demand +20% in 
 
 Customers, today's sites and how the year runs come out of the file. The tool adds the warehouse markets worth looking at for a new site, at the rents and wages of each place, lists everything it assumed, and asks what a shipment file cannot say, such as where the goods come from. Write “Long Beach, CA from China”, and duties and tariffs count for them. 200,000 rows are read in about two seconds.
 
+Money can be in US, Canadian or Australian dollars, euros, British pounds or Swiss francs. The tool takes the currency from the file or from the country of the customers, lets you change it, and converts the planning values it fills in at the [Federal Reserve's rates](https://www.federalreserve.gov/releases/h10/current/) of December 18, 2026.
+
 **Then it checks itself against last year's bills.** It works out what today's network should cost and puts that next to what you paid for freight and for warehouses. Where the two differ, prices are set so that today's network costs what it really did, and every saving is measured from there.
 
 ![A shipment file, what was read from it, and the check against last year's bills](docs/upload.jpg)
@@ -178,7 +180,7 @@ npm run test:browser    # clicks through the page; needs Playwright: npm install
 | `src/quotes.js` | The request for quotes, and reading the answers |
 | `src/update.js` | Newer shipments for a network that is already there, and what changed |
 | `src/template.js`, `src/validate.js`, `src/xlsx.js` | Your own data in tables: columns, checks, Excel and CSV |
-| `src/distance.js` | Miles or kilometers |
+| `src/distance.js`, `src/money.js` | Miles or kilometers, and the currency |
 | `src/study.js` | Opening a saved study: rebuilt field by field, so a file from someone else can only bring text and numbers |
 | `src/map.js`, `src/charts.js` | The map and the charts |
 | `src/brief.js`, `src/paper.js` | The decision brief, and the small PDF writer behind it |
