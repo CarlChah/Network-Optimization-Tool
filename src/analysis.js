@@ -1013,14 +1013,15 @@ const ANALYSIS = (() => {
     const before = run(at(0));
     const same = run(at(1));
     if (!before.lanes || !same.lanes) return null;
-    const bill = M.tariffBill(at(1), before);
+    const taxOn = p => M.tariffBill({ ...scenario, events: on }, p);
+    const bill = taxOn(before);
     const points = id => sum(taxed.filter(t => t.country === N[id].country), t => t.size); // prettier-ignore
     const bought = (p, id) => (p.sources[id] || { units: 0 }).units;
     Object.assign(out, {
       before: before.cost,
       pay: bill.cost,
       units: bill.units,
-      left: M.tariffBill(at(1), same).units, // still bought where the tariff is
+      left: taxOn(same).units, // still bought where the tariff is
       same: same.cost - before.cost,
       open: before.open,
       rows: makers
@@ -1041,7 +1042,7 @@ const ANALYSIS = (() => {
       const p = x ? run(at(x / now)) : before;
       const pay = (bill.cost * x) / now;
       const added = Math.max(0, p.cost - before.cost);
-      out.steps.push({ points: x, pay, same: Math.min(pay, added), units: M.tariffBill(at(1), p).units });
+      out.steps.push({ points: x, pay, same: Math.min(pay, added), units: taxOn(p).units });
     }
     out.now = now;
     // a source without the tariff that is at its limit: what a fifth more from there would save

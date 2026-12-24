@@ -70,8 +70,11 @@ APP.tariffs = (() => {
     if (!r || (!r.before && r.taxed.length))
       return (body.innerHTML = `<p class="say"><b>${a.state === 'busy' ? 'Buying the same goods again, with the tariff…' : 'There is no plan to test a tariff on yet.'}</b></p>`); // prettier-ignore
     if (!r.taxed.length)
-      return (body.innerHTML =
-        '<p class="say"><b>No tariff touches this network.</b> All goods come from the country where most of them are sold. If they come in through a port, click it on the map and say where they were made.</p>'); // prettier-ignore
+      return (body.innerHTML = APP.net().nodes.some(n => n.type === 'S' && n.country)
+        ? '<p class="say"><b>No tariff touches this network.</b> All goods come from the country where most of them are sold. If they come in through a port, click it on the map and say where they were made.</p>'
+        : '<p class="say"><b>The map does not say in which country the goods are made.</b> Click a source and fill that in, and this shows what a tariff on them would cost.</p>'); // prettier-ignore
+    const change = '<button class="btn small" data-tariff="edit">Change the tariff</button>';
+    if (!(r.pay > 0)) return (body.innerHTML = `<p class="say">${verdict(r)}</p><div class="knobs">${change}</div>`);
 
     const span = Math.max(r.pay, r.same, r.best ? r.best.cost : 0, 1);
     const row = (name, text, v, cls = '') =>
@@ -111,7 +114,7 @@ APP.tariffs = (() => {
     ].filter(Boolean);
     const list = [...r.rows].sort((x, y) => y.after + y.before - x.after - x.before).slice(0, 8);
     body.innerHTML = `<p class="say">${verdict(r)}</p>
-      <div class="knobs">${r.example ? `<label>Example <select data-tariff="size">${SIZES.map(v => `<option value="${v}"${v === size ? ' selected' : ''}>+${v} points on everything from abroad</option>`).join('')}</select></label><button class="btn small" data-tariff="use" title="Puts it under What if, so that every plan from here on includes it">Plan with this tariff</button>` : '<button class="btn small" data-tariff="edit">Change the tariff</button>'}${room(r).guess ? '<button class="btn small" data-tariff="prices" title="The data does not say, so they all sell at the value of the goods">Set what each source asks</button>' : ''}<button class="btn small" data-tariff="decide">Is it worth moving sites?</button></div>
+      <div class="knobs">${r.example ? `<label>Example <select data-tariff="size">${SIZES.map(v => `<option value="${v}"${v === size ? ' selected' : ''}>+${v} points on everything from abroad</option>`).join('')}</select></label><button class="btn small" data-tariff="use" title="Puts it under What if, so that every plan from here on includes it">Plan with this tariff</button>` : change}${room(r).guess ? '<button class="btn small" data-tariff="prices" title="The data does not say, so they all sell at the value of the goods">Set what each source asks</button>' : ''}<button class="btn small" data-tariff="decide">Is it worth moving sites?</button></div>
       <div class="finding wins"><div class="facts"><table class="ways"><thead><tr><th colspan="2">What you can do</th><th class="run"></th><th class="num">Costs a year more than before</th></tr></thead><tbody>${table.join('')}</tbody></table>
         <table><thead><tr><th>Bought from, ${escape(unit())} a year</th><th class="num">Before</th><th class="num">Switched</th>${r.best ? '<th class="num">Best network</th>' : ''}</tr></thead><tbody>${list
           .map(

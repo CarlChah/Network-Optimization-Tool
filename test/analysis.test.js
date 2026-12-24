@@ -232,6 +232,10 @@ test('a tariff can be paid, or answered with other suppliers and other sites', (
   close(stuck.same, stuck.pay);
   assert.deepEqual(stuck.alone.sort(), ['Bulk', 'Packaged']);
 
+  // a lower duty at the same time is not part of the bill
+  const mixed = { ...scenario, events: [tariff('MX'), tariff('CN', -10)] };
+  assert.equal(ANALYSIS.tariffs(mixed, MODEL.solve(mixed)).pay, 0);
+
   // without a tariff it plays one on everything from abroad, and the study stays as it is
   const quiet = { ...scenario, events: [] };
   const example = ANALYSIS.tariffs(quiet, MODEL.solve(quiet), { size: 25 });
