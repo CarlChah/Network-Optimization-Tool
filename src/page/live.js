@@ -87,7 +87,7 @@ APP.live = (() => {
     const sites = {};
     for (const [id, s] of Object.entries(run.sites)) {
       const stock = Object.values(s.stock);
-      const full = sum(stock, k => k.daily * 7 + k.safety);
+      const full = sum(stock, k => k.full);
       sites[id] = {
         level: full ? sum(stock, k => k.have) / full : 0,
         waiting: s.owed || 0,

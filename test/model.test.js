@@ -6,8 +6,7 @@ const SAMPLES = require('../src/samples.js');
 const { sample, always, close, flow } = require('./helpers.js');
 
 test('the chosen sites are the cheapest of every possible combination', () => {
-  // without stock at the sites, because its curve makes single combinations hard to compare to the last dollar
-  for (const goals of [{ service: 0 }, { service: 0, demand: 1.2, freight: 2, spare: 0 }]) {
+  for (const goals of [{ service: 0 }, { service: 0, demand: 1.2, freight: 2, spare: 0 }, {}, { articles: 150 }]) {
     const scenario = sample({ goals });
     const ids = scenario.net.facilities.map(f => f.id);
     const capacity = Object.fromEntries(scenario.net.facilities.map(f => [f.id, +f.capacity]));
@@ -130,6 +129,25 @@ test('small orders cost more to deliver than full trucks, and more stock costs m
   assert.ok(
     MODEL.solve(sample({ goals: { service: 99 } })).stock > MODEL.solve(sample({ goals: { service: 80 } })).stock,
   );
+});
+
+test('stock follows the articles, how often they are reordered, and the number of sites', () => {
+  const plan = goals => MODEL.solve(sample({ goals }));
+  const usual = plan({});
+  const days = (usual.stock / usual.served) * 365;
+  assert.ok(days > 25 && days < 50, `${days} days of stock`);
+  assert.ok(plan({ reorder: 8 }).stock > usual.stock);
+  // each article needs a safety stock of its own at every site: a wide range pulls the network together
+  const small = articles => MODEL.solve({ net: SAMPLES.templates.growing(), goals: { articles } });
+  assert.ok(small(40).stock > small(1).stock);
+  assert.ok(small(40).open.length < small(1).open.length);
+  // what a product says about itself wins over Setup
+  const scenario = sample({ goals: { articles: 7 } });
+  for (const p of scenario.net.products) p.articles = 40;
+  close(MODEL.solve(scenario).cost, usual.cost, 1e-6);
+  // a plan that is kept as it is costs the same, whatever its first guess at the stock
+  const kept = MODEL.solve(sample(), { fixed: MODEL.keep(usual) });
+  close(kept.cost, usual.cost, 1e-6);
 });
 
 test('contracts, promises and agreed rates are kept', () => {

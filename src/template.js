@@ -197,6 +197,15 @@ const TEMPLATE = (() => {
         ['value', 'number', 0, 'Value of one unit ($), for stock and duties', 900, '$500', ['unit value', 'cost']],
         ['space', 'number', 0, 'Room one unit takes, 1 = standard', 1, '1', ['capacity use', 'size', 'volume']],
         ['freight_factor', 'number', 0, 'Part-load price against a standard unit', 1, '1', ['cost factor']],
+        [
+          'articles',
+          'number',
+          0,
+          'Different articles in it; 1 if it is a single one',
+          40,
+          'As in Setup (40)',
+          ['article count', 'number of articles', 'sku count', 'number of skus'],
+        ],
       ],
     },
     transport: {
@@ -374,6 +383,7 @@ const TEMPLATE = (() => {
         value: p.value,
         space: p.capacity_use,
         freight_factor: p.cost_factor,
+        articles: p.articles,
       })),
       transport: net.modes.map(m => ({
         mode: m.id,
@@ -712,6 +722,7 @@ const TEMPLATE = (() => {
       value: row(id).value ?? cents(500),
       capacity_use: row(id).space || 1,
       cost_factor: row(id).freight_factor || 1,
+      ...(row(id).articles > 0 && { articles: row(id).articles }),
     }));
     if (named.size)
       for (const table of ['customers', 'sources'])

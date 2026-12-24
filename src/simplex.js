@@ -380,6 +380,15 @@ const NET_SIMPLEX = (() => {
       o.refactor();
       return o;
     }
+    // the same rows, other bounds and costs
+    change(P, cost) {
+      this.c.set(cost);
+      this.nudged = null;
+      this.computeDuals();
+      for (let j = 0; j < this.n; j++) this.setBounds(j, P.lb[j], P.ub[j]);
+      this.iters = 0;
+      return this;
+    }
     // start the factors afresh; a column that turns out to depend on others makes way for a slack
     refactor() {
       for (let tries = 0; tries < 5; tries++) {

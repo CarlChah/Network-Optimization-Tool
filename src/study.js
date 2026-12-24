@@ -21,7 +21,7 @@ const STUDY = (() => {
   const TABLES = {
     nodes: ['id type country', 'lat lon max_days orders_per_week'],
     facilities: ['id products', 'capacity fixed_cost open_cost close_cost handling_cost min_load existing'],
-    products: ['id', 'value capacity_use cost_factor'],
+    products: ['id', 'value capacity_use cost_factor articles'],
     modes: [
       'id zones',
       `cost_per_km cost_per_trip vehicle_units speed_km_per_day handling_days ef_kg_per_km ef_kg_per_unit_km outbound

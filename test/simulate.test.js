@@ -20,6 +20,8 @@ test('a year of random orders delivers what was ordered, mostly on time', () => 
   close(delivered + lost, plan.demand, 0.06);
   assert.ok(onTime / (delivered + lost) > 0.9);
   for (const day of run.history) assert.ok(day.stock >= -1e-6 && day.waiting >= -1e-6);
+  // the sites hold about as much as the plan expects
+  close(SIMULATE.result(run).stock, plan.stock, 0.08);
 });
 
 test('the same seed gives the same year', () => {

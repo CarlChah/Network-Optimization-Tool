@@ -51,6 +51,8 @@ const SIMULATE = (() => {
       }
 
     /* sites: stock, orders on the way, and how much they can ship in a day */
+    // a product stands for many articles, each reordered every few weeks: a different part of them each week
+    const cycle = 7 * goals.reorder;
     const z = M.normalQuantile(Math.max(0.5, goals.service / 100));
     const sites = {};
     for (const id of plan.open) {
@@ -71,9 +73,23 @@ const SIMULATE = (() => {
               l => ((goals.variability / 100) * l.qty) ** 2,
             ),
           ) / M.WEEKS;
-        const safety = z * spread * Math.sqrt((7 + trip) / 7);
-        // each product is reordered on its own day of the week
-        stock[k] = { have: daily * 7 + safety, coming: 0, daily, trip, safety, turn: Math.floor(rnd.uniform() * 7) };
+        const articles = M.articlesIn(P[k], goals);
+        const safety = z * spread * Math.sqrt((articles * (cycle + trip)) / 7);
+        // what is there on a good day, right after a delivery
+        const full = daily * ((cycle + 7) / 2) + safety;
+        stock[k] = {
+          have: full,
+          full,
+          coming: 0,
+          fresh: 0, // came in since the site last shipped
+          daily,
+          trip,
+          safety,
+          // how far the stock of one article is from the average one, for all of them together: some were just
+          // delivered, some are nearly gone, and some sell faster than expected
+          apart: Math.sqrt((cycle * daily) ** 2 / 12 + (articles * spread ** 2 * (cycle / 2 + trip)) / 7),
+          turn: Math.floor(rnd.uniform() * 7), // the day of the week on which the site orders it
+        };
       }
       sites[id] = {
         id,
@@ -146,6 +162,7 @@ const SIMULATE = (() => {
           const s = sites[t.to];
           if (s) {
             s.stock[t.product].have += t.qty;
+            s.stock[t.product].fresh += t.qty;
             s.stock[t.product].coming = Math.max(0, s.stock[t.product].coming - t.qty);
           }
         } else {
@@ -174,6 +191,7 @@ const SIMULATE = (() => {
               to: c.id,
               product: k,
               qty: qty * l.share,
+              missing: 0, // of that, what was not in stock
               asked: run.day,
               days: l.days,
               freight: l.freight,
@@ -191,9 +209,16 @@ const SIMULATE = (() => {
         let work = s.down ? 0 : s.capacity * 1.5;
         const full = work;
         const still = [];
+        const share = Object.fromEntries(products.map(k => [k, inStock(s.stock[k])]));
         for (const o of s.waiting) {
           const st = s.stock[o.product];
-          const can = Math.min(o.qty, st.have, work / places(o.product));
+          // picked today: the articles that are there. The others wait for the next delivery, which brings them.
+          const picked = Math.min(o.qty - o.missing, work / places(o.product));
+          const found = Math.min(picked * share[o.product], st.have);
+          const late = Math.min(o.missing, st.fresh, st.have - found, work / places(o.product) - found);
+          const can = found + late;
+          o.missing += picked - can;
+          st.fresh -= late;
           if (can > 1e-6) {
             st.have -= can;
             work -= can * places(o.product);
@@ -207,12 +232,13 @@ const SIMULATE = (() => {
           else rescue(o, s, flow);
         }
         s.waiting = still;
+        if (!s.down) for (const k of products) s.stock[k].fresh = 0;
         s.used = full ? (full - work) / s.capacity : 0;
         s.owed = sum(still, o => o.qty);
         if (s.owed > 1) s.stockouts++;
       }
 
-      /* once a week they reorder: up to the demand of the trip plus a week, plus safety stock */
+      /* once a week they reorder the articles whose turn it is: enough for the trip and until their next turn */
       const made = {};
       for (const s of Object.values(sites)) {
         if (s.down) continue;
@@ -234,7 +260,7 @@ const SIMULATE = (() => {
             s.waiting.filter(o => o.product === k),
             o => o.qty,
           );
-          const want = season * (st.trip + 7) + st.safety - st.have - st.coming + owed;
+          const want = season * (st.trip + (cycle + 7) / 2) + st.safety - st.have - st.coming + owed;
           if (want <= 0) continue;
           let open = want;
           const lanes = (buys[key(s.id, k)] || []).slice();
@@ -276,6 +302,9 @@ const SIMULATE = (() => {
       });
       return run.day < DAYS;
     }
+
+    // the share of the articles that a site has in stock
+    const inStock = st => (st.have > 0 ? M.within(st.have / Math.max(1e-9, st.apart)) : 0);
 
     function send(o, kind) {
       const days = travel(o.days + (kind === 'direct' ? 0 : storm(o.from, o.to)));

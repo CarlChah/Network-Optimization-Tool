@@ -57,7 +57,7 @@ It is one mixed-integer program that picks the sites, their size, how each one i
 
 - **Costs:** running, opening and closing sites, handling, freight in and out, stock at the sites and in transit, duties and border fees, purchase price differences, source contracts, lost sales.
 - **Freight as it is charged:** trucks and rail per vehicle, part loads and express per unit with a minimum charge, parcels by distance zone. Small orders pay for the empty part of the truck, so delivery frequency matters. Agreed rates replace the formula on their lanes.
-- **Stock that depends on the network:** more sites need more safety stock, longer supply lines need more too.
+- **Stock that depends on the network:** a product stands for many articles, each reordered every few weeks with a safety stock of its own at every site. So a wide range, more sites and longer supply lines all tie up more money. The samples come out at 30 to 36 days of stock; the [median company reports 40](https://www.apqc.org/what-we-do/benchmarking/open-standards-benchmarking/measures/field-finished-goods-inventory-days).
 - **Rules:** capacity with room to spare, number of sites, largest share through one site, one site per customer, least volume per site, contract minimums, products per site, delivery promises, closed lanes, direct shipping from the source.
 - **Three ways to run a site:** your own building, the same building automated (more investment, less labor per unit), or a contract warehouse (a small yearly fee, a price per unit, nothing to build). The plan can mix them, and shows from what volume each one pays.
 - **Scope:** redesign everything, only add sites, or only consolidate the ones you have.
@@ -69,8 +69,9 @@ It is one mixed-integer program that picks the sites, their size, how each one i
 ## How far to trust it
 
 - The solver is written from scratch in JavaScript: a sparse revised simplex, with branch and bound and local search on top. It proves its plan is within 0.01% of the best possible (0.05% when every customer must have a single site), or shows the gap that is left. A network with 100 customers and 20 possible sites takes a second or two.
-- One test compares the chosen sites with every possible combination. Random networks were also solved with [HiGHS](https://highs.dev), an established open-source solver: every plan this tool calls proven came out the same there, within that tolerance.
-- The live run is a separate day-by-day simulation with random orders and delays, so it checks the plan instead of repeating it. On the sample networks 90 to 96% of units arrive on time, with stock within 8% of what the plan expects.
+- Safety stock does not grow in a straight line, so that proof holds for a close straight-line stand-in. The plan then defends itself at the true cost: one site less, one more, and each site against its nearest alternatives. In 240 random networks this found the cheapest of every possible combination of sites each time, and one of the tests repeats that check.
+- Random networks were also solved with [HiGHS](https://highs.dev), an established open-source solver: every plan this tool calls proven came out the same there, within that tolerance.
+- The live run is a separate day-by-day simulation with random orders and delays, so it checks the plan instead of repeating it. On the sample networks 90 to 96% of units arrive on time, with stock within 4% of what the plan expects.
 - Distances are straight lines times 1.2, not road routes.
 - The sample networks are made up. Truck costs start from the American Transportation Research Institute's cost per mile, and emissions from the US EPA's SmartWay factors. All of it can be edited.
 - It suits networks of up to roughly 100 customers and 20 candidate sites.

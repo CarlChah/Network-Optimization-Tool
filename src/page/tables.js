@@ -20,6 +20,7 @@ APP.tables = (() => {
       ['value', 'Value ($)'],
       ['capacity_use', 'Space per unit'],
       ['cost_factor', 'Part-load price factor'],
+      ['articles', 'Articles in it (0 = as in Setup)'],
     ],
     modes: [
       ['id', 'Mode', 'name'],

@@ -17,7 +17,6 @@ const MODEL = (() => {
   const key = (...parts) => parts.join('|');
   const sum = (list, f = x => x) => list.reduce((total, x) => total + f(x), 0);
   const WEEKS = 52;
-  const REVIEW_DAYS = 7; // sites reorder once a week
   const MISSED_TARGET = 4 / 15; // steering cost per unit short of the delivery target, as a share of a lost sale
   const AUTO_ROOM = 1.25; // automated storage fits a quarter more into the same building
   const STOP_DAYS = 0.05; // what every stop on a round adds before the next one is reached: a bit over an hour
@@ -56,6 +55,8 @@ const MODEL = (() => {
     service: 95, // share of weeks the safety stock covers, % (0 = leave stock at the sites out)
     variability: 30, // how much one customer's weekly demand swings, % of its average
     holding: 25, // yearly cost of holding stock, % of its value
+    articles: 40, // different articles in one product of the data, each with a stock of its own
+    reorder: 4, // weeks between two orders of the same article
     road: 1.2, // road distance per straight-line distance
     lostSale: 1500, // $ per unit not delivered
     years: 5, // years to spread opening and closing costs over
@@ -65,6 +66,9 @@ const MODEL = (() => {
   };
   // share of an average month, a consumer-goods year with a November peak
   const SEASON = [0.86, 0.85, 0.93, 0.95, 0.98, 0.98, 0.96, 1.0, 1.05, 1.12, 1.24, 1.08];
+
+  // how many different articles one product of the data stands for
+  const articlesIn = (product, goals) => Math.max(1, +product.articles || goals.articles);
 
   // straight-line distance in km
   const straight = (a, b) => {
@@ -104,6 +108,14 @@ const MODEL = (() => {
     const by = {};
     for (const d of net.demand) by[at[d.customer]] = (by[at[d.customer]] || 0) + (+d.qty || 0);
     return Object.keys(by).reduce((a, b) => (by[b] > (by[a] || 0) ? b : a), '');
+  }
+
+  // the share of cases that fall within x standard deviations of the average
+  function within(x) {
+    const u = x / Math.SQRT2;
+    const t = 1 / (1 + 0.3275911 * u);
+    const p = ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t;
+    return 1 - p * Math.exp(-u * u);
   }
 
   /* ---------------- events ---------------- */
@@ -294,8 +306,8 @@ const MODEL = (() => {
         ? { sites: Object.fromEntries(fixed.map(id => [id, null])) }
         : fixed;
     const S = Object.fromEntries((net.sources || []).map(s => [s.id, s]));
-    const sources = ids('S')
-      .filter(i => mode[i] !== 'closed')
+    const offered = ids('S').filter(i => mode[i] !== 'closed'); // also the ones a fixed plan leaves aside
+    const sources = offered
       .map(id => ({
         id,
         state:
@@ -315,7 +327,7 @@ const MODEL = (() => {
     const cost = {};
     const cheapest = {};
     for (const s of net.supply)
-      if (N[s.supplier] && P[s.product] && buys.has(s.supplier)) {
+      if (N[s.supplier] && P[s.product] && mode[s.supplier] !== 'closed') {
         const at = key(s.supplier, s.product);
         // sources can run up to 25% above their average month
         supply[at] = (supply[at] || 0) + (+s.qty || 0) * C.output(s.supplier) * period * (month ? 1.25 : 1);
@@ -443,16 +455,23 @@ const MODEL = (() => {
     const outbound = [];
     const running = sites.filter(s => s.state !== 'closed');
     const allowed = (s, k) => !s.only.length || s.only.includes(k);
-    for (const s of running)
-      for (const { id: i } of sources) {
+    const trip = {}; // days on the road to each site, on average over everyone who could supply it
+    for (const s of running) {
+      let weight = 0;
+      let days = 0;
+      for (const i of offered) {
         if (blocked.has(key(i, s.id))) continue;
         const list = ways(i, s.id, 0); // sites are filled with full trucks
         for (const k of products) {
           if (!(supply[key(i, k)] > 0) || !allowed(s, k)) continue;
           const w = pick(list, x => x.freight(k) + (value(k) * holding * x.days) / 365 + x.co2(k) * carbon);
-          inbound.push(lane(i, s.id, k, w, { kind: 'in', ...buying(i, k, w) }));
+          if (buys.has(i)) inbound.push(lane(i, s.id, k, w, { kind: 'in', ...buying(i, k, w) }));
+          weight += supply[key(i, k)];
+          days += w.days * supply[key(i, k)];
         }
       }
+      trip[s.id] = weight ? days / weight : 0;
+    }
     // the best way to bring a customer its orders and nobody else's, per unit place
     const single = {};
     const alone = (from, to) => (single[key(from, to)] ??= onItsOwn(from, to));
@@ -516,26 +535,22 @@ const MODEL = (() => {
           );
     }
 
-    /* stock: a week's cycle stock is the same everywhere, safety stock grows with the spread of demand at each site */
+    // Stock. Every article is reordered every few weeks, so half of what one order brings lies around on average. On top
+    // of that comes safety stock, which grows with the spread of demand at each site. Demand that is split over many
+    // articles needs more of it: with n articles that go their own ways, the square root of n times as much.
     const weeks = WEEKS * period;
     const z = goals.service > 0 ? normalQuantile(goals.service / 100) : 0;
     const spread = goals.variability / 100;
+    const articles = k => articlesIn(P[k], goals);
     const stock = {
       on: goals.service > 0,
       hold: k => value(k) * holding * period,
-      cycle: 1 / weeks / 2,
+      cycle: goals.reorder / weeks / 2,
       // variance that one unit of yearly flow to this customer brings to the site that serves it
-      variance: (j, k) => (spread * spread * demand[key(j, k)]) / (weeks * weeks),
-      total: k => sum(customers, j => (spread * (demand[key(j, k)] || 0)) ** 2) / (weeks * weeks),
-      // safety stock per unit of standard deviation: covers the reorder week plus the trip
-      cover: Object.fromEntries(
-        running.map(s => {
-          const lanes = inbound.filter(a => a.to === s.id);
-          const weight = sum(lanes, a => supply[key(a.from, a.product)]);
-          const trip = weight ? sum(lanes, a => a.days * supply[key(a.from, a.product)]) / weight : 0;
-          return [s.id, z * Math.sqrt((REVIEW_DAYS + trip) / 7)];
-        }),
-      ),
+      variance: (j, k) => (articles(k) * spread * spread * demand[key(j, k)]) / (weeks * weeks),
+      total: k => (articles(k) * sum(customers, j => (spread * (demand[key(j, k)] || 0)) ** 2)) / (weeks * weeks),
+      // safety stock per unit of standard deviation: covers the time between two orders plus the trip
+      cover: Object.fromEntries(running.map(s => [s.id, z * Math.sqrt(goals.reorder + trip[s.id] / 7)])),
     };
     return {
       goals,
@@ -582,21 +597,21 @@ const MODEL = (() => {
     };
 
     const slope = {};
+    const base = {};
     for (const s of sites) {
-      let base = 0;
+      base[s.id] = 0;
       for (const k of products) {
         const at = key(s.id, k);
         const scale = stock.on && s.state !== 'closed' ? stock.hold(k) * stock.cover[s.id] : 0;
         const v = Math.max(guess[at] || 0, 1e-9);
         slope[at] = scale / (2 * Math.sqrt(v));
-        base += (scale * Math.sqrt(v)) / 2;
+        base[s.id] += (scale * Math.sqrt(v)) / 2;
       }
-      s.base = base;
       s.y = P.addVar({
         int: true,
         lb: s.state === 'open' ? 1 : 0,
         ub: s.state === 'closed' ? 0 : 1,
-        obj: base + (s.sizes.length === 1 ? s.sizes[0].fixed + s.sizes[0].change : 0),
+        obj: base[s.id] + (s.sizes.length === 1 ? s.sizes[0].fixed + s.sizes[0].change : 0),
         name: `run[${s.id}]`,
       });
       P.prio[s.y] = 2;
@@ -623,9 +638,10 @@ const MODEL = (() => {
       });
     for (const a of outbound) {
       const viaSite = a.kind === 'out';
-      a.slope = viaSite ? slope[key(a.from, a.product)] * stock.variance(a.to, a.product) : 0;
       const atSite = viaSite
-        ? (bySite[a.from].handling ?? 0) + (stock.on ? stock.hold(a.product) * stock.cycle : 0) + a.slope
+        ? (bySite[a.from].handling ?? 0) +
+          (stock.on ? stock.hold(a.product) * stock.cycle : 0) +
+          slope[key(a.from, a.product)] * stock.variance(a.to, a.product)
         : 0;
       a.x = P.addVar({
         obj: a.freight + a.transit + a.duty + a.premium + a.co2 * D.carbon + goals.dayValue * a.days + atSite,
@@ -800,7 +816,7 @@ const MODEL = (() => {
       }
       return rows;
     };
-    return { P, unmet, total, choices: Object.values(choice), cuts: free ? cuts : null };
+    return { P, unmet, total, tangent: { base, slope }, choices: Object.values(choice), cuts: free ? cuts : null };
   }
 
   // a first idea of where demand will be served: evenly from as many sites as the volume needs
@@ -812,6 +828,16 @@ const MODEL = (() => {
     const count = D.fixed ? open.length : Math.max(1, forced, Math.min(open.length, Math.ceil((load / typical) * 1.2)));
     const guess = {};
     for (const s of open) for (const k of D.products) guess[key(s.id, k)] = D.stock.total(k) / Math.max(1, count);
+    return guess;
+  }
+
+  // a better one: the demand each site served in the last plan. What a site did not serve is judged as if it were one more
+  // of the same kind, or it could never come back.
+  function nextGuess(D, plan) {
+    const guess = {};
+    for (const id of D.running)
+      for (const k of D.products)
+        guess[key(id, k)] = plan.variance[key(id, k)] || D.stock.total(k) / (plan.open.length + 1);
     return guess;
   }
 
@@ -835,7 +861,8 @@ const MODEL = (() => {
     let best = null;
     let relaxed = null; // a plan that still splits customers: a good place to start looking for one that does not
     let nodes = 0;
-    const rounds = opt.rounds ?? (D.fixed || !D.stock.on ? 1 : 3);
+    let last = null; // the model solved last, to try other sites on
+    const rounds = opt.rounds ?? (D.stock.on ? 3 : 1);
     for (let round = 0; round < rounds;) {
       if (best && left() < 200) break;
       const model = build(D, guess, single);
@@ -863,13 +890,87 @@ const MODEL = (() => {
       round++;
       const change = best ? Math.abs(best.steered - plan.steered) / Math.max(1, Math.abs(plan.steered)) : 1;
       if (!best || plan.steered < best.steered) best = plan;
+      if (D.stock.on && !single.size && R.root) last = { model, root: R.root };
       if (change < 1e-5) break;
-      guess = plan.variance;
+      guess = nextGuess(D, plan);
     }
+    if (last && best.lanes) best = challenge(D, last, best, run, left, rounds > 1);
     delete best.variance;
     best.nodes = nodes;
     best.notes = explain(D, best);
     best.time = Date.now() - started;
+    return best;
+  }
+
+  // The tangents that stand in for safety stock can hide a slightly better set of sites. So the plan has to defend itself:
+  // one site less, one more, and every site against its nearest alternatives, each at the true cost of its stock.
+  function challenge(D, { model, root }, best, run, left, swap) {
+    const free = D.sites.filter(s => s.state === 'auto');
+    const tried = new Set();
+    const name = open => [...open].sort().join('|');
+    // the plan with just these sites, starting from the solved relaxation of a similar one
+    const only = (m, open, near, above) => {
+      const { P } = m;
+      const [lb, ub] = [P.lb.slice(), P.ub.slice()];
+      for (const s of free) P.lb[s.y] = P.ub[s.y] = open.has(s.id) ? 1 : 0;
+      const R = run(m, { near, above, timeLimit: 250, gap: 1e-4 });
+      Object.assign(P, { lb, ub });
+      return R.x ? Object.defineProperty(report(D, m, R), 'root', { value: R.root }) : null;
+    };
+    // the same sites, solved again: once as if all of them served an equal share, then from their own last answer until
+    // that changes nothing
+    const settle = (plan, from = 0) => {
+      const open = new Set(plan.open);
+      let near = plan.root || root;
+      for (let i = from; i < 5; i++) {
+        const guess = nextGuess(D, i ? plan : { open: plan.open.slice(1), variance: {} });
+        const again = only(build(D, guess, new Set()), open, near);
+        if (again) near = again.root;
+        if (again && again.steered < plan.steered * (1 - 1e-6)) plan = again;
+        else if (i) break;
+      }
+      return plan;
+    };
+    const attempt = open => {
+      if (tried.has(name(open)) || left() < 200) return null;
+      tried.add(name(open));
+      // close enough to the best one, it deserves tangents of its own
+      const plan = only(model, open, home, best.steered * 1.02);
+      return plan && plan.steered < best.steered * 1.015 ? settle(plan, 1) : plan;
+    };
+    const far = (a, b) => straight(D.N[a], D.N[b]);
+    const spare = () => free.filter(s => !best.sites[s.id].open).map(s => s.id);
+    let home = root;
+    const take = plan => {
+      home = plan.root || home;
+      best = { ...plan, status: best.status, gap: best.gap };
+    };
+    tried.add(name(best.open));
+    take(settle(best));
+    for (let better = swap; better;) {
+      better = false;
+      const mine = free.filter(s => best.sites[s.id].open).map(s => s.id);
+      const moves = [
+        ...mine.map(out => [out, null]),
+        ...spare().map(more => [null, more]),
+        ...mine.flatMap(out =>
+          spare()
+            .sort((a, b) => far(out, a) - far(out, b))
+            .slice(0, 3)
+            .map(more => [out, more]),
+        ),
+      ];
+      for (const [out, more] of moves) {
+        const open = new Set(best.open);
+        if (out) open.delete(out);
+        if (more) open.add(more);
+        const plan = attempt(open);
+        if (!plan || plan.steered >= best.steered * (1 - 1e-6)) continue;
+        take(plan);
+        better = true;
+        break;
+      }
+    }
     return best;
   }
 
@@ -932,7 +1033,7 @@ const MODEL = (() => {
   }
 
   /* ---------------- solution -> plan ---------------- */
-  function report(D, { P, unmet, total }, R) {
+  function report(D, { P, unmet, total, tangent }, R) {
     const { goals, sites, products, demand, use, stock } = D;
     const x = R.x;
     const tiny = Math.max(1e-6, total * 1e-9);
@@ -962,7 +1063,7 @@ const MODEL = (() => {
 
     let safety = 0;
     let stockCost = 0;
-    let tangent = 0; // what the linear program thought the safety stock would cost
+    let linear = 0; // what the linear program thought the safety stock would cost
     for (const s of sites) {
       const mine = out.filter(a => a.from === s.id);
       const open = x[s.y] > 0.5;
@@ -977,11 +1078,12 @@ const MODEL = (() => {
           const cycle = sum(flow, a => a.qty) * stock.cycle;
           plan.variance[key(s.id, k)] = v;
           safety += kept * stock.hold(k);
+          linear += v * tangent.slope[key(s.id, k)];
           at.units += kept + cycle;
           at.cost += (kept + cycle) * stock.hold(k);
         }
       stockCost += at.cost;
-      if (open) tangent += s.base;
+      if (open) linear += tangent.base[s.id];
       plan.sites[s.id] = {
         open,
         existing: s.existing,
@@ -1074,7 +1176,7 @@ const MODEL = (() => {
     plan.stock = sum(Object.values(plan.sites), s => s.stock);
     plan.topShare = Math.max(0, ...running.map(s => plan.sites[s.id].units / got));
     // the value being minimized, with the true safety stock in place of its tangent
-    plan.steered = R.obj - tangent - sum(out, a => a.qty * a.slope) + safety;
+    plan.steered = R.obj - linear + safety;
     return plan;
   }
 
@@ -1312,6 +1414,8 @@ const MODEL = (() => {
     sizesOf,
     stateOf,
     normalQuantile,
+    within,
+    articlesIn,
     homeOf,
     zonesOf,
     zonePrice,

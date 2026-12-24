@@ -1,6 +1,9 @@
 // Mixed-integer linear solver for the browser (no dependencies).
 // Branch and bound over the linear programs of simplex.js: depth-first until a first solution, then best bound, with a
 // time limit and the optimality gap reported.
+//   opt.root is the solved relaxation of a problem that differs only in its bounds; every result carries its own.
+//   opt.near is the same for a problem with the same rows but other bounds and costs: a head start, not an answer.
+//   opt.above, with opt.near: give up once the cost is sure to end above this.
 //   opt.start may hold a solution that is already known: the search only looks for better ones.
 //   opt.rootCuts(x) may return extra valid rows, added at the root only when they are violated.
 const NET_MILP = (() => {
@@ -77,9 +80,18 @@ const NET_MILP = (() => {
       for (let j = 0; j < P.n; j++) v += P.c[j] * x[j];
       return v;
     };
-    // opt.root: the solved relaxation of a problem that differs only in its bounds
-    const root = opt.root || new LP(P, cost);
-    const st = opt.root ? 'optimal' : root.reopt(maxIt, deadline);
+    let root = opt.root;
+    let st = 'optimal';
+    if (opt.near) {
+      root = opt.near.clone().change(P, cost);
+      const tried = root.reopt(600, deadline, opt.above ? sgn * (opt.above - P.objConst) * cs : INF);
+      if (tried === 'above') return { status: 'above', time: Date.now() - t0, nodes: 0 };
+      if (tried !== 'optimal') root = null; // it was not that near
+    }
+    if (!root) {
+      root = new LP(P, cost);
+      st = root.reopt(maxIt, deadline);
+    }
     const out = (status, extra = {}) => ({
       status,
       time: Date.now() - t0,
@@ -97,7 +109,7 @@ const NET_MILP = (() => {
     const intVars = [];
     for (let j = 0; j < P.n; j++) if (P.int[j]) intVars.push(j);
     // rows the caller holds back because there are many: add the ones the relaxed solution breaks, and repeat
-    if (opt.rootCuts && !opt.root)
+    if (opt.rootCuts && !opt.root && !opt.near)
       for (let round = 0; round < 30; round++) {
         const rows = opt.rootCuts(root.x);
         if (!rows.length) break;
@@ -349,6 +361,7 @@ const NET_MILP = (() => {
       bound,
       gap,
       rootBound: (sgn * rootObj) / cs + P.objConst,
+      root,
     });
   }
 
