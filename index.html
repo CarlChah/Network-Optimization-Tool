@@ -5894,6 +5894,14 @@ const DECISION = (() => {
     };
     const over = p => p.over || 0;
     const weight = p => M.weight(p, goals);
+    // how many sites too many or too few a set has for the goals; sites that must run or may not are no fault of it
+    const state = net.facilities.map(f => M.stateOf(scenario, f));
+    const most = goals.maxSites ? Math.max(goals.maxSites, state.filter(s => s === 'open').length) : Infinity;
+    const least = goals.minSites ? Math.min(goals.minSites, state.filter(s => s !== 'closed').length) : 0;
+    const outside = sites => {
+      const n = Object.keys(sites).length;
+      return Math.max(0, n - most, least - n);
+    };
     // rules for the new network that a plan does not keep, such as the most one site may carry
     const breaks = p => {
       const at = Object.fromEntries(net.nodes.map(n => [n.id, n.country || '']));
@@ -5901,8 +5909,8 @@ const DECISION = (() => {
       const bought = {};
       for (const l of p.lanes) if (l.kind !== 'out') bought[at[l.from]] = (bought[at[l.from]] || 0) + l.qty;
       const abroad = Object.keys(bought).filter(c => c && c !== home);
-      const most = Math.max(0, ...abroad.map(c => bought[c]));
-      return 100 * p.topShare > goals.maxShare + 0.5 || 100 * most > (goals.maxCountry + 0.5) * p.served;
+      const top = Math.max(0, ...abroad.map(c => bought[c]));
+      return 100 * p.topShare > goals.maxShare + 0.5 || 100 * top > (goals.maxCountry + 0.5) * p.served;
     };
     const priced = (sites, year, change) => (same(sites, now) ? today(year, change) : price(sites, year, change));
 
@@ -5968,6 +5976,7 @@ const DECISION = (() => {
       today,
       over,
       weight,
+      outside,
       breaks,
       step,
       during,
@@ -5980,7 +5989,7 @@ const DECISION = (() => {
   // every mix of them is priced in every year, and the cheapest path through the years is found by dynamic programming.
   // A move that is made is not taken back later.
   function roadmap(scenario, options = {}, each, H = horizon(scenario, options)) {
-    const { o, net, sizes, now, rise, worth, at, price, priced, today, over, step, during } = H;
+    const { o, net, sizes, now, rise, worth, at, price, priced, today, over, outside, step, during } = H;
     const first = M.solve(at(1), quick);
     H.useRounds(first);
     const last = M.solve(at(o.years), quick);
@@ -6051,18 +6060,24 @@ const DECISION = (() => {
     const building = !Object.keys(now).length; // nothing runs today, so the first year may open as many as it takes
     const ones = mask => mask.toString(2).replace(/0/g, '').length;
     const runs = Array.from({ length: o.years }, () => new Map());
+    const roomy = (sites, year) => room(sites) >= load * (1 + o.growth / 100) ** (year - 1) * 0.9;
+    // where the goals allow too few sites for the demand, those mixes are priced all the same
+    const tight = !sets.some(s => !outside(s.sites) && roomy(s.sites, o.years));
     let done = 0;
     for (let year = 1; year <= o.years; year++)
       for (const s of sets) {
         if (!building && ones(s.mask) > o.pace * year) continue; // more moves than there was time for
         // far too small to carry the demand: not worth pricing unless there is nothing better
-        const enough = room(s.sites) >= load * (1 + o.growth / 100) ** (year - 1) * 0.9;
+        const enough = roomy(s.sites, year) || (tight && outside(s.sites) <= outside(now));
         if (enough || s.mask === 0 || s.mask === sets[sets.length - 1].mask)
           runs[year - 1].set(s.mask, priced(s.sites, year));
         if (each && ++done % 20 === 0) each(done, sets.length * o.years);
       }
 
     const mix = new Map(sets.map(s => [s.mask, s.sites]));
+    // a limit on the number of sites is met as early as the pace allows: a year outside it outweighs any saving
+    const never = 10 * (runs[o.years - 1].get(0) || last).cost;
+    const fault = new Map(sets.map(s => [s.mask, never * outside(s.sites)]));
     let paths = new Map([[-1, { cost: 0, steps: [] }]]);
     for (let year = 1; year <= o.years; year++) {
       const next = new Map();
@@ -6079,7 +6094,7 @@ const DECISION = (() => {
           if (s.moves.length > o.pace && !(building && year === 1)) continue;
           const was = !s.moves.length ? p : from === -1 ? (building ? null : today(year)) : runs[year - 1].get(from);
           const y = during(year, s, was, p);
-          const cost = path.cost + worth(year) * (y.weight + s.cost * rise(year));
+          const cost = path.cost + worth(year) * (y.weight + s.cost * rise(year)) + fault.get(mask);
           if (!best || cost < best.cost)
             best = {
               cost,
@@ -6154,7 +6169,7 @@ const DECISION = (() => {
   // all at once, and the same sites in rented space. Each one is played month by month against changing nothing.
   function decide(scenario, plan, options = {}, each = () => {}) {
     const H = horizon(scenario, options);
-    const { o, F, now, worth, rise, today, priced, over, weight, breaks, step, during } = H;
+    const { o, F, now, worth, rise, today, priced, over, weight, outside, breaks, step, during } = H;
     if (!Object.keys(now).length || !today(1).lanes) return null;
     const path = roadmap(scenario, options, (n, of) => each({ n: 0.7 * n, of }), H);
     if (!path) return null;
@@ -6219,7 +6234,7 @@ const DECISION = (() => {
           fast: end.fast,
           co2: end.co2,
         },
-        allowed: r.moves <= o.pace && id !== 'rent' && !breaks(end),
+        allowed: r.moves <= o.pace && id !== 'rent' && !outside(r.sites) && !breaks(end),
         largest: end.topShare,
       });
     };
@@ -6248,7 +6263,7 @@ const DECISION = (() => {
         step(now, sites).cost;
       const rate = list =>
         list
-          .filter(sites => Object.keys(sites).length)
+          .filter(sites => Object.keys(sites).length && outside(sites) <= outside(now))
           .map(sites => ({ sites, gain: gain(sites) }))
           .sort((a, b) => b.gain - a.gain);
       const opened = rate(opens.map(id => ({ ...now, [id]: target[id] || listed(id) })));

@@ -108,3 +108,18 @@ test('a goal that costs money is worth its price: the plan that meets it is reco
   assert.ok(best(r).value < 0); // dearer than changing nothing
   assert.ok(best(r).end.fast >= 0.895 && stay.end.fast < 0.6);
 });
+
+test('a limit on the number of sites holds for the steps and for what is recommended', () => {
+  const count = sites => Object.keys(sites).length;
+  // three sites run today: no fourth may come, even though the demand asks for one
+  const most = decide({}, { goals: { maxSites: 3 } });
+  for (const x of most.rows) if (x.id !== 'rent') assert.ok(count(x.sites) <= 3, `${x.name} ends with too many sites`);
+  // fewer than today: the steps get there as soon as the pace allows
+  const fewer = DECISION.roadmap(sample({ goals: { maxSites: 1 } }), { years: 4, growth: 0, pace: 1 });
+  assert.deepEqual(
+    fewer.steps.map(s => count(s.sites)),
+    [2, 1, 1, 1],
+  );
+  const more = decide({ growth: 0 }, { goals: { minSites: 5 } });
+  assert.equal(count(best(more).sites), 5);
+});
