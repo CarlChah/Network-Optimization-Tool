@@ -118,7 +118,8 @@ APP.decision = (() => {
     ].filter(Boolean);
     return parts.join(' and ');
   }
-  const waiting = r => (r.late ? (best(r).value - r.late.value) / 12 : 0);
+  // only a change that pays loses something by coming later
+  const waiting = r => (r.late && best(r).value > 0 ? (best(r).value - r.late.value) / 12 : 0);
   function nothing(r) {
     const [first, last] = [r.stay[0], r.stay[r.stay.length - 1]];
     const full = r.stay.find(y => y.over > 0.002);
