@@ -20,6 +20,7 @@ New to it? Press **Show me around**. Nine short stops let you try each part on a
 | How many sites do we need? | The cost of running one more or one fewer |
 | Why this site, why not that one? | Click a site: what it saves and adds, and what would have to change for the answer to turn |
 | Where should new sites go? | The best spots anywhere on the map, tested against your own candidates |
+| Is it worth doing, and what does waiting cost? | Changing nothing, one move, a step-by-step plan, all at once and renting, next to each other: investment, payback by month, value over the coming years, what is left of it if the assumptions are wrong, and the most each new site may cost |
 | When should we make each move? | A yearly plan with demand growth, inflation, investment and a limit on moves per year |
 | What do speed and carbon cost? | The price of each step towards faster or greener delivery |
 | Own, automate or rent? | How to run each site, and from what volume each way pays |
@@ -74,6 +75,7 @@ It is one mixed-integer program that picks the sites, their size, how each one i
 - Safety stock does not grow in a straight line, so that proof holds for a close straight-line stand-in. The plan then defends itself at the true cost: one site less, one more, and each site against its nearest alternatives. In 240 random networks this found the cheapest of every possible combination of sites each time, and one of the tests repeats that check.
 - Random networks were also solved with [HiGHS](https://highs.dev), an established open-source solver: every plan this tool calls proven came out the same there, within that tolerance.
 - The live run is a separate day-by-day simulation with random orders and delays, so it checks the plan instead of repeating it. On the sample networks 90 to 96% of units arrive on time, with stock within 4% of what the plan expects.
+- Over several years, a site that is full rents space next door at 50% more per unit, and a new site takes six months to work. Both are planning assumptions, not measured values, and can be changed in Setup.
 - Distances are straight lines times 1.2, not road routes.
 - The sample networks are made up. Truck costs start from the American Transportation Research Institute's cost per mile, and emissions from the US EPA's SmartWay factors. All of it can be edited.
 - It suits networks of up to roughly 100 customers and 20 candidate sites.
@@ -93,7 +95,8 @@ npm test         # Node 20 or newer, no packages to install
 | `src/simplex.js` | Linear programs: a sparse revised simplex |
 | `src/solver.js` | Whole-number decisions on top of that: branch and bound with local search |
 | `src/rounds.js` | Delivery rounds: which customers share a truck, in which order |
-| `src/analysis.js` | New locations, random futures, knock-outs, sensitivity, trade-offs, the yearly plan, cost to serve |
+| `src/analysis.js` | New locations, random futures, knock-outs, sensitivity, trade-offs, cost to serve |
+| `src/decision.js` | The coming years: when to make each move, what the options are worth and what waiting costs |
 | `src/simulate.js` | The day-by-day run |
 | `src/template.js`, `src/validate.js`, `src/xlsx.js` | Your own data: tables, checks, Excel and CSV |
 | `src/study.js` | Opening a saved study: rebuilt field by field, so a file from someone else can only bring text and numbers |

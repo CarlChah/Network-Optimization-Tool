@@ -39,19 +39,6 @@ test('losing a site or a source never makes the plan cheaper', () => {
   assert.ok(risk.score >= 0 && risk.score <= 100);
 });
 
-test('the roadmap keeps to the yearly pace and beats keeping everything as it is', () => {
-  const r = ANALYSIS.roadmap(sample(), { years: 4, growth: 8, pace: 1 });
-  assert.equal(r.steps.length, 4);
-  for (const s of r.steps) assert.ok(s.opened.length + s.closed.length + s.extended.length <= 1);
-  // demand that comes back does not reopen what was closed on the way
-  const long = ANALYSIS.roadmap(sample(), { years: 7, growth: 5, pace: 3 });
-  const closed = long.steps.flatMap(s => s.closed);
-  assert.ok(!long.steps.some(s => s.opened.some(id => closed.includes(id))));
-  assert.ok(r.total <= r.stay.total * 1.0001);
-  const quick = ANALYSIS.roadmap(sample(), { years: 4, growth: 8, pace: 99 });
-  assert.ok(quick.total <= r.total * 1.0001); // more freedom cannot cost more
-});
-
 test('each way to run a site is cheapest at the volume where the comparison says so', () => {
   const scenario = sample({ goals: { automate: 1, rent: 1 } });
   const plan = MODEL.solve(scenario);

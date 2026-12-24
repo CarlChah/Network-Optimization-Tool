@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const MODEL = require('../src/model.js');
 const ANALYSIS = require('../src/analysis.js');
+const DECISION = require('../src/decision.js');
 global.NetworkMap = require('../src/map.js');
 global.CHARTS = require('../src/charts.js');
 const PAPER = (global.PAPER = require('../src/paper.js'));
@@ -19,7 +20,7 @@ const words = page =>
 function brief(goals, more = {}) {
   const scenario = sample({ goals });
   const plan = MODEL.solve(scenario);
-  const longTerm = { ...ANALYSIS.ROADMAP, years: 3 };
+  const longTerm = { ...DECISION.LONG_TERM, years: 3 };
   const data = {
     name: 'Poznań & Co (test)',
     date: 'January 2, 2027',
@@ -33,7 +34,7 @@ function brief(goals, more = {}) {
     fastDays: 2,
     points: MODEL.curve(scenario),
     knock: ANALYSIS.knockouts(scenario, plan),
-    roadmap: ANALYSIS.roadmap(scenario, longTerm),
+    roadmap: DECISION.roadmap(scenario, longTerm),
     longTerm,
     futures: ANALYSIS.futures(scenario, [{ name: 'This plan', keep: MODEL.keep(plan) }], { count: 10 }),
     sensitivity: ANALYSIS.sensitivity(scenario, plan),

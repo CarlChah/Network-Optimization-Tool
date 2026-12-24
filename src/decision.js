@@ -1,0 +1,542 @@
+// The coming years, and the decision they ask for: when to make each move, what keeping today's network would cost, what
+// the alternatives take and give back, what waiting costs, and how wrong the assumptions may be before the answer turns.
+// Every year is priced with the one model in model.js. "each" is called with progress and partial results.
+const DECISION = (() => {
+  const M = typeof MODEL !== 'undefined' ? MODEL : require('./model.js');
+  const sum = (list, f = x => x) => list.reduce((total, x) => total + f(x), 0);
+  const quick = { rounds: 1, timeLimit: 3000 };
+  const LONG_TERM = {
+    years: 5,
+    growth: 5, // demand, % a year
+    inflation: 3, // freight, site and labor costs, % a year
+    discount: 8, // % a year
+    pace: 2, // most sites that change in one year
+    lead: 6, // months from the decision until a new or closed site takes effect
+    overlap: 2, // months that a closing site keeps running next to the one that takes over
+    overflow: 50, // what rented space next to a full site asks on top of the cost per unit in your own, %
+  };
+  const same = (a, b) => {
+    const ids = Object.keys(a);
+    return ids.length === Object.keys(b).length && ids.every(id => a[id] === b[id]);
+  };
+
+  /* ---------------- pricing the years ---------------- */
+  // Demand grows and prices rise. A set of sites is { id: size }; what it costs in one year is worked out once.
+  function horizon(scenario, options = {}) {
+    const o = { ...LONG_TERM, ...options };
+    const { net } = scenario;
+    const goals = { ...M.GOALS, ...scenario.goals };
+    const F = Object.fromEntries(net.facilities.map(f => [f.id, f]));
+    const sizes = id => M.sizesOf(net, F[id], goals);
+    const sizeOf = (id, name) => sizes(id).find(s => s.name === name) || sizes(id)[0];
+    const now = Object.fromEntries(net.facilities.filter(f => +f.existing).map(f => [f.id, sizes(f.id)[0].name]));
+    const rise = year => (1 + o.inflation / 100) ** (year - 1);
+    const worth = year => (1 + o.discount / 100) ** -(year - 1);
+    // "if" makes demand or freight a share of what is expected: { demand: 0.8 } is a fifth less in every year
+    const at = (year, { demand = 1, freight = 1 } = {}) => ({
+      ...scenario,
+      goals: {
+        ...goals,
+        demand: goals.demand * demand * (1 + o.growth / 100) ** (year - 1),
+        freight: goals.freight * freight * rise(year),
+        fixed: goals.fixed * rise(year),
+        labor: goals.labor * rise(year),
+      },
+    });
+    // opening and closing are charged when they happen, not spread over the years
+    const upright = s => ({ ...s, goals: { ...s.goals, years: 1e9, single: 0 } });
+    const known = new Map();
+    const once = (name, f) => (known.has(name) || known.set(name, f()), known.get(name));
+    const text = sites =>
+      Object.keys(sites)
+        .sort()
+        .map(id => `${id}=${sites[id]}`)
+        .join('|');
+    // Nobody turns orders away because a warehouse is full: the goods go to rented space next door, at a price. That
+    // space is a second site at the same spot, without a yearly cost of its own but dearer by the unit.
+    const NEXT = ' +';
+    const withOverflow = (s, sites) => {
+      const more = 1 + o.overflow / 100;
+      const place = Object.fromEntries(net.nodes.map(n => [n.id, n]));
+      const extra = Object.entries(sites).map(([id, name]) => {
+        const size = sizeOf(id, name);
+        const { fixed, labor } = s.goals;
+        const rent = size.capacity ? (size.fixed * fixed) / size.capacity / labor : 0;
+        return {
+          ...F[id],
+          id: id + NEXT,
+          existing: 1,
+          fixed_cost: 0,
+          open_cost: 0,
+          close_cost: 0,
+          min_load: 0,
+          capacity: size.capacity * 3,
+          handling_cost: (size.labor + size.rent + (size.way === 'contract' ? 0 : rent)) * more,
+        };
+      });
+      return {
+        ...s,
+        net: {
+          ...net,
+          nodes: [...net.nodes, ...extra.map(f => ({ ...place[f.id.slice(0, -NEXT.length)], id: f.id }))],
+          facilities: [...net.facilities, ...extra],
+          current: (net.current || []).flatMap(c => [c, { ...c, site: c.site + NEXT }]),
+        },
+      };
+    };
+    let sharing; // which customers share a truck: the rounds of the first plan stand for all years
+    const price = (sites, year, change = {}) =>
+      once([text(sites), year, change.demand, change.freight].join('/'), () => {
+        const s = upright(at(year, change));
+        const p = M.solve(s, { fixed: { sites, sharing }, rounds: 1 });
+        if (!p.lanes || p.unmet < 1) return p;
+        const all = { ...sites, ...Object.fromEntries(Object.keys(sites).map(id => [id + NEXT, null])) };
+        return together(M.solve(withOverflow(s, sites), { fixed: { sites: all, sharing }, rounds: 1 }));
+      });
+    // today's network, with today's customers where they are known
+    const today = (year, change = {}) =>
+      once(['today', year, change.demand, change.freight].join('/'), () => {
+        const s = upright(at(year, change));
+        const p = M.today(s);
+        return p.lanes && p.unmet >= 1 ? together(M.today(withOverflow(s, now))) : p;
+      });
+    // the space next door counts as part of its site; plan.over is what went through it
+    const together = p => {
+      if (!p.lanes) return p;
+      const home = id => (id.endsWith(NEXT) ? id.slice(0, -NEXT.length) : id);
+      const lanes = new Map();
+      for (const l of p.lanes) {
+        const lane = { ...l, from: home(l.from), to: home(l.to) };
+        const at = [lane.kind, lane.from, lane.to, lane.product, lane.mode].join('|');
+        if (lanes.has(at)) lanes.get(at).qty += l.qty;
+        else lanes.set(at, lane);
+      }
+      const out = { ...p, lanes: [...lanes.values()], sites: {}, open: p.open.filter(id => home(id) === id), over: 0 };
+      for (const [id, x] of Object.entries(p.sites)) if (home(id) === id) out.sites[id] = { ...x };
+      for (const [id, x] of Object.entries(p.sites)) {
+        if (home(id) === id) continue;
+        const to = out.sites[home(id)];
+        for (const k of ['units', 'load', 'stock', 'stockCost']) to[k] += x[k];
+        to.used = to.capacity ? to.load / to.capacity : 0;
+        to.customers = new Set(out.lanes.filter(l => l.from === home(id)).map(l => l.to)).size;
+        out.over += x.units;
+      }
+      out.customers = Object.fromEntries(
+        Object.entries(p.customers).map(([id, c]) => [id, { ...c, from: [...new Set(c.from.map(home))] }]),
+      );
+      return out;
+    };
+    const over = p => p.over || 0;
+    const priced = (sites, year, change) => (same(sites, now) ? today(year, change) : price(sites, year, change));
+
+    /* one-off costs of going from one set of sites to the next */
+    const openCost = (id, size) => {
+      const s = sizeOf(id, size);
+      return +F[id].existing && !s.open ? +F[id].close_cost || 0 : s.open;
+    };
+    const step = (from, to) => {
+      const out = { opened: [], extended: [], closed: [], moves: [], cost: 0 };
+      for (const [id, size] of Object.entries(to)) {
+        const is = sizeOf(id, size).way;
+        if (!(id in from)) {
+          out.opened.push(id);
+          out.moves.push([is === 'contract' ? 'rent' : 'open', id, is]);
+          out.cost += openCost(id, size);
+        } else if (from[id] !== size) {
+          const was = sizeOf(id, from[id]).way;
+          out.extended.push(id);
+          out.moves.push([is === 'automated' ? 'automate' : was === 'contract' ? 'build' : 'extend', id]);
+          out.cost += openCost(id, size);
+        }
+      }
+      for (const id of Object.keys(from))
+        if (!(id in to)) {
+          out.closed.push(id);
+          out.moves.push(['close', id]);
+          out.cost += +F[id].close_cost || 0;
+        }
+      return out;
+    };
+    // A year in which sites change: the old network does the work until the new one is ready, and what closes keeps
+    // running next to it for a while. A company that starts from nothing has no old network to lean on.
+    const during = (year, s, before, after) => {
+      const calm = !s.moves.length || !before;
+      const lead = calm ? 0 : Math.min(12, Math.max(0, o.lead));
+      const overlap = calm ? 0 : Math.min(12 - lead, Math.max(0, o.overlap));
+      const double = (overlap / 12) * sum(s.closed, id => (before.sites[id] || { fixed: 0 }).fixed);
+      const blend = f => (lead / 12) * (lead ? f(before) : 0) + (1 - lead / 12) * f(after);
+      return { lead, overlap, double, run: blend(p => p.cost) + double, unmet: blend(p => p.unmet), over: blend(over) };
+    };
+    const useRounds = plan => (sharing = plan.sharing);
+    return {
+      o,
+      net,
+      goals,
+      F,
+      sizes,
+      now,
+      rise,
+      worth,
+      at,
+      price,
+      priced,
+      today,
+      over,
+      step,
+      during,
+      useRounds,
+    };
+  }
+
+  /* ---------------- when to make each move ---------------- */
+  // Only so many sites can change in one year. The moves come from the best network now and the best one in the last year;
+  // every mix of them is priced in every year, and the cheapest path through the years is found by dynamic programming.
+  // A move that is made is not taken back later.
+  function roadmap(scenario, options = {}, each, H = horizon(scenario, options)) {
+    const { o, net, sizes, now, rise, worth, at, price, priced, today, over, step, during } = H;
+    const first = M.solve(at(1), quick);
+    H.useRounds(first);
+    const last = M.solve(at(o.years), quick);
+    if (!first.lanes || !last.lanes) return null;
+
+    /* the moves worth considering */
+    const target = { ...M.keep(first).sites, ...M.keep(last).sites };
+    const plain = id => sizes(id)[0].name;
+    const sizeOf = id => target[id] || plain(id);
+    // a site may start in one form and grow into another, such as contract space first and a building of your own later
+    const early = Object.fromEntries(
+      Object.entries(M.keep(first).sites).filter(([id, size]) => !(id in now) && size !== target[id]),
+    );
+    let moves = [
+      ...Object.keys(target)
+        .filter(id => !(id in now))
+        .map(id => ({ id, kind: 'open' })),
+      ...Object.keys(early).map(id => ({ id, kind: 'switch' })),
+      ...Object.keys(now)
+        .filter(id => id in target && sizeOf(id) !== plain(id))
+        .map(id => ({ id, kind: 'extend' })),
+      ...Object.keys(now)
+        .filter(id => !last.open.includes(id) || !first.open.includes(id))
+        .map(id => ({ id, kind: 'close' })),
+    ].filter(m => (scenario.sites || {})[m.id] !== 'open' || m.kind !== 'close');
+    // too many to price every mix: keep the ones that would be missed most in the first or the last year
+    const most = net.nodes.length > 80 ? 7 : 8;
+    if (moves.length > most) {
+      const missed = [
+        [first, 1],
+        [last, o.years],
+      ].map(([plan, year]) => {
+        const all = M.keep(plan).sites;
+        const base = price(all, year).cost;
+        return m => {
+          const without = { ...all };
+          if (m.kind === 'open') delete without[m.id];
+          else if (m.kind === 'switch') without[m.id] = early[m.id];
+          else without[m.id] = plain(m.id);
+          return same(without, all) || !Object.keys(without).length ? 0 : price(without, year).cost - base;
+        };
+      });
+      for (const m of moves) m.missed = Math.max(...missed.map(f => f(m)));
+      moves = moves.sort((a, b) => b.missed - a.missed).slice(0, most);
+      // a change of form needs the opening it follows
+      moves = moves.filter(m => m.kind !== 'switch' || moves.some(x => x.kind === 'open' && x.id === m.id));
+    }
+    const sets = [];
+    const has = (mask, kind, id) => moves.some((m, i) => (mask >> i) & 1 && m.kind === kind && m.id === id);
+    for (let mask = 0; mask < 2 ** moves.length; mask++) {
+      if (moves.some((m, i) => (mask >> i) & 1 && m.kind === 'switch' && !has(mask, 'open', m.id))) continue;
+      const sites = { ...now };
+      moves.forEach((m, i) => {
+        if (!((mask >> i) & 1)) return;
+        if (m.kind === 'close') delete sites[m.id];
+        else if (m.kind === 'open' && m.id in early && !has(mask, 'switch', m.id)) sites[m.id] = early[m.id];
+        else sites[m.id] = sizeOf(m.id);
+      });
+      if (Object.keys(sites).length) sets.push({ mask, sites });
+    }
+
+    /* what each mix costs to run in each year */
+    const room = sites =>
+      sum(Object.entries(sites), ([id, size]) => (sizes(id).find(s => s.name === size) || sizes(id)[0]).capacity);
+    const load =
+      sum(net.demand, d => (+d.qty || 0) * (+(net.products.find(p => p.id === d.product) || {}).capacity_use || 1)) *
+      H.goals.demand;
+    const building = !Object.keys(now).length; // nothing runs today, so the first year may open as many as it takes
+    const ones = mask => mask.toString(2).replace(/0/g, '').length;
+    const runs = Array.from({ length: o.years }, () => new Map());
+    let done = 0;
+    for (let year = 1; year <= o.years; year++)
+      for (const s of sets) {
+        if (!building && ones(s.mask) > o.pace * year) continue; // more moves than there was time for
+        // far too small to carry the demand: not worth pricing unless there is nothing better
+        const enough = room(s.sites) >= load * (1 + o.growth / 100) ** (year - 1) * 0.9;
+        if (enough || s.mask === 0 || s.mask === sets[sets.length - 1].mask)
+          runs[year - 1].set(s.mask, priced(s.sites, year));
+        if (each && ++done % 20 === 0) each(done, sets.length * o.years);
+      }
+
+    const mix = new Map(sets.map(s => [s.mask, s.sites]));
+    let paths = new Map([[-1, { cost: 0, steps: [] }]]);
+    for (let year = 1; year <= o.years; year++) {
+      const next = new Map();
+      // staying as you are is always possible, even where the first look found the mix too small to price
+      for (const from of paths.keys())
+        if (from !== -1 && !runs[year - 1].has(from)) runs[year - 1].set(from, priced(mix.get(from), year));
+      for (const [mask, p] of runs[year - 1]) {
+        let best = null;
+        for (const [from, path] of paths) {
+          // a move is made once and for good: nobody closes a warehouse to open it again two years later
+          if (from !== -1 && (from & mask) !== from) continue;
+          const before = from === -1 ? now : mix.get(from);
+          const s = step(before, mix.get(mask));
+          if (s.moves.length > o.pace && !(building && year === 1)) continue;
+          const was = !s.moves.length ? p : from === -1 ? (building ? null : today(year)) : runs[year - 1].get(from);
+          const y = during(year, s, was, p);
+          const cost = path.cost + worth(year) * (y.run + s.cost * rise(year));
+          if (!best || cost < best.cost)
+            best = {
+              cost,
+              steps: [
+                ...path.steps,
+                {
+                  year,
+                  ...s,
+                  cost: s.cost * rise(year),
+                  run: y.run,
+                  unmet: y.unmet,
+                  over: y.over,
+                  plan: p,
+                  sites: mix.get(mask),
+                },
+              ],
+            };
+        }
+        if (best) next.set(mask, best);
+      }
+      paths = next;
+    }
+    const best = [...paths.values()].reduce((a, b) => (!a || b.cost < a.cost ? b : a), null);
+    if (!best) return null;
+
+    /* the alternatives it is measured against */
+    const total = steps => sum(steps, s => worth(s.year) * (s.run + s.cost));
+    const years = Array.from({ length: o.years }, (_, i) => i + 1);
+    const stay = building
+      ? null
+      : years.map(year => {
+          const p = today(year);
+          return { year, cost: 0, run: p.cost, over: over(p), unmet: p.unmet, demand: p.demand };
+        });
+    const all = M.keep(last).sites;
+    const once = years.map(year => {
+      const s = step(year === 1 ? now : all, all);
+      const p = priced(all, year);
+      return { year, cost: s.cost, run: during(year, s, building ? null : today(year), p).run };
+    });
+    return {
+      options: o,
+      total: best.cost,
+      steps: best.steps.map(s => ({
+        ...s,
+        demand: s.plan.demand,
+        days: s.plan.days,
+        used:
+          sum(s.plan.open, id => s.plan.sites[id].load) /
+          Math.max(
+            1,
+            sum(s.plan.open, id => s.plan.sites[id].capacity),
+          ),
+      })),
+      stay: stay && {
+        total: total(stay),
+        years: stay.map(s => s.run),
+        over: stay.map(s => s.over / Math.max(1, s.demand)),
+        unmet:
+          sum(stay, s => s.unmet) /
+          Math.max(
+            1,
+            sum(stay, s => s.demand),
+          ),
+      },
+      once: { total: total(once), years: once.map(s => s.run + s.cost) },
+    };
+  }
+
+  /* ---------------- is it worth it, and what if we wait? ---------------- */
+  // The options next to each other: today's network, the best single project, the step-by-step plan, the plan on screen
+  // all at once, and the same sites in rented space. Each one is played month by month against changing nothing.
+  function decide(scenario, plan, options = {}, each = () => {}) {
+    const H = horizon(scenario, options);
+    const { o, F, now, worth, rise, today, priced, over, step, during } = H;
+    if (!Object.keys(now).length || !today(1).lanes) return null;
+    const path = roadmap(scenario, options, (n, of) => each({ n: 0.7 * n, of }), H);
+    if (!path) return null;
+    const years = Array.from({ length: o.years }, (_, i) => i + 1);
+    const always = sites => years.map(() => sites);
+    const listed = (id, on = H) => (on.sizes(id).find(s => s.name === 'as listed') || on.sizes(id)[0]).name;
+    const without = (sites, id) => Object.fromEntries(Object.entries(sites).filter(([k]) => k !== id));
+
+    /* one option over the years, as a company would see it: money out first, savings later */
+    // "times" makes the one-off costs come out higher than planned
+    function play(sets, { on = H, change = {}, times = 1 } = {}) {
+      const out = { value: 0, invest: 0, spent: 0, cash: [0], steps: [], moves: 0 };
+      let before = now;
+      for (const year of years) {
+        const sites = sets[year - 1];
+        const s = on.step(before, sites);
+        const stay = today(year, change).cost;
+        const after = on.priced(sites, year, change);
+        const was = s.moves.length ? on.priced(before, year, change) : after;
+        const y = during(year, s, was, after);
+        const cost = s.cost * rise(year) * times;
+        out.value += worth(year) * (stay - y.run - cost);
+        out.invest += cost;
+        out.spent += worth(year) * cost;
+        out.moves = Math.max(out.moves, s.moves.length);
+        out.steps.push({ year, moves: s.moves, cost, run: y.run });
+        // month by month: the investment is spent while the new sites are made ready
+        const ready = Math.max(1, y.lead);
+        for (let m = 1; m <= 12; m++) {
+          const run = (m <= y.lead ? was : after).cost / 12;
+          const double = m > y.lead && m <= y.lead + y.overlap ? y.double / y.overlap : 0;
+          out.cash.push(out.cash[out.cash.length - 1] + stay / 12 - run - double - (m <= ready ? cost / ready : 0));
+        }
+        before = sites;
+      }
+      return { ...out, payback: back(out.cash), sites: before };
+    }
+    // the month from which the money is back for good, or null if that is beyond the years looked at
+    function back(cash) {
+      const last = cash.findLastIndex(v => v < -1);
+      return last < 0 ? 0 : last === cash.length - 1 ? null : last + 1;
+    }
+
+    /* the options */
+    const rows = [];
+    const add = (id, sets, on = H) => {
+      if (rows.some(r => r.on === on && r.sets.every((sites, i) => same(sites, sets[i])))) return;
+      const r = play(sets, { on });
+      const end = on.priced(r.sites, o.years);
+      rows.push({
+        id,
+        ...r,
+        sets,
+        on,
+        plan: on.priced(r.sites, 1),
+        end: { cost: end.cost, unmet: end.unmet / end.demand, over: over(end) / end.demand, fast: end.fast },
+        allowed: r.moves <= o.pace && id !== 'rent',
+      });
+    };
+    const steps = path.steps.map(s => s.sites);
+    const target = steps[steps.length - 1];
+    add('stay', always(now));
+    const one = single();
+    if (one) add('one', always(one));
+    add('steps', steps);
+    add('once', always(M.keep(plan).sites));
+    const fresh = Object.keys(target).filter(id => !(id in now));
+    if (!H.goals.rent && fresh.length) {
+      const on = horizon({ ...scenario, goals: { ...scenario.goals, rent: 1 } }, options);
+      const rented = sites =>
+        Object.fromEntries(Object.entries(sites).map(([id, s]) => [id, id in now ? s : 'contract']));
+      add('rent', steps.map(rented), on);
+    }
+
+    // one project: a single site opened or closed, or one that takes the place of another
+    function single() {
+      const opens = Object.keys(F).filter(id => !(id in now) && M.stateOf(scenario, F[id]) !== 'closed');
+      const closes = Object.keys(now).filter(id => M.stateOf(scenario, F[id]) !== 'open');
+      // the first and the last year tell them apart; the winner is played in full
+      const gain = sites =>
+        (sum([1, o.years], y => (today(y).cost - priced(sites, y).cost) * worth(y)) * o.years) / 2 -
+        step(now, sites).cost;
+      const rate = list =>
+        list
+          .filter(sites => Object.keys(sites).length)
+          .map(sites => ({ sites, gain: gain(sites) }))
+          .sort((a, b) => b.gain - a.gain);
+      const opened = rate(opens.map(id => ({ ...now, [id]: target[id] || listed(id) })));
+      const rest = rate([
+        ...closes.map(id => without(now, id)),
+        ...opened.slice(0, 3).flatMap(x => closes.map(id => without(x.sites, id))),
+      ]);
+      const best = [opened[0], rest[0]].filter(Boolean).sort((a, b) => b.gain - a.gain)[0];
+      return best && best.gain > 0 ? best.sites : null;
+    }
+
+    /* what to do: the most valuable option that keeps to the pace, or a cheaper one that comes close */
+    const own = rows.filter(r => r.allowed);
+    const top = Math.max(...own.map(r => r.value));
+    const pick = own
+      .filter(r => r.value >= top - 0.03 * Math.abs(top))
+      .reduce((a, b) => (b.invest < a.invest * 0.99 ? b : a));
+    const result = {
+      options: o,
+      rows: rows.map(({ on, sets, ...r }) => r),
+      pick: pick.id,
+      stay: years.map(year => {
+        const p = today(year);
+        return { year, cost: p.cost, over: over(p) / p.demand, unmet: p.unmet / p.demand, fast: p.fast };
+      }),
+      trouble: trouble(),
+    };
+    each({ ...result, n: 0.88, of: 1 });
+    if (pick.id === 'stay') return result;
+
+    /* the same moves in a world that turns out worse */
+    const late = [now, ...pick.sets.slice(0, -1)]; // everything a year later
+    const wrong = (sets, more) => {
+      const { value, payback } = play(sets, { on: pick.on, ...more });
+      return { value, payback };
+    };
+    result.late = wrong(late);
+    result.wrong = [
+      ['demand', wrong(pick.sets, { change: { demand: 0.8 } })],
+      ['freight', wrong(pick.sets, { change: { freight: 0.8 } })],
+      ['once', wrong(pick.sets, { times: 2 })],
+      ['late', result.late],
+      ['all', wrong(late, { change: { demand: 0.8, freight: 0.8 }, times: 2 })],
+    ].map(([id, r]) => ({ id, ...r }));
+    each({ ...result, n: 0.95, of: 1 });
+    result.limits = limits();
+    return result;
+
+    // the most a new site may cost to run a year, in today's money, before leaving it out or another place is cheaper
+    function limits() {
+      const { on, sites: final } = pick;
+      const at = id => H.net.nodes.find(n => n.id === id);
+      const apart = (a, b) => M.straight(at(a), at(b));
+      const spare = Object.keys(F).filter(id => !(id in final) && M.stateOf(scenario, F[id]) !== 'closed');
+      return Object.keys(final)
+        .filter(id => !(id in now))
+        .map(id => {
+          const since = pick.sets.findIndex(s => id in s) + 1;
+          const span = o.years - since + 1;
+          const rest = without(final, id);
+          const near = [...spare].sort((a, b) => apart(a, id) - apart(b, id)).slice(0, 5);
+          const others = [rest, ...near.map(k => ({ ...rest, [k]: now[k] || listed(k, on) }))];
+          const each = (sites, year) => on.priced(sites, year).cost / rise(year) + on.step(rest, sites).cost / span;
+          const gains = [...new Set([Math.min(since + 1, o.years), o.years])].map(
+            year =>
+              Math.min(...others.filter(sites => Object.keys(sites).length).map(sites => each(sites, year))) -
+              each(final, year),
+          );
+          const { fixed, way } = pick.plan.sites[id];
+          const cost = on.step(rest, final).cost;
+          return { id, way, open: cost, cost: fixed, most: fixed + Math.max(0, sum(gains) / gains.length) };
+        });
+    }
+    // what the events and the market settings add to the cost of today's network
+    function trouble() {
+      const events = (scenario.events || []).filter(e => e.on !== false && M.allYear(e));
+      const market = ['demand', 'freight', 'fixed', 'labor'].filter(k => H.goals[k] !== 1);
+      if (!events.length && !market.length) return null;
+      const goals = { ...H.goals, ...Object.fromEntries(market.map(k => [k, 1])) };
+      const p = M.today({ ...scenario, events: [], goals });
+      return p && p.lanes ? { before: p.cost, after: today(1).cost } : null;
+    }
+  }
+
+  return { LONG_TERM, roadmap, decide };
+})();
+if (typeof module !== 'undefined') module.exports = DECISION;

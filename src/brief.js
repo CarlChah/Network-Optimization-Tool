@@ -185,7 +185,7 @@ const BRIEF = (() => {
         p.text(xs[4], y, percent(s.used), { size: 9, align: 'right' });
       }
       if (r.stay && r.stay.total > r.total && H - 40 - y > 24)
-        p.lines(LEFT, y + 18, wide, `Over ${o.years} years this is worth ${money(r.stay.total - r.total)} in today’s money against keeping today’s sites${r.stay.unmet ? `, which would leave ${percent(r.stay.unmet)} of demand undelivered` : ''}.`, { size: 9 }); // prettier-ignore
+        p.lines(LEFT, y + 18, wide, `Over ${o.years} years this is worth ${money(r.stay.total - r.total)} in today’s money against keeping today’s sites${r.stay.over[o.years - 1] > 0.002 ? `, which would need rented space for ${percent(r.stay.over[o.years - 1])} of the volume by year ${o.years}` : ''}.`, { size: 9 }); // prettier-ignore
     }
 
     /* ---- the second page: how sure ---- */

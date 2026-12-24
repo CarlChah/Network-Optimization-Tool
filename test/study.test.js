@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const MODEL = require('../src/model.js');
-const ANALYSIS = require('../src/analysis.js');
+const DECISION = require('../src/decision.js');
 const SAMPLES = require('../src/samples.js');
 const STUDY = require('../src/study.js');
 
@@ -13,7 +13,7 @@ const scenario = net => ({
   sites: { 'DC Dallas': 'open' },
   blocked: ['DC Dallas|Chicago'],
   events: [{ id: 'e1', kind: 'storm', target: 'Chicago', size: 40, radius: 600, from: 2, to: 5, on: true }],
-  longTerm: { ...ANALYSIS.ROADMAP },
+  longTerm: { ...DECISION.LONG_TERM },
 });
 const study = () => {
   const now = scenario(SAMPLES.templates.growing());

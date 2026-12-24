@@ -1,0 +1,336 @@
+// "Is it worth doing?": the options next to each other with their money in and out, what waiting costs, what happens if
+// the assumptions are wrong, and what to do next. The numbers come from decision.js; the brief uses the same words.
+APP.decision = (() => {
+  const { $, S, short, unit, facility, list: names } = APP;
+  const { escape, number, money, percent } = CHARTS;
+  const { count } = APP.dashboard;
+  const place = APP.place;
+  let tab = 'options'; // what the right half shows
+  let shown = ''; // the option on the map
+  let seen = null; // the answer whose recommendation was put on the map
+
+  const ask = again => APP.ask('decide', { kind: 'decide', options: { ...S.scenario.longTerm } }, { again });
+  const VERBS = {
+    open: 'open',
+    rent: 'rent space in',
+    build: 'build in',
+    automate: 'automate',
+    extend: 'extend',
+    close: 'close',
+  };
+  const later = months => new Date(new Date().getFullYear(), new Date().getMonth() + 1 + months, 1);
+  const month = months => later(months).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+
+  /* ---------------- in words, for the screen and the brief ---------------- */
+  const verbs = moves =>
+    Object.entries(VERBS)
+      .map(([kind, verb]) => [verb, moves.filter(m => m[0] === kind).map(m => m[1])])
+      .filter(([, ids]) => ids.length)
+      .map(([verb, ids]) => `${verb} ${names(ids)}`)
+      .join(' and ');
+  const capital = s => s && s[0].toUpperCase() + s.slice(1);
+  // "Open Dallas now, open Toronto in year 2"
+  function moves(row) {
+    const parts = row.steps
+      .filter(s => s.moves.length)
+      .map(s => `${verbs(s.moves)} ${s.year === 1 ? 'now' : `in year ${s.year}`}`);
+    return capital(parts.join(', '));
+  }
+  function name(row) {
+    if (row.id === 'stay') return 'Change nothing';
+    if (row.id === 'steps') return 'Step by step';
+    if (row.id === 'once') return 'All in year 1';
+    if (row.id === 'rent') return 'Rented instead';
+    const m = row.steps[0].moves;
+    const to = m.filter(x => x[0] !== 'close').map(x => x[1]);
+    const from = m.filter(x => x[0] === 'close').map(x => x[1]);
+    return !to.length
+      ? `Only close ${names(from)}`
+      : from.length
+        ? `${names(to)} for ${names(from)}`
+        : `Only ${names(to)}`;
+  }
+  const pays = m => (m == null ? 'not in time' : m === 0 ? 'at once' : count(m, 'month'));
+  const best = r => r.rows.find(x => x.id === r.pick);
+  // what the events in effect do to today's bill
+  function trouble(r) {
+    if (!r.trouble) return '';
+    const by = r.trouble.after - r.trouble.before;
+    const on = S.scenario.events.filter(e => e.on !== false && MODEL.allYear(e));
+    const what =
+      on.length === 1
+        ? `${APP.panels.eventName(on[0])} ${APP.panels.EVENTS[on[0].kind].read(on[0].size)}`
+        : on.length
+          ? 'What you switched on under What if'
+          : 'The market you set';
+    return Math.abs(by) < r.trouble.before * 1e-3
+      ? ''
+      : `${what} ${by > 0 ? 'adds' : 'takes'} ${money(Math.abs(by))} a year ${by > 0 ? 'to' : 'off'} the cost of today’s network.`;
+  }
+  function verdict(r) {
+    const p = best(r);
+    const years = r.options.years;
+    if (p.id === 'stay')
+      return [
+        'Not now: today’s network is the right one.',
+        `No change pays for itself within ${years} years at the pace you set.`,
+      ];
+    return [
+      `${moves(p)}.`,
+      `It takes ${money(p.invest)}, ${p.payback == null ? `does not pay back within ${years} years` : `pays back in ${pays(p.payback)}`} and is worth ${money(p.value)} over ${years} years in today’s money.`,
+    ];
+  }
+  const waiting = r => (r.late ? (best(r).value - r.late.value) / 12 : 0);
+  function nothing(r) {
+    const [first, last] = [r.stay[0], r.stay[r.stay.length - 1]];
+    const full = r.stay.find(y => y.over > 0.002);
+    const dry = r.stay.find(y => y.unmet > 0.002);
+    return (
+      `If nothing changes, the network costs ${money(first.cost)} in year 1 and ${money(last.cost)} in year ${last.year}.` +
+      (full
+        ? ` Today’s sites are full from year ${full.year}${last.over > 0.002 ? `; by year ${last.year}, ${percent(last.over)} of the volume goes through rented space next door, which costs ${r.options.overflow}% more a unit` : ''}.`
+        : '') +
+      (dry
+        ? ` From year ${dry.year} the sources run short, whatever the sites: ${percent(last.unmet)} of demand cannot be delivered in year ${last.year}.`
+        : '')
+    );
+  }
+  const WRONG = {
+    demand: ['Demand 20% lower', 'Every year brings a fifth fewer orders than planned'],
+    freight: ['Freight 20% cheaper', 'Trucks, rail and parcels cost a fifth less than planned'],
+    once: ['One-off costs double', 'Opening and closing cost twice what was planned'],
+    late: ['Everything a year late', 'The first move happens in year 2'],
+    all: ['All four together', 'The worst case of the ones above'],
+  };
+  // what has to happen, in order: [when, what, detail]
+  function next(r) {
+    const p = best(r);
+    const o = r.options;
+    const out = [];
+    const limit = id => (r.limits || []).find(l => l.id === id);
+    const first = p.steps.find(s => s.moves.length);
+    if (!first)
+      return [
+        [month(0), 'Look again in a year', 'or as soon as freight, duties or demand change by more than a few percent'],
+      ];
+    const closing = p.steps
+      .flatMap(s => s.moves)
+      .filter(m => m[0] === 'close')
+      .map(m => m[1]);
+    out.push([
+      month(0),
+      'Check the few numbers this rests on',
+      [
+        'quotes for the new sites',
+        closing.length &&
+          `what leaving ${names(closing)} costs: ${money(closing.reduce((t, id) => t + (+(facility(id) || {}).close_cost || 0), 0))} is planned`,
+        'freight rates on the largest lanes',
+      ]
+        .filter(Boolean)
+        .join('; '),
+    ]);
+    for (const s of p.steps.filter(x => x.moves.length)) {
+      const at = (s.year - 1) * 12;
+      const fresh = s.moves.filter(m => m[0] === 'open' || m[0] === 'rent').map(m => m[1]);
+      for (const id of fresh) {
+        const l = limit(id);
+        out.push([
+          month(at + (s.year === first.year ? 1 : 0)),
+          `Sign ${short(id)}`,
+          l
+            ? `${money(l.cost)} a year to run is planned${l.most > l.cost * 1.02 ? `; up to ${money(l.most)} it is still the best choice` : ', and there is no room above that'}`
+            : 'at the running cost in the plan',
+        ]);
+      }
+      const other = s.moves.filter(m => m[0] !== 'open' && m[0] !== 'rent' && m[0] !== 'close');
+      if (other.length) out.push([month(at + 1), `Start to ${verbs(other)}`, `${money(s.cost)} one-off this year`]);
+      const taken = Object.values(p.plan.customers).filter(c => fresh.includes(c.from[0])).length;
+      if (fresh.length)
+        out.push([
+          month(at + o.lead),
+          `Move customers to ${names(fresh)}`,
+          `${count(taken, 'customer')} mainly served from there`,
+        ]);
+      const ends = s.moves.filter(m => m[0] === 'close').map(m => m[1]);
+      if (ends.length)
+        out.push([
+          month(at + Math.min(12, o.lead + o.overlap)),
+          `Close ${names(ends)}`,
+          o.overlap ? `after ${count(o.overlap, 'month')} side by side` : 'as soon as the others have taken over',
+        ]);
+    }
+    return out;
+  }
+
+  /* ---------------- on the dashboard ---------------- */
+  const TABS = { options: 'Options', stay: 'If nothing changes', wrong: 'If we are wrong', next: 'Next steps' };
+  function draw(body) {
+    const a = ask();
+    const r = a.result;
+    if (!r || !r.rows) {
+      if (a.state === 'done')
+        return (body.innerHTML =
+          '<p class="wait">Nothing runs today, so there is nothing to compare with. Mark the sites you have as “runs today” first, or ask when to make each move.</p>');
+      if (a.state === 'error') return (body.innerHTML = `<p class="wait">This one stopped: ${escape(a.error)}</p>`);
+      return (body.innerHTML = `<p class="wait">Playing every option through the years… ${a.progress ? percent(a.progress) : ''}</p><div class="progress"><i style="width:${(a.progress || 0.04) * 100}%"></i></div>`);
+    }
+    const p = best(r);
+    const o = r.options;
+    const [bold, rest] = verdict(r);
+    const wait = waiting(r);
+    const choice = (k, text, options, read) =>
+      `<label>${text} <select data-long="${k}">${[...new Set([...options, o[k]])]
+        .sort((x, y) => x - y)
+        .map(v => `<option value="${v}"${v === o[k] ? ' selected' : ''}>${read(v)}</option>`)
+        .join('')}</select></label>`;
+    body.innerHTML = `<p class="say">${escape(trouble(r))} <b>${escape(bold)}</b> ${escape(rest)} ${
+      wait > 1000
+        ? `<b>Every month of waiting costs ${money(wait)}.</b>`
+        : a.state === 'busy'
+          ? 'Pricing the wait…'
+          : ''
+    }</p>
+      <div class="knobs">${choice('growth', 'Demand grows', [-5, 0, 3, 5, 10, 15, 20, 30], v => `${v}% a year`)}${choice('lead', 'A new site runs after', [1, 3, 6, 9, 12], v => count(v, 'month'))}${choice('pace', 'Most moves a year', [1, 2, 3, 4, 99], v => (v > 6 ? 'no limit' : v))}${choice('years', 'Look ahead', [3, 5, 7, 10], v => `${v} years`)}<button class="btn small" data-memo>Put it in a brief</button></div>
+      <div class="finding right"><div class="plot stack"><h3>Money in and out against changing nothing, added up</h3><div class="plot"></div></div>
+      <div class="facts"><div class="seg small" role="tablist" aria-label="Details">${Object.entries(TABS)
+        .map(([k, text]) => `<button role="tab" data-decide="${k}" aria-selected="${tab === k}">${text}</button>`)
+        .join('')}</div><div data-part></div></div></div>`;
+    CHARTS.cash(
+      body.querySelector('.stack > .plot'),
+      r.rows
+        .filter(x => x.id !== 'stay')
+        .map(x => ({ id: x.id, name: name(x), values: x.cash, strong: x === p, back: x.payback })),
+      { start: later(0) },
+    );
+    PART[tab](body.querySelector('[data-part]'), r, a);
+    // the map shows the recommended network as soon as it is known
+    if (seen !== r.rows[0].plan && p.id !== 'stay') {
+      seen = r.rows[0].plan;
+      put(p);
+    }
+  }
+  function put(row) {
+    if (row)
+      place.look(
+        row.plan,
+        `<span><b>${escape(name(row))}</b>, ${count(row.plan.open.length, 'site')} once done</span>`,
+      );
+    else place.look(null);
+    shown = row ? row.id : '';
+    for (const x of document.querySelectorAll('[data-option]'))
+      x.setAttribute('aria-pressed', x.dataset.option === shown);
+  }
+  // the map shows the cheapest network for a year; what of it does not pay off in time gets a word
+  function leftOut(r) {
+    const once = r.rows.find(x => x.id === 'once');
+    const p = best(r);
+    if (!once || p === once) return '';
+    const opens = Object.keys(once.sites).filter(id => !(id in p.sites));
+    const closes = Object.keys(p.sites).filter(id => !(id in once.sites) && p.plan.sites[id].existing);
+    const what = [opens.length && `opening ${names(opens)}`, closes.length && `closing ${names(closes)}`].filter(
+      Boolean,
+    );
+    return what.length
+      ? `The best network for a single year also has you ${what.join(' and ')}. With the months a move takes and at most ${count(r.options.pace, 'move')} a year, that does not earn its money back within ${r.options.years} years.`
+      : '';
+  }
+  const PART = {
+    options(el, r) {
+      const p = best(r);
+      const { years, pace } = r.options;
+      const rent = r.rows.find(x => x.id === 'rent');
+      const cheap = rent && p.id !== 'stay' && rent.value > p.value * 0.95 && rent.invest < p.invest * 0.6;
+      const why = x =>
+        x === p ? 'recommended' : x.id !== 'rent' && x.moves > pace ? `${x.moves} moves in one year` : '';
+      el.innerHTML = `<table class="pick"><thead><tr><th>Option</th><th class="num">One-off</th><th class="num">Pays back</th><th class="num">Worth over ${years} years</th><th class="num">Cost in year ${years}</th><th class="num">On time</th></tr></thead><tbody>${r.rows
+        .map(
+          x =>
+            `<tr${x === p ? ' class="now"' : ''}><td><button class="link" data-option="${x.id}" aria-pressed="${shown === x.id}" title="Show it on the map">${escape(name(x))}</button>${why(x) ? ` <small class="hint">${why(x)}</small>` : ''}</td><td class="num">${x.invest ? money(x.invest) : '–'}</td><td class="num">${x.id === 'stay' ? '–' : pays(x.payback)}</td><td class="num">${x.id === 'stay' ? '–' : money(x.value, true)}</td><td class="num">${money(x.end.cost)}</td><td class="num">${percent(x.end.fast)}</td></tr>`,
+        )
+        .join('')}</tbody></table>
+        ${cheap ? `<p class="hint">Renting the same places needs ${money(rent.invest)} instead of ${money(p.invest)} and is worth about as much, so it deserves a quote. <button class="btn small" data-allow-rent>Let the plan rent</button></p>` : ''}
+        ${leftOut(r) ? `<p class="hint">${escape(leftOut(r))}</p>` : ''}
+        <p class="hint">Worth is the saving against changing nothing, less the one-off costs, in today’s money at ${r.options.discount}% a year. Costs rise ${r.options.inflation}% a year. On time: within ${+S.scenario.goals.fastDays} days.</p>`;
+    },
+    stay(el, r) {
+      const p = best(r);
+      const top = Math.max(...r.stay.map(y => y.cost)) * 1.02;
+      el.innerHTML = `<p class="hint">${escape(nothing(r))}</p><div data-bars></div><p class="hint">${p.id === 'stay' ? '' : 'Bar: today’s network. Mark: the recommended option in that year, without one-off costs.'}</p>`;
+      CHARTS.bars(
+        el.querySelector('[data-bars]'),
+        r.stay.map((y, i) => ({
+          label: `Year ${y.year}`,
+          value: y.cost,
+          mark: p.id === 'stay' ? null : p.steps[i].run,
+          text: money(y.cost),
+          note: y.over > 0.002 ? `${percent(y.over)} next door` : 'fits',
+          tip: `<b>Year ${y.year}</b><br>Today’s network: ${money(y.cost)}<br>Recommended: ${money(p.steps[i].run)}${y.over > 0.002 ? `<br>${percent(y.over, 1)} of the ${escape(unit())} do not fit and go through rented space` : ''}`,
+        })),
+        { most: top },
+      );
+    },
+    wrong(el, r, a) {
+      const p = best(r);
+      if (!r.wrong)
+        return (el.innerHTML = `<p class="wait">${a.state === 'busy' ? 'Trying it in worse worlds…' : 'There is nothing to test: no change is recommended.'}</p>`);
+      const bad = r.wrong.filter(w => w.value < 0);
+      el.innerHTML = `<p class="hint">${
+        !bad.length
+          ? 'It is still worth doing in every one of these, even when all four come together.'
+          : bad.length === 1 && bad[0].id === 'all'
+            ? 'It survives each of these on its own, but not all four together.'
+            : `It would not be worth it with ${bad
+                .filter(w => w.id !== 'all')
+                .map(w => WRONG[w.id][0].toLowerCase())
+                .join(' or ')}.`
+      }</p><div data-bars></div><p class="hint">What it is still worth over ${r.options.years} years, and the months until the money is back.</p>`;
+      const rows = [{ id: 'plan', value: p.value, payback: p.payback }, ...r.wrong];
+      CHARTS.bars(
+        el.querySelector('[data-bars]'),
+        rows.map(w => ({
+          label: w.id === 'plan' ? 'As planned' : WRONG[w.id][0],
+          value: Math.max(0, w.value),
+          color: w.id === 'plan' ? CHARTS.GREEN : undefined,
+          text: money(w.value),
+          note: w.payback == null ? 'not back' : `${w.payback} mo`,
+          tip: `<b>${w.id === 'plan' ? 'As planned' : WRONG[w.id][0]}</b><br>${w.id === 'plan' ? 'Demand, prices and dates as set' : WRONG[w.id][1]}<br>Worth ${money(w.value)} over ${r.options.years} years`,
+        })),
+      );
+    },
+    next(el, r, a) {
+      if (a.state === 'busy' && r.pick !== 'stay')
+        return (el.innerHTML = '<p class="wait">Working out what each site may cost…</p>');
+      el.innerHTML = `<ol class="agenda">${next(r)
+        .map(
+          ([when, what, more]) =>
+            `<li><span>${escape(when)}</span><div><b>${escape(what)}</b> ${escape(more)}</div></li>`,
+        )
+        .join('')}</ol>`;
+    },
+  };
+  $('#dock').addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.decide) {
+      tab = b.dataset.decide;
+      APP.dashboard.render();
+    }
+    if (b.dataset.memo !== undefined) APP.brief.open();
+    if (b.dataset.allowRent !== undefined)
+      APP.change('The plan may rent space', s => (s.goals.rent = 1), { panels: true });
+    if (b.dataset.option) {
+      const row = APP.answerTo('decide').result.rows.find(x => x.id === b.dataset.option);
+      put(shown === row.id ? null : row);
+    }
+  });
+  APP.on('look', () => {
+    shown = '';
+    for (const x of document.querySelectorAll('[data-option]')) x.setAttribute('aria-pressed', false);
+  });
+  APP.on('leave', () => {
+    seen = null;
+    if (shown) put(null);
+  });
+
+  return { draw, ask, verdict, trouble, waiting, nothing, next, name, pays, best, WRONG };
+})();

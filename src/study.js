@@ -2,7 +2,7 @@
 // the study is put together again from the fields the tool knows, with text where text belongs and numbers elsewhere.
 const STUDY = (() => {
   const { GOALS } = typeof MODEL !== 'undefined' ? MODEL : require('./model.js');
-  const { ROADMAP } = typeof ANALYSIS !== 'undefined' ? ANALYSIS : require('./analysis.js');
+  const { LONG_TERM } = typeof DECISION !== 'undefined' ? DECISION : require('./decision.js');
 
   /* ---------------- one value ---------------- */
   const isObject = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -103,7 +103,7 @@ const STUDY = (() => {
       events: list(s.events)
         .filter(e => isObject(e) && EVENTS.includes(e.kind))
         .map(event),
-      longTerm: known(s.longTerm, ROADMAP),
+      longTerm: known(s.longTerm, LONG_TERM),
     };
   }
 

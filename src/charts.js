@@ -165,6 +165,72 @@ const CHARTS = (() => {
     refocus();
   }
 
+  /* ---------------- money in and out, added up month by month ---------------- */
+  // lines: { name, values (one per month, from 0), strong, back (the month the money is back) }
+  function cash(root, lines, { start }) {
+    const [W, H] = size(root);
+    const longest = Math.max(...lines.map(l => l.name.length));
+    const [L, R, T, B] = [50, Math.min(26 + longest * 6.6, W * 0.42), 12, 22];
+    const months = lines[0].values.length - 1;
+    const all = lines.flatMap(l => l.values);
+    const [low, high] = [Math.min(0, ...all), Math.max(1, ...all)];
+    const pad = (high - low) * 0.06;
+    const x = m => L + ((W - L - R) * m) / months;
+    const y = v => T + ((H - T - B) * (high + pad - v)) / (high - low + pad * 2);
+    const color = l => (l.strong ? BLUE : '#6d7580');
+    const order = [...lines].sort((a, b) => (a.strong ? 1 : 0) - (b.strong ? 1 : 0));
+    // names at the right ends, moved apart where the lines end close together
+    const ends = lines.map(l => ({ l, y: y(l.values[months]) })).sort((a, b) => a.y - b.y);
+    for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 15);
+    const over = Math.max(0, ends[ends.length - 1].y - (H - B - 2));
+    const strong = lines.find(l => l.strong);
+    const back = strong && strong.back;
+    const step = Math.max(1, Math.round(months / 20));
+    const cells = Math.ceil(months / step);
+    const refocus = draw(
+      root,
+      svg(
+        W,
+        H,
+        'Savings less one-off costs, added up month by month',
+        gridY(ticks(low, high, 3), y, L, W - R, axis(low, high)) +
+          `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="#5a616c"/>` +
+          Array.from({ length: months / 12 }, (_, i) =>
+            months / 12 > 6 && i % 2
+              ? ''
+              : `<text x="${x(i * 12 + 6)}" y="${H - 5}" text-anchor="middle">year ${i + 1}</text>`,
+          ).join('') +
+          order
+            .map(
+              l =>
+                `<path d="${line(l.values.map((v, m) => [x(m), y(v)]))}" fill="none" stroke="${color(l)}" stroke-width="${l.strong ? 2.5 : 1.5}" stroke-linejoin="round"/>`,
+            )
+            .join('') +
+          (back
+            ? `<circle cx="${x(back)}" cy="${y(0)}" r="5" fill="${INK}" stroke="${SURFACE}" stroke-width="2"/><text class="strong" x="${x(back) + 2}" y="${y(0) + 17}">back after ${back} month${back > 1 ? 's' : ''}</text>`
+            : '') +
+          ends
+            .map(
+              ({ l, y: to }) =>
+                `<path d="M${W - R + 5} ${to - over}h8" stroke="${color(l)}" stroke-width="2.5"/><text class="${l.strong ? 'strong' : ''}" x="${W - R + 17}" y="${to - over + 4}">${escape(l.name)}</text>`,
+            )
+            .join('') +
+          Array.from({ length: cells }, (_, i) =>
+            hot(i, `Month ${(i + 1) * step}`, x(i * step), T, x(step) - x(0), H - T - B),
+          ).join(''),
+      ),
+    );
+    hover(root, i => {
+      const m = Math.min(months, (i + 1) * step);
+      const at = new Date(start.getFullYear(), start.getMonth() + m - 1, 1);
+      return `<b>${MONTHS[at.getMonth()]} ${at.getFullYear()}, after ${m} month${m > 1 ? 's' : ''}</b><br>${[...lines]
+        .sort((a, b) => b.values[m] - a.values[m])
+        .map(l => `${escape(l.name)}: ${money(l.values[m], true)}`)
+        .join('<br>')}`;
+    });
+    refocus();
+  }
+
   /* ---------------- rows of bars ---------------- */
   // rows: { label, value, mark (what it is compared with), text, note, tip, color }
   function bars(root, rows, { most, pick, wide = false } = {}) {
@@ -576,6 +642,7 @@ const CHARTS = (() => {
     money,
     percent,
     curve,
+    cash,
     bars,
     stacked,
     year,

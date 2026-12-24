@@ -120,6 +120,33 @@ APP.panels = (() => {
     ['inflation', 'Cost inflation a year', 0, 12, 0.5, v => v + '%'],
     ['pace', 'Most moves in one year', 1, 7, 1, v => (v > 6 ? 'no limit' : `${v} site${v > 1 ? 's' : ''}`)],
     ['discount', 'Discount rate', 0, 20, 1, v => v + '%'],
+    [
+      'lead',
+      'Until a new site runs',
+      0,
+      12,
+      1,
+      v => (v ? `${v} month${v > 1 ? 's' : ''}` : 'at once'),
+      'Months from the decision until a new or closed site takes effect. Until then the old network does the work.',
+    ],
+    [
+      'overlap',
+      'Old and new side by side',
+      0,
+      6,
+      1,
+      v => (v ? `${v} month${v > 1 ? 's' : ''}` : 'no'),
+      'A closing site keeps costing money while the customers move.',
+    ],
+    [
+      'overflow',
+      'Space next to a full site costs',
+      0,
+      200,
+      10,
+      v => v + '% more',
+      'When a site is full in a later year, the rest goes through rented space next door. This is what that asks on top of the cost per unit in your own site.',
+    ],
   ];
   const ALL = Object.fromEntries([...TARGETS, ...MARKET, ...RUNNING, ...OPERATIONS].map(g => [g[0], g]));
   // Amounts per unit are set for pallets worth about $900. For anything much smaller or larger the sliders and styles
@@ -238,7 +265,7 @@ APP.panels = (() => {
     root.innerHTML = `<h2>What may change?</h2>${scopes()}
       ${RULES.map(([k, name, text]) => `<label class="switch" title="${escape(text)}"><input type="checkbox" data-rule="${k}" ${G[k] ? 'checked' : ''}><span>${name}</span></label>`).join('')}
       ${slider(['direct', 'Share a source may ship straight to a customer', 0, 100, 10, v => off(v, v + '%', 'none')], G.direct)}
-      <details open><summary>Long-term plan</summary><p class="hint">Used by “When should we make each move?”</p>${LONG.map(g => slider(g, S.scenario.longTerm[g[0]], 'long')).join('')}</details>
+      <details open><summary>Long-term plan</summary><p class="hint">Used by “Is it worth doing?” and “When should we make each move?”</p>${LONG.map(g => slider(g, S.scenario.longTerm[g[0]], 'long')).join('')}</details>
       <details><summary>Market</summary>${MARKET.map(g => slider(g, G[g[0]])).join('')}</details>
       <details><summary>Automation and contract space</summary>${RUNNING.map(g => slider(g, G[g[0]])).join('')}</details>
       <details><summary>Operations and costs</summary>${OPERATIONS.map(g => slider(g, G[g[0]])).join('')}</details>

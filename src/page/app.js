@@ -9,7 +9,7 @@ const APP = (() => {
   const clone = x => structuredClone(x);
   const sum = (list, f = x => x) => list.reduce((t, x) => t + f(x), 0);
   const short = NetworkMap.short;
-  const LONG_TERM = { ...ANALYSIS.ROADMAP };
+  const LONG_TERM = { ...DECISION.LONG_TERM };
   const fresh = (net, more = {}) => ({
     net,
     goals: { ...MODEL.GOALS },
@@ -121,7 +121,8 @@ const APP = (() => {
     if (kind === 'sensitivity')
       return ANALYSIS.sensitivity(scenario, plan, options, (r, n, of) => post({ ...r, n, of }));
     if (kind === 'frontier') return ANALYSIS.frontier(scenario, options.kind, post);
-    if (kind === 'roadmap') return ANALYSIS.roadmap(scenario, options, (n, of) => post({ n, of }));
+    if (kind === 'roadmap') return DECISION.roadmap(scenario, options, (n, of) => post({ n, of }));
+    if (kind === 'decide') return DECISION.decide(scenario, plan, options, post);
     if (kind === 'sourcing') return ANALYSIS.sourcing(scenario, plan, (r, n, of) => post({ ...r, n, of }));
     if (kind === 'rounds') return ANALYSIS.rounds(scenario, plan, options.stops, (r, n, of) => post({ ...r, n, of }));
     if (kind === 'ways') return ANALYSIS.ways(scenario, plan);

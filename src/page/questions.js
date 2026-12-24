@@ -8,11 +8,14 @@ APP.questions = (() => {
   const signed = v => money(v, true);
 
   const GROUPS = {
-    'The network': [
+    'The decision': [
       ['best', 'Which network is best?', 'Sites to open, close and keep'],
+      ['decide', 'Is it worth doing?', 'Options, payback, the cost of waiting'],
+      ['when', 'When should we make each move?', 'A yearly plan with growth and budget'],
+    ],
+    'The network': [
       ['count', 'How many sites do we need?', 'Cost of running one more or one fewer'],
       ['where', 'Where should new sites go?', 'Best spots anywhere on the map'],
-      ['when', 'When should we make each move?', 'A yearly plan with growth and budget'],
       ['trade', 'What do speed and carbon cost?', 'The price of faster or greener delivery'],
     ],
     'How to run it': [
@@ -206,6 +209,9 @@ APP.questions = (() => {
       );
     },
 
+    /* ---- is it worth it ---- */
+    decide: body => APP.decision.draw(body),
+
     /* ---- when ---- */
     when(body) {
       const o = S.scenario.longTerm;
@@ -246,7 +252,7 @@ APP.questions = (() => {
           .join('');
         return `<button class="year-card" data-year="${s.year}" aria-pressed="${s.year === year}" title="Show year ${s.year} on the map"><h4>Year ${s.year}</h4><ul class="moves">${moves || '<li class="hint">No moves</li>'}</ul>
           <div class="mini"><i style="height:${((100 * s.run) / high).toFixed(0)}%"></i></div>
-          <dl><dt>Running</dt><dd>${money(s.run)}</dd><dt>Investment</dt><dd>${s.cost ? money(s.cost) : '–'}</dd><dt>Sites</dt><dd>${Object.keys(s.sites).length}, ${percent(s.used)} full</dd>${s.unmet > 1 ? `<dt class="worse">Not delivered</dt><dd class="worse">${number(s.unmet)}</dd>` : ''}</dl></button>`;
+          <dl><dt>Running</dt><dd>${money(s.run)}</dd><dt>Investment</dt><dd>${s.cost ? money(s.cost) : '–'}</dd><dt>Sites</dt><dd>${Object.keys(s.sites).length}, ${percent(s.used)} full</dd>${s.over > 1 ? `<dt>Rented next door</dt><dd>${number(s.over)}</dd>` : ''}${s.unmet > 1 ? `<dt class="worse">Not delivered</dt><dd class="worse">${number(s.unmet)}</dd>` : ''}</dl></button>`;
       };
       const knobs = [
         ['growth', 'Growth a year', [-5, 0, 3, 5, 10, 15, 20, 30], '%'],
@@ -263,10 +269,10 @@ APP.questions = (() => {
       );
       body.innerHTML =
         say(
-          `<b>${start}</b> ${all.length ? `${count(all.length, 'move')} over ${o.years} years, ${money(invest)} invested.` : ''} ${r.stay ? (saves > 0 ? `Worth ${money(saves)} in today’s money against keeping today’s sites${r.stay.unmet ? `, which would leave ${percent(r.stay.unmet)} of demand undelivered` : ''}.` : '') : ''} ${r.once.total < r.total - 1e4 ? `Doing everything in year 1 would gain ${money(r.total - r.once.total)} more, if you can handle it.` : r.once.total > r.total + 1e4 ? `Spreading the moves out beats doing everything in year 1 by ${money(r.once.total - r.total)}.` : ''}`,
+          `<b>${start}</b> ${all.length ? `${count(all.length, 'move')} over ${o.years} years, ${money(invest)} invested.` : ''} ${r.stay ? (saves > 0 ? `Worth ${money(saves)} in today’s money against keeping today’s sites${r.stay.over[o.years - 1] > 0.002 ? `, which would need rented space for ${percent(r.stay.over[o.years - 1])} of the volume by year ${o.years}` : ''}.` : '') : ''} ${r.once.total < r.total - 1e4 ? `Doing everything in year 1 would gain ${money(r.total - r.once.total)} more, if you can handle it.` : r.once.total > r.total + 1e4 ? `Spreading the moves out beats doing everything in year 1 by ${money(r.once.total - r.total)}.` : ''}`,
           `<div class="knobs"><button class="btn small" id="playYears">▶ Play the years</button>${knobs.join('')}</div>`,
         ) +
-        `<div class="years">${r.steps.map(card).join('')}</div><p class="hint">Demand grows ${o.growth}% and costs ${o.inflation}% a year; future money is discounted at ${o.discount}%. Capacity kept free: ${APP.goals().spare}%. Change these in Setup.</p>`;
+        `<div class="years">${r.steps.map(card).join('')}</div><p class="hint">Demand grows ${o.growth}% and costs ${o.inflation}% a year; future money is discounted at ${o.discount}%. A change works after ${count(o.lead, 'month')}. Capacity kept free: ${APP.goals().spare}%. Change these in Setup.</p>`;
     },
 
     /* ---- own, automate or rent ---- */
@@ -734,8 +740,9 @@ APP.questions = (() => {
   APP.on('curve', () => current === 'count' && refresh());
   APP.on('long', () => {
     showYear(0);
-    if (current !== 'when' || !APP.dashboard.isSpecial() || !ready()) return;
-    APP.ask('roadmap', { kind: 'roadmap', options: { ...S.scenario.longTerm } }, { again: true });
+    if (!['when', 'decide'].includes(current) || !APP.dashboard.isSpecial() || !ready()) return;
+    if (current === 'decide') APP.decision.ask(true);
+    else APP.ask('roadmap', { kind: 'roadmap', options: { ...S.scenario.longTerm } }, { again: true });
     refresh();
   });
   APP.on('leave', () => showYear(0));
