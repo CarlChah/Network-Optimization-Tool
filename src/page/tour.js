@@ -1,8 +1,8 @@
 // "Show me around": a short tour that teaches by doing. Each stop points at one part of the page, says what it is for
 // and asks for one small action, or shows it when asked to. Whatever is tried on the way is put back.
 APP.tour = (() => {
-  const { $, S, change, clone, facility, modeOf, ready, short, unit } = APP;
-  const { escape, money, number, percent } = CHARTS;
+  const { $, S, clone, facility, modeOf, ready, short, unit } = APP;
+  const { escape, number, percent } = CHARTS;
   const { dashboard, panels, place, questions } = APP;
 
   const box = document.body.appendChild(document.createElement('aside'));
@@ -24,7 +24,7 @@ APP.tour = (() => {
   let home = null; // the scenario to go back to at the end
   let start = null; // the scenario every stop starts from
   let past = []; // the undo steps from before the tour
-  let view = 'strategy';
+  let view = 'answers';
   let moving = false; // the tour itself is changing the scenario
   let waiting = false;
   let timer = 0;
@@ -41,13 +41,22 @@ APP.tour = (() => {
     return by.find(id => !sites[id].existing) || by[0] || (any ? any.id : null);
   };
   const told = () => escape(S.told || 'The plan was worked out again.');
+  const open = () => dashboard.isSpecial();
 
   const STOPS = [
     {
-      at: '#answer',
-      title: 'The answer comes first',
+      at: '#recap',
+      title: 'This is your scenario',
       text: () =>
-        `The best plan for this network in one sentence: which warehouses to open and close, and what that saves against today. Everything you change on this page updates it, usually in under a second.`,
+        'Where the network is, what is going on, what you want to know and what matters most. Click a line to change it. Everything else on this screen follows from these four.',
+    },
+    {
+      at: '#answer',
+      then: '#impact',
+      both: true,
+      title: 'The answer stays on top',
+      text: () =>
+        'The best plan in one sentence: which warehouses to open and close, and what that saves against today. The numbers under it show what each change you make does to cost, speed, investment and CO₂.',
     },
     {
       at: '#mapBox',
@@ -68,6 +77,7 @@ APP.tour = (() => {
     },
     {
       at: '#inspector',
+      keep: true,
       title: 'Overrule it',
       go: () => place.select(aSite()),
       text: () =>
@@ -78,37 +88,21 @@ APP.tour = (() => {
         place.setMode(id, 'closed');
         place.select(id);
       },
-      then: '#answer',
+      then: '#impact',
       done: () => settled && Object.keys(S.scenario.sites).some(id => modeOf(id) !== 'auto' && !(id in start.sites)),
-      after: () => `${told()} Now you know what that decision costs.`,
+      after: () => `${told()} Green is better than before, red is worse. “Before / after” flips the map.`,
     },
     {
-      at: '#side-questions',
-      side: 'questions',
-      title: 'Ask what you have to decide',
+      at: '#dock',
+      title: 'Every question, answered',
+      go: () => dashboard.show('answers'),
       text: () =>
-        'Is it worth doing, how many warehouses, where the next one goes, own or rent, and does it all hold up in a bad year. The first one is what a boss asks.',
-      task: 'Click “Is it worth doing?”',
+        'The questions you picked in the setup, each with its answer. They stay here while you change things, and say when an answer is no longer the same. Click one for the reasons and the numbers.',
+      task: 'Open “Is it worth the money?”',
       show: () => questions.ask('decide'),
-      then: '#dock',
-      done: () => dashboard.isSpecial(),
+      done: open,
       after: () =>
-        `The answer is under the map: ${questions.asked() === 'decide' ? 'what to do, what it takes, when it pays back and what each month of waiting costs. The table compares the options' : 'one sentence, and the numbers behind it'}. “Back to the dashboard” closes it.`,
-    },
-    {
-      at: '#side-goals',
-      side: 'goals',
-      title: 'Say what matters to you',
-      text: () =>
-        'The cheapest plan is not always the best one. Ask for faster delivery, fewer sites, less carbon or less risk, or let the plan automate and rent.',
-      task: 'Move a slider, or pick a style.',
-      show: () =>
-        change('90% of demand within 2 days', s => Object.assign(s.goals, { fastShare: 90, fastDays: 2 }), {
-          panels: true,
-        }),
-      then: '#answer',
-      done: changed,
-      after: () => `${told()} The line under the answer always says what your last change did.`,
+        `${questions.asked() === 'decide' ? 'What to do, what it takes, when it pays back and what each month of waiting costs' : 'The answer, and the numbers behind it'}. “All answers” brings you back, and your other questions are one click away.`,
     },
     {
       at: '#side-events',
@@ -118,9 +112,21 @@ APP.tour = (() => {
         'New tariffs, a fuel shock, a storm in peak season, a source that stops. One click shows what the best plan would be then, and what it would cost.',
       task: 'Click one of the situations.',
       show: () => panels.situation((panels.SITUATIONS.find(x => /^Fuel/.test(x.name)) || panels.SITUATIONS[0]).name),
-      then: '#answer',
+      then: '#impact',
       done: changed,
       after: () => `${told()} “Undo” takes any change back.`,
+    },
+    {
+      at: '#side-goals',
+      side: 'goals',
+      title: 'Ask for more than cheap',
+      text: () =>
+        'The cheapest plan is not always the best one. Ask for faster delivery, fewer warehouses, less carbon or less risk, and see what it costs you.',
+      task: 'Move a slider, or pick a style.',
+      show: () => panels.setStyle('Fast delivery'),
+      then: '#impact',
+      done: changed,
+      after: () => told(),
     },
     {
       at: () => (APP.live.on() ? '#mapBox' : '#startLive'),
@@ -128,27 +134,16 @@ APP.tour = (() => {
       text: () =>
         'The plan is made of yearly totals. The live run plays it day by day, with random orders, late trucks and stock that runs out.',
       task: 'Press “Live run”.',
-      show: () => questions.ask('daily'),
+      show: () => $('#startLive').click(),
       done: () => APP.live.on(),
       after: () =>
         'Trucks and orders move on the map, results build up below it. Click a warehouse and take it down to see what breaks.',
     },
     {
-      at: '#dock',
-      title: 'Only the numbers you need',
-      go: () => dashboard.show('strategy'),
-      text: () =>
-        'The tabs hold cost, service, risk and carbon, all compared with today. “Save plan” keeps a plan to compare the next one with, and “Export plan” presents the decision full screen, or writes an email to the boss, a brief, slides and a business case.',
-      task: 'Open “My view”.',
-      show: () => dashboard.show('mine'),
-      done: () => S.view === 'mine',
-      after: () => 'Tick the few numbers and charts you want to follow, and this tab shows just those.',
-    },
-    {
       at: '#openData',
       title: 'Now your own network',
       text: () =>
-        '“Your data” lists what is needed, with an example for every column. Last year’s shipments are enough to start, newer ones later show whether the plan still holds, and the files stay in your browser. For quick changes, type in the bar at the top, such as “demand +20%”. What you tried on this tour has been put back.',
+        '“Your data” lists what is needed, with an example for every column. Last year’s shipments are enough to start, and the files stay in your browser. “Export plan” turns the decision into a presentation, a brief or an Excel file. What you tried on this tour has been put back.',
     },
   ];
   const stop = () => STOPS[at];
@@ -178,7 +173,7 @@ APP.tour = (() => {
     if (at < 0) return;
     requestAnimationFrame(follow);
     const [W, H] = [innerWidth, innerHeight];
-    const frames = [frame(value(stop().at)), frame(done && stop().then)];
+    const frames = [frame(value(stop().at)), frame((done || stop().both) && stop().then)];
     rings.forEach((ring, i) => {
       const f = frames[i];
       ring.hidden = !f;
@@ -223,16 +218,17 @@ APP.tour = (() => {
     moving = true;
     S.past = [...past, clone(to)];
     APP.undo();
+    S.was = null; // nothing that the user did
     moving = false;
   }
   function goTo(i) {
     putBack(start);
     if (dashboard.isSpecial() || S.view !== view) dashboard.show(view);
-    if (i !== 2) place.select(null);
+    if (!STOPS[i].keep) place.select(null);
     at = i;
     done = false;
     const s = stop();
-    panels.showSide(s.side || 'questions');
+    panels.showSide(s.side || 'events');
     if (s.go) s.go();
     draw();
     const el = $(value(s.at));
@@ -249,7 +245,7 @@ APP.tour = (() => {
       // an empty map has nothing to show, so borrow a network for the tour
       if (bare) {
         moving = true;
-        APP.load(APP.fresh(SAMPLES.templates.northAmerica()), 'A network to look around in');
+        APP.load(APP.fresh(SAMPLES.list.find(x => x.id === 'northAmerica').make()), 'A network to look around in');
         moving = false;
       }
       return;
@@ -274,7 +270,7 @@ APP.tour = (() => {
     box.hidden = shade.hidden = rings[0].hidden = rings[1].hidden = true;
     document.body.classList.remove('touring');
     place.select(null);
-    panels.showSide('questions');
+    panels.showSide('events');
     dashboard.show(view);
     putBack(home);
     home = null;

@@ -170,7 +170,7 @@ const DECISION = (() => {
       const volume = units * g.demand - is;
       const [less, dear] = [volume / Math.max(1, units * at(from).goals.demand - was), rise(year) / rise(from)];
       const unmet = Math.max(0, p.unmet - was) * less + is;
-      const by = { 'Running the sites': dear, 'Site changes': 0, 'Source commitments': 1, 'Lost sales': 0 };
+      const by = { 'Warehouse costs': dear, 'Opening and closing': 0, 'Source commitments': 1, 'Lost sales': 0 };
       for (const label of ['Handling', 'Contract space', 'Freight in', 'Freight out']) by[label] = less * dear;
       const least = Math.min(...Object.entries(sites).map(([id, name]) => nextDoor(id, name, g).extra));
       const cost =
@@ -584,7 +584,7 @@ const DECISION = (() => {
       const double = typeof list[list.length - 1] === 'number' ? list.pop() : 0;
       const out = {};
       for (const [p, part] of list) for (const t of p.terms) out[t.label] = (out[t.label] || 0) + t.cost * part;
-      if (double) out['Old and new sites side by side'] = double;
+      if (double) out['Old and new warehouses side by side'] = double;
       return out;
     }
     // the month from which the money is back for good, or null if that is beyond the years looked at

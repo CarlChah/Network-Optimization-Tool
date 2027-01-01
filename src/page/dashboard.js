@@ -1,5 +1,6 @@
-// The dashboard under the map. Each view answers for one kind of decision with a few numbers and up to three charts;
-// "My view" lets the user pick their own. Tables and saved plans are views too.
+// What is under the map: the answers to the questions of the setup, charts for one kind of decision at a time, saved
+// plans, and the tables. "My view" lets the user pick their own charts. One answer on its own ("special") takes the
+// space next to the map instead, so that what is under the map stays as it was.
 APP.dashboard = (() => {
   const { $, S, change, net, goals, facility, ofType, demandOf, modeOf, unit, short, sum, ready, shown, reference } =
     APP;
@@ -42,7 +43,7 @@ APP.dashboard = (() => {
     const months = Math.ceil((12 * cost) / saved + S.scenario.longTerm.lead);
     return months <= 24 ? count(months, 'month') : `${number(months / 12, 1)} years`;
   }
-  const running = p => p.cost - term(p, 'Site changes');
+  const running = p => p.cost - term(p, 'Opening and closing');
   // id: [name, function of (plan, reference) -> [value, note]]
   const NUMBERS = {
     cost: [
@@ -57,7 +58,7 @@ APP.dashboard = (() => {
       ],
     ],
     sites: [
-      'Sites running',
+      'Warehouses',
       p => {
         const opens = p.open.filter(id => !p.sites[id].existing).length;
         const closes = Object.values(p.sites).filter(s => s.existing && !s.open).length;
@@ -82,7 +83,7 @@ APP.dashboard = (() => {
       'Demand on time',
       (p, ref) => [
         percent(p.fast),
-        `within ${goals().fastDays} days${ref && ref.plan.fast != null && Math.abs(p.fast - ref.plan.fast) > 0.005 ? `, ${escape(ref.name)} ${percent(ref.plan.fast)}` : ''}`,
+        `within ${APP.inDays()}${ref && ref.plan.fast != null && Math.abs(p.fast - ref.plan.fast) > 0.005 ? `, ${escape(ref.name)} ${percent(ref.plan.fast)}` : ''}`,
       ],
     ],
     days: [
@@ -114,7 +115,7 @@ APP.dashboard = (() => {
       },
     ],
     top: [
-      'Largest site',
+      'Largest warehouse',
       p => {
         const [id, s] = Object.entries(p.sites).sort((a, b) => b[1].units - a[1].units)[0] || ['', { units: 0 }];
         return [
@@ -135,7 +136,7 @@ APP.dashboard = (() => {
                 sum(open, s => s.capacity),
               ),
           ),
-          'across the open sites',
+          'across the open warehouses',
         ];
       },
     ],
@@ -162,10 +163,10 @@ APP.dashboard = (() => {
       ],
     ],
     building: [
-      'Sites and handling',
+      'Warehouses and handling',
       p => [
-        money(term(p, 'Running the sites', 'Handling', 'Contract space')),
-        `${percent(term(p, 'Running the sites', 'Handling', 'Contract space') / p.cost)} of the cost`,
+        money(term(p, 'Warehouse costs', 'Handling', 'Contract space')),
+        `${percent(term(p, 'Warehouse costs', 'Handling', 'Contract space') / p.cost)} of the cost`,
       ],
     ],
     duty: [
@@ -176,7 +177,7 @@ APP.dashboard = (() => {
       ],
     ],
     stock: [
-      'Stock at the sites',
+      'Stock on hand',
       p => [
         number(p.stock),
         `${escape(unit())}, ${number((p.stock / Math.max(1, p.served)) * (S.month ? 30 : 365), 1)} days of demand`,
@@ -192,6 +193,16 @@ APP.dashboard = (() => {
       ],
     ],
   };
+
+  // what a plan changes about the sites of today
+  function turns(p) {
+    const ids = test => Object.keys(p.sites).filter(id => test(p.sites[id]));
+    return {
+      opens: ids(s => s.open && !s.existing),
+      closes: ids(s => !s.open && s.existing && !s.offline),
+      hands: ids(s => s.open && s.existing && s.way === 'contract'),
+    };
+  }
 
   /* ---------------- the charts ---------------- */
   const moves = p => {
@@ -217,14 +228,14 @@ APP.dashboard = (() => {
     ].join('');
   };
   function reach(p) {
-    const steps = [1, 2, 3, 4, Infinity];
+    const steps = [...APP.daySteps(), Infinity];
     const last = p.lanes.filter(l => l.kind !== 'in');
     const limit = goals().fastDays;
     return steps.map((to, i) => {
       const from = i ? steps[i - 1] : 0;
       const mine = last.filter(l => l.days > from + 1e-9 && l.days <= to + 1e-9);
       const value = sum(mine, l => l.qty) / Math.max(1, p.demand);
-      const label = to === Infinity ? 'over 4 days' : i ? `${from} to ${to}` : 'up to 1 day';
+      const label = to === Infinity ? `over ${from} days` : i ? `${from} to ${to}` : `up to ${count(to, 'day')}`;
       const to3 = [...new Set(mine.map(l => l.to))];
       return {
         label,
@@ -237,7 +248,7 @@ APP.dashboard = (() => {
   // id: [title, draw(element, plan, reference), note, wide]
   const CHART = {
     curve: [
-      'How many sites?',
+      'How many warehouses?',
       el => {
         if (!S.points) return wait(el);
         const fine = S.points.filter(p => !p.unmet);
@@ -285,7 +296,7 @@ APP.dashboard = (() => {
             text: `${price(r.each)}`,
             note: number(r.qty),
             id: r.id,
-            tip: `<b>${escape(r.id)}</b><br>${price(r.each)} a unit: ${price(r.delivery / r.qty)} delivery, ${price(r.supply / r.qty)} getting goods to the site, ${price(r.site / r.qty)} site and stock<br>Average: ${price(average)}`,
+            tip: `<b>${escape(r.id)}</b><br>${price(r.each)} a unit: ${price(r.delivery / r.qty)} delivery, ${price(r.supply / r.qty)} getting goods to the warehouse, ${price(r.site / r.qty)} warehouse and stock<br>Average: ${price(average)}`,
           })),
           { pick: r => place.select(r.id) },
         );
@@ -295,7 +306,7 @@ APP.dashboard = (() => {
     reach: [
       'How fast demand is reached',
       (el, p) => CHARTS.columns(el, reach(p)),
-      () => `Faint: outside ${goals().fastDays} days`,
+      () => `Faint: outside ${APP.inDays()}`,
     ],
     speed: ['What faster delivery costs', el => frontier(el, 'speed'), 'Click a point to aim for it'],
     carbon: ['What lower carbon costs', el => frontier(el, 'carbon'), 'Click a point to aim for it'],
@@ -365,14 +376,14 @@ APP.dashboard = (() => {
     const reach = raw.map(p => (speed ? p.fast : p.co2));
     const [least, most] = [Math.min(...reach), Math.max(...reach)];
     if (a.state === 'done' && most - least < (speed ? 0.01 : most * 0.01))
-      return (el.innerHTML = `<p class="hint">${speed ? `No choice of sites changes much here: ${percent(least)} to ${percent(most)} arrives within ${goals().fastDays} days.` : `The cheapest network is already about as green as it gets: no other emits more than ${percent(1 - least / most, 1)} less.`}</p>`);
+      return (el.innerHTML = `<p class="hint">${speed ? `No choice of warehouses changes much here: ${percent(least)} to ${percent(most)} arrives within ${APP.inDays()}.` : `The cheapest network is already about as green as it gets: no other emits more than ${percent(1 - least / most, 1)} less.`}</p>`);
     const points = [...raw]
       .sort((x, y) => (speed ? x.fast - y.fast : x.co2 - y.co2))
       .map(p => ({
         ...p,
         x: speed ? p.fast : p.co2,
         y: p.cost,
-        tip: `<b>${speed ? `${percent(p.fast)} within ${goals().fastDays} days` : `${number(p.co2)} t of CO₂`}</b><br>${money(p.cost)} a year with ${count(p.n, 'site')}<br>${p.open.map(CHARTS.short).join(', ')}`,
+        tip: `<b>${speed ? `${percent(p.fast)} within ${APP.inDays()}` : `${number(p.co2)} t of CO₂`}</b><br>${money(p.cost)} a year with ${count(p.n, 'warehouse')}<br>${p.open.map(CHARTS.short).join(', ')}`,
       }));
     const near = points.reduce(
       (a, b, i) => (Math.abs(b.y - S.plan.cost) < Math.abs(points[a].y - S.plan.cost) ? i : a),
@@ -380,7 +391,7 @@ APP.dashboard = (() => {
     );
     const current = Math.abs(points[near].y - S.plan.cost) < S.plan.cost * 2e-3 ? near : -1;
     CHARTS.tradeoff(el, points, {
-      label: speed ? `Demand delivered within ${goals().fastDays} days` : 'Freight CO₂ in tonnes a year',
+      label: speed ? `Demand delivered within ${APP.inDays()}` : 'Freight CO₂ in tonnes a year',
       format: (v, digits) => (speed ? percent(v, digits) : number(v, digits)),
       current,
       pick: p =>
@@ -399,7 +410,7 @@ APP.dashboard = (() => {
     if (S.today && S.today.lanes) out.push({ name: 'Today', keep: MODEL.keep(S.today), today: true });
     for (const p of S.points || [])
       if (!p.unmet && Math.abs(p.n - S.plan.open.length) === 1)
-        out.push({ name: count(p.n, 'site'), keep: p.keep, use: { count: p.n } });
+        out.push({ name: count(p.n, 'warehouse'), keep: p.keep, use: { count: p.n } });
     for (const s of S.saved)
       if (s.summary.keep && Object.keys(s.summary.keep.sites).every(facility))
         out.push({ name: s.name, keep: s.summary.keep, use: { saved: s.id } });
@@ -432,42 +443,53 @@ APP.dashboard = (() => {
 
   /* ---------------- the views ---------------- */
   const VIEWS = {
-    strategy: ['Strategy', ['cost', 'sites', 'invest', 'fast', 'risk'], ['curve', 'moves', 'money']],
-    cost: ['Cost', ['cost', 'each', 'freight', 'building', 'duty'], ['money', 'serve']],
-    service: ['Service', ['fast', 'days', 'delivered', 'stock', 'used'], ['reach', 'speed', 'year']],
-    risk: ['Risk and carbon', ['risk', 'exposure', 'top', 'used', 'co2'], ['knock', 'futures', 'carbon']],
+    strategy: ['Overview', [], ['moves', 'money', 'curve']],
+    cost: ['Cost', ['each', 'freight', 'building', 'duty'], ['money', 'serve']],
+    service: ['Service', ['days', 'delivered', 'stock', 'used'], ['reach', 'speed', 'year']],
+    risk: ['Risk and carbon', ['risk', 'exposure', 'top', 'co2'], ['knock', 'futures', 'carbon']],
     mine: ['My view', null, null],
   };
-  const TITLES = { plans: 'Plans', tables: 'Tables' };
+  const TABS = { answers: 'Your answers', charts: 'Charts', plans: 'Saved plans', tables: 'Data' };
+  let chart = 'strategy'; // the charts looked at last
+  const isCharts = () => !!VIEWS[S.view];
   const mine = () => S.mine || { numbers: ['cost', 'sites', 'fast', 'co2'], charts: ['curve', 'reach'] };
   let picking = false;
   let special = null; // a question's answer fills the dashboard while it is open: { title, draw(el) }
 
   function renderHead() {
-    const names = { ...Object.fromEntries(Object.entries(VIEWS).map(([k, v]) => [k, v[0]])), ...TITLES };
-    $('#views').innerHTML = Object.entries(names)
-      .map(([k, t]) => `<button role="tab" data-view="${k}" aria-selected="${!special && S.view === k}">${t}</button>`)
+    const now = isCharts() ? 'charts' : S.view;
+    $('#views').innerHTML = Object.entries(TABS)
+      .map(([k, t]) => `<button role="tab" data-view="${k}" aria-selected="${now === k}">${t}</button>`)
+      .join('');
+    $('#chartViews').innerHTML = Object.entries(VIEWS)
+      .map(([k, [t]]) => `<button role="tab" data-view="${k}" aria-selected="${S.view === k}">${t}</button>`)
       .join('');
     $('#dockTitle').innerHTML = special
-      ? `${escape(special.title)} <button class="btn small" id="leave">Back to the dashboard</button>`
+      ? `<button class="btn small" id="leave">← All answers</button><h2>${escape(special.title)}</h2>`
       : '';
     $('#views').hidden = !!special;
+    $('#chartViews').hidden = !!special || now !== 'charts';
+    $('#savePlan').hidden = !!special || S.view === 'tables';
+    $('#grow').hidden = !!special;
+    $('#moreAnswers').hidden = !special || APP.live.on();
+    if (special && !$('#moreAnswers').hidden) APP.answers.tabs($('#moreAnswers'));
     const old = $('#compare');
     old.innerHTML = `<option value="today">today</option>${S.saved.map(s => `<option value="${escape(s.id)}">${escape(s.name)}</option>`).join('')}`;
     old.value = S.compare;
     if (!old.value) old.value = S.compare = 'today';
-    old.parentElement.hidden = !!special || S.view === 'tables';
+    old.parentElement.hidden = !!special || !isCharts();
   }
   function render() {
     renderHead();
     const body = $('#dockBody');
     $('#dock').dataset.view = special ? 'special' : S.view;
     if (special) return special.draw(body);
+    if (S.view === 'answers') return APP.answers.draw(body);
     if (S.view === 'tables') return APP.tables.render(body);
     if (S.view === 'plans') return renderPlans(body);
     const p = shown();
     if (!p) {
-      body.innerHTML = `<p class="wait">${S.plan && S.plan.need ? 'The numbers appear once the map has a source, a site and a customer.' : ready() ? '' : S.plan ? '' : 'Working out the best plan…'}</p>`;
+      body.innerHTML = `<p class="wait">${S.plan && S.plan.need ? 'The numbers appear once the map has a source, a warehouse and a customer.' : ready() ? '' : S.plan ? '' : 'Working out the best plan…'}</p>`;
       return;
     }
     const [, numbers, charts] =
@@ -480,18 +502,23 @@ APP.dashboard = (() => {
         const [value, note] = NUMBERS[k][1](p, ref);
         return `<div class="tile"><span class="label">${NUMBERS[k][0]}${S.month && ['cost'].includes(k) ? ` in ${MONTHS[S.month - 1]}`.replace('a year', '') : ''}</span><span class="value">${value}</span><span class="sub">${note}</span></div>`;
       });
-    const cards = charts
+    body.innerHTML = `<div class="tiles">${tiles.join('')}${S.month ? '<button class="btn small" id="wholeYear">Back to the whole year</button>' : ''}${S.view === 'mine' ? '<button class="btn small" id="pick">Choose what to show</button>' : ''}</div>`;
+    addCharts(body, charts);
+  }
+  function addCharts(body, keys) {
+    const ref = S.month ? null : reference();
+    const cards = keys
       .filter(k => CHART[k])
       .map(k => {
         const note = CHART[k][2];
         return `<section class="chart" data-chart="${k}"><header><h3>${CHART[k][0]}</h3><span class="hint">${typeof note === 'function' ? note(ref) : note}</span></header><div class="plot"></div></section>`;
       });
-    body.innerHTML = `<div class="tiles">${tiles.join('')}${S.month ? '<button class="btn small" id="wholeYear">Back to the whole year</button>' : ''}${S.view === 'mine' ? '<button class="btn small" id="pick">Choose what to show</button>' : ''}</div><div class="charts n${cards.length}">${cards.join('')}</div>`;
+    body.insertAdjacentHTML('beforeend', `<div class="charts n${cards.length}">${cards.join('')}</div>`);
     drawCharts();
   }
   function drawCharts(only) {
     const p = shown();
-    if (!p || special) return;
+    if (!p) return;
     const ref = S.month ? null : reference();
     for (const el of document.querySelectorAll('#dockBody [data-chart]')) {
       if (only && !only.includes(el.dataset.chart)) continue;
@@ -530,8 +557,8 @@ APP.dashboard = (() => {
       <td class="num">${money(s.invest)}</td><td class="num">${percent(s.fast)}</td><td class="num">${number(s.days, 1)}</td><td class="num">${number(s.co2)}</td><td class="num">${s.unmet ? number(s.unmet) : '0'}</td>
       <td class="acts">${id && id !== 'today' ? `<button class="btn small" data-open="${escape(id)}">Open</button> <button class="x" data-drop="${escape(id)}" aria-label="Delete ${escape(name)}">×</button>` : id ? '' : '<button class="btn small" data-save>Save this plan</button>'}</td></tr>`,
     );
-    body.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Plan</th><th class="num">Cost a year</th><th class="num">Above the lowest</th><th class="num">Sites</th><th>Where</th><th class="num">Investment</th><th class="num">On time</th><th class="num">Days</th><th class="num">CO₂ (t)</th><th class="num">Not delivered</th><th></th></tr></thead><tbody>${rows.join('')}</tbody></table></div>
-      <p class="hint">Each plan keeps its own network, goals and events. Opening one brings all of it back. “Today” runs only the sites you have now.</p>`;
+    body.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Plan</th><th class="num">Cost a year</th><th class="num">Above the lowest</th><th class="num">Warehouses</th><th>Where</th><th class="num">Investment</th><th class="num">On time</th><th class="num">Days</th><th class="num">CO₂ (t)</th><th class="num">Not delivered</th><th></th></tr></thead><tbody>${rows.join('')}</tbody></table></div>
+      <p class="hint">Each plan keeps its own network, goals and events. Opening one brings all of it back. “Today” runs only the warehouses you have now.</p>`;
   }
   const summary = p => ({
     cost: p.cost,
@@ -574,12 +601,10 @@ APP.dashboard = (() => {
       return (el.innerHTML = `<p><b>Add ${need} to get a plan.</b> Pick a tool on the map, then click where it goes.</p>`);
     }
     if (!p.lanes)
-      return (el.innerHTML = `<p><b>No plan was found${p.error ? `: ${escape(p.error)}` : ' in time'}.</b> Undo the last change, or use fewer candidate sites.</p>`);
-    const opens = p.open.filter(id => !p.sites[id].existing);
-    const closes = Object.keys(p.sites).filter(id => p.sites[id].existing && !p.sites[id].open && !p.sites[id].offline);
+      return (el.innerHTML = `<p><b>No plan was found${p.error ? `: ${escape(p.error)}` : ' in time'}.</b> Undo the last change, or use fewer candidate warehouses.</p>`);
+    const { opens, closes, hands } = turns(p);
     const t = S.today && S.today.lanes && !S.behind ? S.today : null;
     const bound = closes.filter(id => +(facility(id) || {}).lease > 0);
-    const hands = p.open.filter(id => p.sites[id].existing && p.sites[id].way === 'contract');
     const act = [
       opens.length && `open ${APP.list(opens)}`,
       hands.length && `hand ${APP.list(hands)} to a provider`,
@@ -592,7 +617,7 @@ APP.dashboard = (() => {
     const near = Math.abs(saving) < (saving > 0 ? 0.001 : 0.005) * (t ? t.cost : 0); // nobody moves warehouses for that
     const sooner =
       t && +goals().fastShare > 0 && p.fast - t.fast > 0.01
-        ? ` For that, ${percent(p.fast)} of demand arrives within ${+goals().fastDays} days instead of ${percent(t.fast)}.`
+        ? ` For that, ${percent(p.fast)} of demand arrives within ${APP.inDays()} instead of ${percent(t.fast)}.`
         : '';
     const worth = !t
       ? S.today && S.behind
@@ -603,22 +628,20 @@ APP.dashboard = (() => {
         : saving > 0
           ? ` That saves <em>${money(saving)} a year</em> against today (${percent(saving / t.cost, 1)})${misses}.`
           : ` That costs ${money(-saving)} a year more than today${sooner ? `.${sooner}` : ', because of the goals you set.'}`;
-    const what = act
-      ? act[0].toUpperCase() + act.slice(1)
-      : `Keep ${p.open.length === 1 ? 'the site' : 'the sites'} you run today`;
+    const what = act ? act[0].toUpperCase() + act.slice(1) : `Keep the ${count(p.open.length, 'warehouse')} you have`;
     const proof = p.draft
       ? 'The best plan so far. Checking whether there is a better one…'
       : p.sharing
-        ? `Found in ${number(Math.max(0.1, p.time / 1000), 1)} s, together with the rounds of every site.`
+        ? `Found in ${number(Math.max(0.1, p.time / 1000), 1)} s, together with the rounds of every warehouse.`
         : p.status === 'optimal'
           ? `Solved to the best plan in ${number(Math.max(0.1, p.time / 1000), 1)} s.`
           : `Best found in ${number(p.time / 1000)} s, at most ${number(p.gap * 100, 1)}% above the best possible.`;
     const option = special && APP.decision.headline();
     el.innerHTML =
-      `<p class="main">${option ? option.main : `<b>${escape(what)}: ${count(p.open.length, 'site')} in all.</b>${worth}`}</p>` +
-      `<p class="last">${S.trouble && t ? escape(APP.decision.trouble(S)) + ' ' : ''}${S.told ? escape(S.told) + ' ' : ''}<span class="hint">${escape(option ? option.hint : proof)}</span></p>` +
+      `<p class="main">${option ? option.main : `<b>${escape(what)}.</b>${act ? ` That makes ${count(p.open.length, 'warehouse')}.` : ''}${worth}`}</p>` +
+      `<p class="last">${S.trouble && t ? escape(APP.decision.trouble(S)) + ' ' : ''}<span class="hint">${escape(option ? option.hint : proof)}</span></p>` +
       (bound.length && !option
-        ? `<p class="note info">The lease of ${escape(APP.list(bound))} still runs${bound.length === 1 ? ` for ${count(+facility(bound[0]).lease, 'year')}` : ''}. “Is it worth doing?” plans the closing around it.</p>`
+        ? `<p class="note info">The lease of ${escape(APP.list(bound))} still runs${bound.length === 1 ? ` for ${count(+facility(bound[0]).lease, 'year')}` : ''}. “Is it worth the money?” plans the closing around it.</p>`
         : '') +
       shown()
         .notes.map(n => `<p class="note ${n.level}">${escape(n.text)}</p>`)
@@ -626,9 +649,16 @@ APP.dashboard = (() => {
   }
 
   /* ---------------- moving around ---------------- */
+  // next to the map while there is one answer to look into, under it otherwise
+  function room() {
+    document.body.classList.toggle('is-detail', !!special);
+  }
   function show(view) {
     special = null;
+    if (view === 'charts') view = chart;
+    if (VIEWS[view]) chart = view;
     S.view = view;
+    room();
     picking = view === 'mine' && !S.mine;
     place.map.ghosts([]);
     APP.emit('leave');
@@ -637,10 +667,15 @@ APP.dashboard = (() => {
     headline();
   }
   function open(answer) {
+    const same = special && special.title === answer.title;
     special = answer;
+    room();
     render();
     headline();
+    if (!same) down();
   }
+  // where everything is in one column, whoever opens an answer is taken to it
+  const down = () => innerWidth <= 940 && $('#dock').scrollIntoView({ block: 'start' });
   function setMonth(m) {
     S.month = m;
     APP.emit('month');
@@ -651,7 +686,8 @@ APP.dashboard = (() => {
     const s = S.saved.find(x => x.id === id);
     if (s) APP.load(APP.clone(s.scenario), `Opened “${s.name}”`);
   }
-  $('#views').addEventListener('click', e => e.target.dataset.view && show(e.target.dataset.view));
+  for (const id of ['#views', '#chartViews'])
+    $(id).addEventListener('click', e => e.target.dataset.view && show(e.target.dataset.view));
   $('#compare').addEventListener('change', e => {
     S.compare = e.target.value;
     render();
@@ -667,7 +703,10 @@ APP.dashboard = (() => {
   $('#dock').addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b) return;
-    if (b.id === 'leave') show(S.view);
+    if (b.id === 'leave') {
+      show('answers');
+      down();
+    }
     if (b.id === 'wholeYear') setMonth(0);
     if (b.id === 'pick' || b.id === 'picked') {
       picking = b.id === 'pick';
@@ -723,7 +762,9 @@ APP.dashboard = (() => {
   });
   APP.on('load', () => {
     special = null;
+    room();
     headline();
+    render();
   });
   APP.on('busy', is => $('#answer').classList.toggle('busy', is));
   let timer = 0;
@@ -744,6 +785,8 @@ APP.dashboard = (() => {
     frontier,
     investment,
     payback,
+    turns,
+    charts: addCharts,
     wait,
     count,
     isSpecial: () => !!special,

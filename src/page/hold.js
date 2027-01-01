@@ -57,14 +57,14 @@ APP.hold = (() => {
   function verdict(r, b) {
     const { then, now } = r;
     if (!then) return '';
-    const sites = `the sites of “${escape(b.name)}”`;
+    const sites = `the warehouses of “${escape(b.name)}”`;
     const opens = now.open.filter(id => !b.summary.open.includes(id));
     const closes = b.summary.open.filter(id => !now.open.includes(id));
     const better = moves(opens, closes);
     const lead = `With ${volume(then.demand, now.served + now.unmet)}`;
     const gain = then.extra > 1e3 ? `, and saves ${money(then.extra)} a year` : '';
     if (!then.stay || (!then.holds && then.stay.unmet > now.unmet + 1))
-      return `<b>No, its sites are too full now.</b> ${lead}, ${then.stay ? `${number(then.stay.unmet - now.unmet)} ${escape(unit())} a year would not be delivered from ${sites}` : `${sites} cannot do the job`}. The best plan now ${better || 'runs them in another way'}.`;
+      return `<b>No, its warehouses are too full now.</b> ${lead}, ${then.stay ? `${number(then.stay.unmet - now.unmet)} ${escape(unit())} a year would not be delivered from ${sites}` : `${sites} cannot do the job`}. The best plan now ${better || 'runs them in another way'}.`;
     if (!then.holds)
       return `<b>No, it is time to change it.</b> ${lead}, keeping ${sites} costs ${money(then.extra)} a year more than the best plan now${better ? `, which ${better}` : ''}.`;
     return `<b>Yes, the plan still holds.</b> ${lead}, ${sites} are still ${better && gain ? `within ${number(r.enough)}% of the best. Another plan ${better}${gain}: too little to act on yet` : 'the best ones'}.`;
@@ -80,7 +80,7 @@ APP.hold = (() => {
         const then = moves(t.opens, t.closes, '');
         out.push([
           `${what} ${k === 'high' ? 'up' : 'down'} ${by(t.to)}`,
-          `${then ? then[0].toUpperCase() + then.slice(1) : 'Look at it again'}${t.full ? ', the sites are full' : t.saves > 1e3 ? `, saves ${money(t.saves)} a year` : ''}`,
+          `${then ? then[0].toUpperCase() + then.slice(1) : 'Look at it again'}${t.full ? ', the warehouses are full' : t.saves > 1e3 ? `, saves ${money(t.saves)} a year` : ''}`,
         ]);
       }
     return out;
@@ -95,7 +95,7 @@ APP.hold = (() => {
     const vol = say('volume', at('Demand', 'high'), at('Demand', 'low'));
     const fr = say('freight', at(FREIGHT, 'high'), at(FREIGHT, 'low'));
     if (!vol && !fr)
-      return 'Volume and freight prices may each move by 50%, up or down, before other sites are worth it.';
+      return 'Volume and freight prices may each move by 50%, up or down, before other warehouses are worth it.';
     return `Look at ${r.then && !r.then.holds ? 'the plan now on screen' : 'it'} again when ${[vol, fr].filter(Boolean).join(', or when ')}.`;
   }
 
@@ -127,8 +127,8 @@ APP.hold = (() => {
     return `<table><thead><tr><th></th><th class="num">Then</th><th class="num">Now</th><th></th></tr></thead><tbody>
       ${line('Volume a year', number(diff.total[0]), number(diff.total[1]), signed(diff.total[1] / Math.max(1, diff.total[0]) - 1))}
       ${Math.abs(diff.freight - 1) > 0.004 ? line(FREIGHT, '', '', signed(diff.freight - 1)) : ''}
-      ${full ? line('Not delivered, same sites', number(b.summary.unmet), number(stay.unmet)) : ''}
-      ${stay && !full ? line('Cost a year, same sites', money(then.cost), money(stay.cost), signed(stay.cost / then.cost - 1)) : ''}
+      ${full ? line('Not delivered, same warehouses', number(b.summary.unmet), number(stay.unmet)) : ''}
+      ${stay && !full ? line('Cost a year, same warehouses', money(then.cost), money(stay.cost), signed(stay.cost / then.cost - 1)) : ''}
       ${stay && !full ? line(`Cost a ${escape(unit().replace(/s$/, ''))}`, each(then.cost, served), each(stay.cost, stay.served)) : ''}
       ${line('Cost a year, best plan now', '', money(now.cost))}</tbody></table>
       ${told.length || steps.length ? `<p class="hint">${[...told.map(([k, list]) => `${k}: ${list.join(', ')}`), ...steps].join('. ')}.</p>` : ''}`;
@@ -136,7 +136,7 @@ APP.hold = (() => {
 
   function draw(body) {
     if (!ready())
-      return (body.innerHTML = '<p class="wait">This needs a plan with a source, a site and a customer.</p>');
+      return (body.innerHTML = '<p class="wait">This needs a plan with a source, a warehouse and a customer.</p>');
     const b = earlier();
     const options = b
       ? {
@@ -167,10 +167,10 @@ APP.hold = (() => {
     const done = a.state === 'done';
     const all = triggers(r);
     body.innerHTML = `<p class="say">${b ? verdict(r, b) : '<b>This is what to keep an eye on.</b>'} ${done ? watch(r) : 'Finding out when to look again…'}</p>${knobs}
-      <div class="finding right"><div class="plot stack"><h3>How far things may move before other sites are better</h3><div class="plot"></div></div>
+      <div class="finding right"><div class="plot stack"><h3>How far things may move before other warehouses are better</h3><div class="plot"></div></div>
       <div class="facts">${b ? changed(r, b) : ''}
       ${all.length ? `<table class="limits"><thead><tr><th>When</th><th>Then the best plan is to</th></tr></thead><tbody>${all.map(([when, what]) => `<tr><td>${when}</td><td>${what}</td></tr>`).join('')}</tbody></table>` : ''}
-      <p class="hint">“Better” means that other sites would save at least ${number(r.enough)}% a year, one-off costs included, or that these cannot serve everybody. Steps of 5 to 10%, up to 50%. ${b ? '' : 'Every quarter, load the newest shipments here to see whether the plan still holds.'}</p></div></div>`;
+      <p class="hint">“Better” means that other warehouses would save at least ${number(r.enough)}% a year, one-off costs included, or that these cannot serve everybody. Steps of 5 to 10%, up to 50%. ${b ? '' : 'Every quarter, load the newest shipments here to see whether the plan still holds.'}</p></div></div>`;
     if (r.rows.length)
       CHARTS.holds(
         body.querySelector('.plot .plot'),

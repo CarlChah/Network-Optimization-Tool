@@ -15,17 +15,17 @@ APP.panels = (() => {
       100,
       5,
       v => off(v, v + '%'),
-      'The plan opens closer sites or pays for faster freight to reach this.',
+      'The plan opens closer warehouses or pays for faster freight to reach this.',
     ],
-    ['fastDays', '“On time” means within', 1, 5, 0.5, v => v + ' days'],
+    ['fastDays', '“On time” means within', 1, 10, 0.5, v => v + (v === 1 ? ' day' : ' days')],
     [
       'maxShare',
-      'Most demand through one site',
+      'Most through one warehouse',
       10,
       100,
       5,
       v => (v >= 100 ? 'no limit' : v + '%'),
-      'Spreads the risk of losing a site.',
+      'Spreads the risk of losing a warehouse.',
     ],
     [
       'maxCountry',
@@ -59,7 +59,7 @@ APP.panels = (() => {
   const MARKET = [
     ['demand', 'Demand', 0.3, 2.5, 0.05, v => number(v * 100) + '%'],
     ['freight', 'Freight rates', 0.4, 2.5, 0.05, v => number(v * 100) + '%'],
-    ['fixed', 'Site running costs', 0.2, 3, 0.05, v => number(v * 100) + '%'],
+    ['fixed', 'Warehouse running costs', 0.2, 3, 0.05, v => number(v * 100) + '%'],
     ['labor', 'Labor to handle a unit', 0.2, 3, 0.05, v => number(v * 100) + '%'],
     ['season', 'Seasonal swing', 0, 2.5, 0.1, v => off(v, number(v * 100) + '%')],
   ];
@@ -92,7 +92,7 @@ APP.panels = (() => {
       300,
       1,
       v => number(v),
-      'Each keeps a safety stock of its own at every site, so many articles make many sites expensive. 1 if every product in your data is a single article.',
+      'Each keeps a safety stock of its own at every warehouse, so many articles make many warehouses expensive. 1 if every product in your data is a single article.',
     ],
     ['service', 'Weeks the safety stock covers', 0, 99, 1, v => off(v, v + '%', 'leave stock out')],
     ['variability', 'Weekly swing in demand', 0, 100, 5, v => v + '%'],
@@ -104,12 +104,12 @@ APP.panels = (() => {
   const RUNNING = [
     [
       'autoYears',
-      'What automating a site takes',
+      'What automating a warehouse takes',
       0.5,
       6,
       0.25,
       v => `${v} year${v === 1 ? '' : 's'} of running cost`,
-      'One-off. 2 means a site that costs 1 million a year to run takes 2 million to automate.',
+      'One-off. 2 means a warehouse that costs 1 million a year to run takes 2 million to automate.',
     ],
     ['autoSaves', 'Handling cost it saves', 10, 90, 5, v => v + '%'],
     [
@@ -119,23 +119,23 @@ APP.panels = (() => {
       80,
       5,
       v => v + '%',
-      'On top of the cost per unit in a full site of your own.',
+      'On top of the cost per unit in a full warehouse of your own.',
     ],
   ];
   const LONG = [
     ['years', 'Years to plan', 2, 10, 1, v => v + ' years'],
     ['growth', 'Demand growth a year', -10, 40, 1, v => signed(v, '%')],
     ['inflation', 'Cost inflation a year', 0, 12, 0.5, v => v + '%'],
-    ['pace', 'Most moves in one year', 1, 7, 1, v => (v > 6 ? 'no limit' : `${v} site${v > 1 ? 's' : ''}`)],
+    ['pace', 'Most moves in one year', 1, 7, 1, v => (v > 6 ? 'no limit' : `${v} warehouse${v > 1 ? 's' : ''}`)],
     ['discount', 'Discount rate', 0, 20, 1, v => v + '%'],
     [
       'lead',
-      'Until a new site runs',
+      'Until a new warehouse runs',
       0,
       12,
       1,
       v => (v ? `${v} month${v > 1 ? 's' : ''}` : 'at once'),
-      'Months from the decision until a new or closed site takes effect. Until then the old network does the work.',
+      'Months from the decision until a new or closed warehouse takes effect. Until then the old network does the work.',
     ],
     [
       'overlap',
@@ -144,16 +144,16 @@ APP.panels = (() => {
       6,
       1,
       v => (v ? `${v} month${v > 1 ? 's' : ''}` : 'no'),
-      'A closing site keeps costing money while the customers move.',
+      'A closing warehouse keeps costing money while the customers move.',
     ],
     [
       'overflow',
-      'Space next to a full site costs',
+      'Space next to a full warehouse costs',
       0,
       200,
       10,
       v => v + '% more',
-      'When a site is full in a later year, the rest goes through rented space next door. This is what that asks on top of the cost per unit in your own site.',
+      'When a warehouse is full in a later year, the rest goes through rented space next door. This is what that asks on top of the cost per unit in your own warehouse.',
     ],
   ];
   const ALL = Object.fromEntries([...TARGETS, ...MARKET, ...RUNNING, ...OPERATIONS].map(g => [g[0], g]));
@@ -182,9 +182,9 @@ APP.panels = (() => {
   /* ---------------- goals ---------------- */
   const STYLES = [
     ['Lowest cost', 'The cheapest network that delivers everything', {}],
-    ['Fast delivery', '90% of demand within a day and a half', { fastDays: 1.5, fastShare: 90, dayValue: 10 }],
+    ['Fast delivery', n => `90% of demand within ${quick(n)}`, { fastDays: 1.5, fastShare: 90, dayValue: 10 }],
     ['Low carbon', 'Pays up to 400 to avoid a tonne of CO₂', { carbonPrice: 400 }],
-    ['Low risk', 'No site carries more than 25%, a quarter stays free', { maxShare: 25, spare: 25 }],
+    ['Low risk', 'No warehouse carries more than 25%, a quarter stays free', { maxShare: 25, spare: 25 }],
   ];
   const STEERING = [
     'minSites',
@@ -197,28 +197,33 @@ APP.panels = (() => {
     'maxCountry',
     'spare',
   ];
-  // the goals behind a style, for what a unit is worth in this network
-  const goalsOf = (set, n) => ({
+  // fast is a quarter less than what counts as on time in this network
+  const fastIn = n => Math.max(1, Math.round((+(n || {}).promise || 2) * 1.45) / 2);
+  const quick = n => (fastIn(n) === 1 ? 'a day' : fastIn(n) === 1.5 ? 'a day and a half' : `${fastIn(n)} days`);
+  // the goals behind a style, for what a unit is worth in this network, and how far apart its places are
+  const goalsOf = (set, n = net()) => ({
     ...set,
     ...(set.dayValue && { dayValue: +(set.dayValue * unitScale(n)).toPrecision(3) }),
+    ...(set.fastDays && { fastDays: fastIn(n) }),
   });
-  const isStyle = set => STEERING.every(k => goals()[k] === (goalsOf(set)[k] ?? MODEL.GOALS[k]));
+  const textOf = (text, n = net()) => (typeof text === 'function' ? text(n) : text);
+  const isStyle = set => STEERING.every(k => goals()[k] === (goalsOf(set)[k] ?? APP.usual(net())[k]));
   const styleName = () => (STYLES.find(([, , set]) => isStyle(set)) || ['My mix'])[0];
   const setStyle = name => {
     const set = goalsOf(STYLES.find(s => s[0] === name)[2]);
-    change(name, s => STEERING.forEach(k => (s.goals[k] = set[k] ?? MODEL.GOALS[k])), { panels: true });
+    change(name, s => STEERING.forEach(k => (s.goals[k] = set[k] ?? APP.usual(s.net)[k])), { panels: true });
   };
   const setCount = (n, exactly = true) => {
     const text = !n
-      ? 'The model decides how many sites'
+      ? 'The model decides how many warehouses'
       : exactly
-        ? `Exactly ${n} site${n > 1 ? 's' : ''}`
-        : `At most ${n} site${n > 1 ? 's' : ''}`;
+        ? `Exactly ${n} warehouse${n > 1 ? 's' : ''}`
+        : `At most ${n} warehouse${n > 1 ? 's' : ''}`;
     change(text, s => Object.assign(s.goals, { maxSites: n, minSites: exactly ? n : 0 }), { panels: true });
   };
   const dragging = root => root.contains(document.activeElement) && document.activeElement.type === 'range';
   function styles() {
-    return `<div class="cards" id="styles">${STYLES.map(([name, text, set]) => `<button class="card" data-style="${name}" aria-pressed="${isStyle(set)}"><b>${name}</b><span>${text}</span></button>`).join('')}</div>`;
+    return `<div class="cards" id="styles">${STYLES.map(([name, text, set]) => `<button class="card" data-style="${name}" aria-pressed="${isStyle(set)}"><b>${name}</b><span>${textOf(text)}</span></button>`).join('')}</div>`;
   }
   function renderGoals() {
     const root = $('#side-goals');
@@ -230,15 +235,15 @@ APP.panels = (() => {
     const options = [0, ...ofType('W').map((_, i) => i + 1)];
     root.innerHTML =
       `<h2>What matters most?</h2>${styles()}<h2>Fine-tune</h2>
-      <label class="control">Number of sites<select data-count>${options.map(n => `<option value="${n}" ${G.maxSites === n ? 'selected' : ''}>${n ? (G.minSites || G.maxSites !== n ? 'exactly ' : 'at most ') + n : 'model decides'}</option>`).join('')}</select></label>` +
+      <label class="control">Number of warehouses<select data-count>${options.map(n => `<option value="${n}" ${G.maxSites === n ? 'selected' : ''}>${n ? (G.minSites || G.maxSites !== n ? 'exactly ' : 'at most ') + n : 'model decides'}</option>`).join('')}</select></label>` +
       TARGETS.map(g => slider(g, G[g[0]])).join('');
   }
 
   /* ---------------- setup: the study, the rules, the market ---------------- */
   const SCOPES = [
-    ['all', 'Redesign everything', 'Any site may open or close'],
-    ['add', 'Keep today’s sites', 'Only add new ones where they pay'],
-    ['fewer', 'Consolidate', 'Only choose which of today’s sites to keep'],
+    ['all', 'Redesign everything', 'Any warehouse may open or close'],
+    ['add', 'Keep what we have', 'Only add new warehouses where they pay'],
+    ['fewer', 'Consolidate', 'Only choose which of today’s warehouses to keep'],
   ];
   const setScope = scope => change(SCOPES.find(s => s[0] === scope)[1], s => (s.scope = scope), { panels: true });
   const scopes = () =>
@@ -252,22 +257,22 @@ APP.panels = (() => {
     [
       'sizes',
       'Let the model pick building sizes',
-      'Small, as listed or large for new sites; an extension for today’s. Twice the size costs about 1.6 times as much.',
+      'Small, as listed or large for new warehouses; an extension for today’s. Twice the size costs about 1.6 times as much.',
     ],
     [
       'automate',
-      'Let the model automate sites',
+      'Let the model automate warehouses',
       'Takes money up front, then handling costs less and the building holds a quarter more. The amounts are under “Automation and contract space”.',
     ],
     [
       'rent',
       'Let the model use contract warehouses',
-      'A yearly fee and a price per unit instead of a building of your own: cheap to start and for small volumes. Only for new sites.',
+      'A yearly fee and a price per unit instead of a building of your own: cheap to start and for small volumes. Only for new warehouses.',
     ],
     [
       'single',
-      'Serve each customer from one site',
-      'No customer is split between sites. Takes a little longer to solve.',
+      'Serve each customer from one warehouse',
+      'No customer is split between warehouses. Takes a little longer to solve.',
     ],
   ];
   function renderSetup() {
@@ -278,11 +283,11 @@ APP.panels = (() => {
     root.innerHTML = `<h2>What may change?</h2>${scopes()}
       ${RULES.map(([k, name, text]) => `<label class="switch" title="${escape(text)}"><input type="checkbox" data-rule="${k}" ${G[k] ? 'checked' : ''}><span>${name}</span></label>`).join('')}
       ${slider(['direct', 'Share a source may ship straight to a customer', 0, 100, 10, v => off(v, v + '%', 'none')], G.direct)}
-      <details open><summary>Long-term plan</summary><p class="hint">Used by “Is it worth doing?” and “When should we make each move?”</p>${LONG.map(g => slider(g, S.scenario.longTerm[g[0]], 'long')).join('')}</details>
+      <details open><summary>Long-term plan</summary><p class="hint">Used by “Is it worth the money?” and “When should we make each move?”</p>${LONG.map(g => slider(g, S.scenario.longTerm[g[0]], 'long')).join('')}</details>
       <details><summary>Market</summary>${MARKET.map(g => slider(g, G[g[0]])).join('')}</details>
       <details><summary>Automation and contract space</summary>${RUNNING.map(g => slider(g, G[g[0]])).join('')}</details>
       <details><summary>Operations and costs</summary>${OPERATIONS.map(g => slider(g, G[g[0]])).join('')}</details>
-      <p class="hint">Products, transport, duties and every site and customer can be edited in <button class="link" data-tables>the tables</button>.</p>`;
+      <p class="hint">Products, transport, duties and every warehouse and customer can be edited in <button class="link" data-tables>the tables</button>.</p>`;
     wasOpen.forEach((is, i) => (root.querySelectorAll('details')[i].open = is));
   }
 
@@ -343,7 +348,7 @@ APP.panels = (() => {
     fuel: { name: 'Freight price', min: -50, max: 150, step: 5, size: 30, read: v => signed(v, '%') },
     labor: { name: 'Labor cost', min: -30, max: 150, step: 5, size: 25, read: v => signed(v, '%') },
     outage: {
-      name: 'Site or source down',
+      name: 'Warehouse or source down',
       min: 10,
       max: 100,
       step: 5,
@@ -536,7 +541,7 @@ APP.panels = (() => {
     },
     {
       name: 'Demand falls',
-      text: '20% fewer orders everywhere. Which sites still pay?',
+      text: '20% fewer orders everywhere. Which warehouses still pay?',
       fits: () => true,
       run: s => s.events.push(all({ kind: 'demand', size: -20 })),
     },
@@ -599,8 +604,7 @@ APP.panels = (() => {
         <div class="row">From <select data-e="from" aria-label="From">${months(e.from)}</select> to <select data-e="to" aria-label="To">${months(e.to)}</select></div></div>`;
     };
     const list = S.scenario.events;
-    root.innerHTML = `${list.length ? `<h2>In effect</h2>${list.map(card).join('')}` : ''}
-      <h2>What if…</h2><div class="cards" id="situations">${SITUATIONS.map(x => `<button class="card" data-situation="${x.name}" ${x.fits(net()) ? '' : 'disabled'}><b>${x.name}</b><span>${x.text}</span></button>`).join('')}</div>
+    root.innerHTML = `${list.length ? `<h2>In effect now</h2>${list.map(card).join('')}<h2>And what if…</h2>` : ''}<div class="cards" id="situations">${SITUATIONS.map(x => `<button class="card" data-situation="${x.name}" ${x.fits(net()) ? '' : 'disabled'}><b>${x.name}</b><span>${x.text}</span></button>`).join('')}</div>
       <h2>Or build your own</h2><p class="hint">All-year events change the plan. Shorter ones hit the monthly costs and the live run.</p>
       <div class="chips" id="addEvent">${Object.entries(EVENTS)
         .map(([k, e]) => `<button class="chip" data-kind="${k}">+ ${e.name}</button>`)
@@ -663,6 +667,8 @@ APP.panels = (() => {
     eventName,
     EVENTS,
     STYLES,
+    STEERING,
+    textOf,
     SCOPES,
     SITUATIONS,
     situation,

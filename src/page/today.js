@@ -1,4 +1,4 @@
-// Today's network next to the best plan: a switch on the map, and the opening of a new network. While the best plan is
+// Today's network, the plan before the last change and the best plan: a switch on the map, and the opening of a new network. While the best plan is
 // worked out the map shows what runs today, and then turns it into the best plan while the cost counts along.
 APP.today = (() => {
   const { $, S, ready, place } = APP;
@@ -15,33 +15,38 @@ APP.today = (() => {
   let timer = 0;
   let frame = 0;
   let hurry = false;
-  let next = ''; // the question that opens when the plan is there
 
   const known = () => !!(ready() && !S.behind && S.today && S.today.lanes && S.today.open.length);
   const words = (name, p, cost = p.cost) =>
-    `<span><b>${name}</b> ${count(p.open.length, 'site')}, <b class="count">${money(cost)}</b> a year, ` +
-    `${percent(p.fast)} within ${+S.scenario.goals.fastDays} days</span>`;
+    `<span><b>${name}</b> ${count(p.open.length, 'warehouse')}, <b class="count">${money(cost)}</b> a year, ` +
+    `${percent(p.fast)} within ${count(+S.scenario.goals.fastDays, 'day')}</span>`;
 
   function render() {
     const at = place.lookingAt();
-    const now = act ? act : at === S.today ? 'today' : at ? '' : 'best';
-    $('#between').hidden = !known() || APP.live.on();
+    const old = before();
+    const now = act ? act : !at ? 'best' : at === S.today ? 'today' : at === old ? 'before' : '';
+    $('#between').hidden = !(known() || old) || APP.live.on();
+    $('#showToday').hidden = !known();
+    $('#showBefore').hidden = !old;
     $('#showToday').setAttribute('aria-pressed', now === 'today');
+    $('#showBefore').setAttribute('aria-pressed', now === 'before');
     $('#showBest').setAttribute('aria-pressed', now === 'best');
   }
-  function show(today) {
-    if (today && !known()) return;
-    if (today) return place.look(S.today, words('Today', S.today), { back: false });
+  // the plan that the last change replaced
+  const before = () =>
+    ready() && S.was && S.was.plan && S.was.plan !== S.plan && S.was.plan.lanes ? S.was.plan : null;
+  function show(what) {
+    if (what === 'today' && known()) return place.look(S.today, words('Today', S.today), { back: false, slow: true });
+    if (what === 'before' && before()) return place.look(before(), words('Before your change', before()), { back: false, slow: true }); // prettier-ignore
+    if (what !== 'best') return;
     APP.emit('look', null);
-    place.look(null);
+    place.look(null, '', { slow: true });
   }
 
   /* ---------------- the opening ---------------- */
-  // call it right before a network is loaded; "question" is what the dashboard then answers
-  function open(question = '') {
-    next = '';
+  // call it right before a network is loaded
+  function open() {
     finish();
-    next = question;
     if (calm.matches) return;
     act = 'wait';
     hurry = false;
@@ -81,22 +86,14 @@ APP.today = (() => {
     place.note('');
     place.hold(null);
     render();
-    answer();
-  }
-  function answer() {
-    if (!next || !ready()) return;
-    const question = next;
-    next = '';
-    APP.questions.ask(question);
   }
 
-  $('#showToday').addEventListener('click', () => show(true));
-  $('#showBest').addEventListener('click', () => show(false));
+  $('#showToday').addEventListener('click', () => show('today'));
+  $('#showBefore').addEventListener('click', () => show('before'));
+  $('#showBest').addEventListener('click', () => show('best'));
   // whoever starts working does not have to wait for the end, only for the plan
   const skip = () => (ready() ? finish() : (hurry = true));
   for (const e of ['pointerdown', 'keydown', 'wheel']) addEventListener(e, skip, { capture: true, passive: true });
-  // and whoever picks a question before the plan is final gets that one
-  $('#side-questions').addEventListener('click', e => e.target.closest('[data-q]') && ready() && (next = ''));
 
   APP.on('first', ({ first: plan, trouble }) => {
     if (act === 'wait' && plan && plan.lanes && plan.open.length) showToday(plan, trouble);
@@ -113,9 +110,8 @@ APP.today = (() => {
       }
     }
     render();
-    if (!act && complete) answer();
   });
   APP.on('looking', render);
   APP.on('load', render);
-  return { open, finish, render };
+  return { open, finish, render, show };
 })();

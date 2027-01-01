@@ -277,7 +277,7 @@ const SLIDES = (() => {
       );
       if (d.knock && d.knock.rows.length)
         s.table(
-          'If a site goes down',
+          'If a warehouse goes down',
           LEFT + 452,
           112,
           [

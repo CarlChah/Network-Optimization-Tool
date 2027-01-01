@@ -12,9 +12,16 @@ const APP = (() => {
   const sum = (list, f = x => x) => list.reduce((t, x) => t + f(x), 0);
   const short = NetworkMap.short;
   const LONG_TERM = { ...DECISION.LONG_TERM };
+  // what counts as on time differs: across a country, or across the world
+  const inDays = () => `${+goals().fastDays} day${+goals().fastDays === 1 ? '' : 's'}`; // how fast “on time” is
+  const usual = net => ({ ...MODEL.GOALS, ...(+net.promise > 0 && { fastDays: +net.promise }) });
+  // "problem" is what the user says is going on, "asked" the questions they want answered: both from the setup
+  const ASKED = ['best', 'decide', 'inplace', 'count', 'robust'];
   const fresh = (net, more = {}) => ({
     net,
-    goals: { ...MODEL.GOALS },
+    problem: 'look',
+    asked: [...ASKED],
+    goals: usual(net),
     scope: 'all',
     sites: {},
     blocked: [],
@@ -24,12 +31,12 @@ const APP = (() => {
   });
 
   const S = {
-    scenario: fresh(SAMPLES.templates.northAmerica()),
+    scenario: fresh(SAMPLES.list[0].make()),
     past: [],
     future: [],
     saved: [],
     compare: 'today',
-    view: 'strategy',
+    view: 'answers',
     mine: null, // the numbers and charts the user picked for their own dashboard
     plan: null,
     today: null,
@@ -40,6 +47,8 @@ const APP = (() => {
     month: 0,
     selected: null,
     told: '',
+    back: false, // a new visit, with a scenario kept from the last one
+    was: null, // the plan before the last change, and the numbers of its year: { plan, label }
     first: true, // nothing stored yet: show the start screen
   };
 
@@ -50,8 +59,10 @@ const APP = (() => {
     if (study) {
       Object.assign(S, study);
       S.mine = kept.mine || null;
-      S.view = kept.view || 'strategy';
+      S.view = kept.view || 'answers';
+      S.scenario.asked ||= [...ASKED];
       S.first = false;
+      S.back = !sessionStorage.getItem(STORE); // a page loaded again just goes on
     }
   } catch {
     /* storage is off: start from the sample */
@@ -63,6 +74,7 @@ const APP = (() => {
       try {
         const { scenario, saved, mine, view } = S;
         localStorage.setItem(STORE, JSON.stringify({ scenario, saved, mine, view }));
+        sessionStorage.setItem(STORE, 1);
       } catch {
         /* storage is off or full */
       }
@@ -103,6 +115,8 @@ const APP = (() => {
     net().demand.length || net().distance
       ? DISTANCE.of(net())
       : DISTANCE.speak(/^en-(US|GB)$/i.test(navigator.language) ? 'miles' : 'km');
+  // the steps in which delivery days are told apart: a network that spans oceans needs longer ones
+  const daySteps = () => (+goals().fastDays > 2.5 ? [2, 4, 7, 14] : [1, 2, 3, 4]);
   const ready = () => !!(S.plan && S.plan.lanes);
   // whether the plan on screen is one for the network on screen, and not for the one before the last change
   const current = () => ready() && planned === version;
@@ -125,7 +139,7 @@ const APP = (() => {
       const today = MODEL.today(scenario);
       const trouble = DECISION.trouble(scenario, today);
       if (job.first) post({ first: today, trouble }); // known at once, and something to look at
-      const best = MODEL.solve(scenario, { onDraft: draft => post({ draft, today, trouble }) });
+      const best = MODEL.solve(scenario, { sure: true, onDraft: draft => post({ draft, today, trouble }) });
       if (!best.lanes) return { plan: best };
       post({ plan: best, today, trouble });
       return {
@@ -299,6 +313,7 @@ const APP = (() => {
         S.knock = r.knock;
         S.told = tellYear(S.told);
       }
+      if (S.points && !S.stale) S.points = S.points.map(withOwn);
       if (mine === version && !r.draft) emit('busy', false);
       emit('plan', { quick, complete: !!r.months, draft: !!r.draft });
     };
@@ -315,13 +330,21 @@ const APP = (() => {
         curves.ask({ kind: 'curve', scenario: S.scenario }).then(
           points => {
             if (mine !== version) return;
-            S.points = points;
+            S.points = points.map(withOwn);
             S.stale = false;
             emit('curve');
           },
           () => {},
         );
       }, 300);
+  }
+
+  // the plan took a longer search than the single numbers of warehouses, so it speaks for its own
+  function withOwn(point) {
+    const p = S.plan;
+    return p && p.lanes && p.open.length === point.n && p.unmet <= point.unmet && p.cost < point.cost
+      ? { ...point, cost: p.cost, days: p.days, unmet: p.unmet, open: p.open, keep: MODEL.keep(p) }
+      : point;
   }
 
   /* ---------------- longer questions, kept until the scenario changes ---------------- */
@@ -373,11 +396,13 @@ const APP = (() => {
       if (S.past.length > 60) S.past.shift();
       S.anchor = ready() ? S.plan : null;
       S.anchorYear = yearCost(S.months);
+      S.was = S.anchor && { plan: S.anchor, label: what };
     }
     lastKey = key;
     lastTime = now;
     S.future = [];
     label = what;
+    if (S.was) S.was.label = what;
     edit(S.scenario);
     after(quick, panels);
   }
@@ -386,6 +411,7 @@ const APP = (() => {
   function release(what) {
     lastKey = '';
     label = what;
+    if (S.was) S.was.label = what;
     after(false, false);
   }
   function after(quick, panels) {
@@ -405,12 +431,15 @@ const APP = (() => {
     if (!from.length) return;
     to.push(clone(S.scenario));
     const { name } = S.scenario.net;
+    const { asked } = S.scenario;
     S.scenario = from.pop();
+    if (name === S.scenario.net.name) S.scenario.asked = asked; // what to answer is no step to take back
     lastKey = '';
     label = what;
     // stepping back over “load another network” leaves nothing to compare with
     const same = ready() && name === S.scenario.net.name;
     S.anchor = same ? S.plan : null;
+    S.was = S.anchor && { plan: S.anchor, label: what };
     if (!same) {
       S.plan = S.today = S.months = S.points = S.knock = null;
       loaded = version; // a plan still on its way belongs to the other network
@@ -422,12 +451,14 @@ const APP = (() => {
   const undo = () => restore(S.past, S.future, 'Undone');
   const redo = () => restore(S.future, S.past, 'Redone');
   function load(scenario, what) {
-    S.past.push(clone(S.scenario));
+    if (!S.first) S.past.push(clone(S.scenario));
+    S.first = false;
     S.future = [];
     S.scenario = scenario;
+    scenario.asked ||= [...ASKED]; // a study from before there were questions to pick
     S.selected = null;
     S.month = 0;
-    S.anchor = null;
+    S.anchor = S.was = null;
     S.plan = S.today = S.months = S.points = S.knock = null;
     loaded = version;
     label = what;
@@ -445,7 +476,7 @@ const APP = (() => {
     if (Math.abs(delta) < Math.max(500, before.cost * 5e-5)) return told;
     const missed = now.unmet - before.unmet;
     const orders = missed > 1 ? `, with ${CHARTS.number(missed)} ${unit()} not delivered` : '';
-    return `${label}: the same sites stay best, but the year costs ${CHARTS.money(Math.abs(delta))} ${delta > 0 ? 'more' : 'less'}${orders}.`;
+    return `${label}: the same warehouses stay best, but the year costs ${CHARTS.money(Math.abs(delta))} ${delta > 0 ? 'more' : 'less'}${orders}.`;
   }
 
   /* ---------------- what the last change did, in a sentence or two ---------------- */
@@ -472,7 +503,7 @@ const APP = (() => {
     if (started.length)
       parts.push(`${opened.length || closed.length ? 'it' : 'the plan'} now buys from ${list(started)}`);
     if (stopped.length) parts.push(`nothing comes from ${list(stopped)} any more`);
-    if (moved.length) parts.push(`${moved.length} customer${moved.length > 1 ? 's change' : ' changes'} site`);
+    if (moved.length) parts.push(`${moved.length} customer${moved.length > 1 ? 's get' : ' gets'} another warehouse`);
     if (Math.abs(delta) > Math.max(500, before.cost * 5e-5)) {
       const by = now.terms
         .map((t, i) => ({ label: t.label.toLowerCase(), d: t.cost - before.terms[i].cost }))
@@ -490,6 +521,9 @@ const APP = (() => {
     S,
     BASEMAP,
     LONG_TERM,
+    usual,
+    inDays,
+    daySteps,
     clone,
     sum,
     short,
@@ -528,7 +562,7 @@ const APP = (() => {
       label = what;
       emit('panels');
       emit('scenario');
-      solve();
+      if (!S.first) solve(); // the setup comes before the first plan
     },
   };
 })();
