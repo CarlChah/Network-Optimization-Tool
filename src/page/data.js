@@ -112,8 +112,8 @@ APP.data = (() => {
     if (!ship) return '';
     const f = ship.made.facts;
     return `<h4>What the file cannot say</h4><div class="asks">${codes()}
-      ${field('inbound', 'Where do the goods come from?', settings.tariffs && home() ? '<b>Tariffs only touch goods from abroad.</b> If they come in through a port, say where they were made: “Long Beach, CA from China”.' : f.guess ? 'Ports, plants or suppliers. This can change the answer: until you say, they arrive at today’s sites, and a new site pays for moving them on.' : 'Each customer’s goods come from the best placed of these.', 'placeholder="Los Angeles, CA from China; Savannah, GA"')}
-      <label class="ask"><b>How full are today’s sites?</b><select data-ship="full">${[60, 70, 80, 85, 90, 95, 100].map(v => `<option value="${v}"${v === +(ship.options.full || 85) ? ' selected' : ''}>${v}%</option>`).join('')}</select><span>Sets how much they can grow before you need space.</span></label></div>`;
+      ${field('inbound', 'Where do the goods come from?', settings.tariffs && home() ? '<b>Tariffs only touch goods from abroad.</b> If they come in through a port, say where they were made: “Long Beach, CA from China”.' : f.guess ? 'Ports, plants or suppliers. This can change the answer: until you say, they arrive at today’s warehouses, and a new warehouse pays for moving them on.' : 'Each customer’s goods come from the best placed of these.', 'placeholder="Los Angeles, CA from China; Savannah, GA"')}
+      <label class="ask"><b>How full are today’s warehouses?</b><select data-ship="full">${[60, 70, 80, 85, 90, 95, 100].map(v => `<option value="${v}"${v === +(ship.options.full || 85) ? ' selected' : ''}>${v}%</option>`).join('')}</select><span>Sets how much they can grow before you need space.</span></label></div>`;
   }
   // last year's bills next to what the model gets for the same year
   function books() {
@@ -132,8 +132,8 @@ APP.data = (() => {
     const far = Object.keys(b.by).filter(k => bills[k] > 0 && (b.by[k] > 2.5 || b.by[k] < 0.4));
     return `<h4>Does it match last year’s books?</h4><table class="books"><thead><tr><th>Today’s network</th><th class="num">The model</th><th class="num">You paid</th><th></th></tr></thead><tbody>
       ${row('freight', 'Freight to customers', ship && ship.made.facts.bill ? 'Your figure is added up from the file' : 'All carriers, a year')}
-      ${row('warehouses', 'Warehouses', 'Rent, labor and overhead of the sites that run today')}</tbody></table>
-      ${far.length ? `<p class="warn">That is far from typical. Check what one unit is and how many fill a truck.</p>` : ''}${b.before.unmet > 0.001 ? `<p class="warn">Today’s sites cannot carry ${percent(b.before.unmet, 1)} of the demand, so the figures are too low. Check their capacity.</p>` : ''}`;
+      ${row('warehouses', 'Warehouses', 'Rent, labor and overhead of the warehouses that run today')}</tbody></table>
+      ${far.length ? `<p class="warn">That is far from typical. Check what one unit is and how many fill a truck.</p>` : ''}${b.before.unmet > 0.001 ? `<p class="warn">Today’s warehouses cannot carry ${percent(b.before.unmet, 1)} of the demand, so the figures are too low. Check their capacity.</p>` : ''}`;
   }
   const day = t => new Date(t).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' }); // prettier-ignore
   // duties, tariffs and stock all follow what the goods are worth, so a guess is not good enough where they count
@@ -173,7 +173,7 @@ APP.data = (() => {
           ? 'customers'
           : `markets, out of ${number(f.points)} places${f.spread >= 1 ? `, ${number(far.show.far(f.spread))} ${far.unit} away on average` : ''}`,
       ],
-      [number(of('W')), `sites, ${n.facilities.filter(f => f.existing).length} running today`],
+      [number(of('W')), `warehouses, ${n.facilities.filter(f => f.existing).length} running today`],
       [number(of('S')), of('S') === 1 ? 'source' : 'sources'],
       [number(sum(n.demand, d => d.qty)), `${escape(unit)} of demand a year`],
       [number(sum(n.facilities, f => f.capacity)), 'capacity a year'],
@@ -262,8 +262,8 @@ APP.data = (() => {
         ${
           settings.newer
             ? `<div><h3>The latest list of shipments</h3><p>As your transport or order system exports it: where from, where to, how much, and what was paid. The last twelve months are best. A few months will do: they are scaled to a year, and the season is taken into account.</p></div>`
-            : `<div><h3>A list of shipments</h3><p>As your transport or order system exports it: where from, where to, how much. Customers, today’s sites, seasons and freight prices come out of it.</p><div class="actions"><button class="btn" data-try>See it with an example</button><button class="btn" data-get="shipments">Get the example file</button></div></div>
-        <div><h3>Or the workbook</h3><p>Customers, sites and sources in three short tables, and every cost you know.</p><div class="actions"><button class="btn" data-get="blank">Empty, one example row each</button><button class="btn" data-get="map"${net().nodes.length ? '' : ' disabled'}>Filled with the map on screen</button></div></div>`
+            : `<div><h3>A list of shipments</h3><p>As your transport or order system exports it: where from, where to, how much. Customers, today’s warehouses, seasons and freight prices come out of it.</p><div class="actions"><button class="btn" data-try>See it with an example</button><button class="btn" data-get="shipments">Get the example file</button></div></div>
+        <div><h3>Or the workbook</h3><p>Customers, warehouses and sources in three short tables, and every cost you know.</p><div class="actions"><button class="btn" data-get="blank">Empty, one example row each</button><button class="btn" data-get="map"${net().nodes.length ? '' : ' disabled'}>Filled with the map on screen</button></div></div>`
         }
         <label class="drop" id="drop"><input type="file" id="file" multiple accept=".xlsx,.csv,.tsv,.txt,.json" class="hidden-input"><b>Drop an Excel file or CSVs here</b><span>or click to choose. You can also copy cells in Excel and paste them here with Ctrl+V.</span></label>
       </div>
@@ -432,7 +432,7 @@ APP.data = (() => {
             ? '<p class="warn">That is far from the volume before. Check that the file has every shipment, in the same unit.</p>'
             : ''
       }
-      <p>Your sites, costs and settings stay as they are, and the plan on screen is saved. Then you see what changed and whether that plan is still the right one.</p>
+      <p>Your warehouses, costs and settings stay as they are, and the plan on screen is saved. Then you see what changed and whether that plan is still the right one.</p>
       ${notes.length ? `<ul class="issues soft">${notes.map(t => `<li>${t}</li>`).join('')}</ul>` : ''}${ship.made.facts.unplaced.length ? `<div class="asks">${codes()}</div>` : ''}${columns()}${adjusted}
       <div class="actions go"><span class="hint">${seen}</span><button class="btn" data-again>Start over</button><button class="btn${m.share < 0.5 ? ' primary' : ''}" data-fresh>Start a new network with it</button><button class="btn${m.share < 0.5 ? '' : ' primary large'}" data-renew>Does the plan still hold?</button></div></div>`;
   }
@@ -599,14 +599,14 @@ APP.data = (() => {
     if (b.dataset.use != null && result && result.net) {
       box.close();
       const chosen = APP.panels.goalsOf(settings.goals || {}, result.net);
-      const { run, ask = result.net.facilities.some(f => f.existing) ? 'decide' : '', tariffs, ...more } = settings; // prettier-ignore
+      const { run, tariffs, ...more } = settings;
       const goals = { ...MODEL.GOALS, ...chosen, lostSale: lostSale(result.net), stopCharge: Math.round(MODEL.GOALS.stopCharge * MONEY.rate(result.net.currency)) }; // prettier-ignore
       if (ship) goals.sizes = 1; // the file says nothing about how large a new site should be
       result.net.assumed = assumed();
       const scenario = APP.fresh(result.net, { ...more, goals });
       if (run) run(scenario); // the problem picked on the first screen
-      APP.today.open(ask);
-      APP.load(scenario, ask ? '' : 'Here is the best plan for your network');
+      APP.today.open();
+      APP.load(scenario, '');
     }
   });
   box.addEventListener('change', e => {
@@ -682,9 +682,9 @@ APP.data = (() => {
           ['Cost a year ($)', r(p.cost), today ? r(today.cost) : ''],
           ...p.terms.map(t => ['  ' + t.label, r(t.cost), then(t.label)]),
           ['One-off investment ($)', r(APP.dashboard.investment(p)), ''],
-          ['Sites running', p.open.length, today ? today.open.length : ''],
+          ['Warehouses running', p.open.length, today ? today.open.length : ''],
           ['Average days to customers', r(p.days), today ? r(today.days) : ''],
-          [`Share of demand within ${goals().fastDays} days`, r(p.fast), today ? r(today.fast) : ''],
+          [`Share of demand within ${APP.inDays()}`, r(p.fast), today ? r(today.fast) : ''],
           ['Demand', r(p.demand), today ? r(today.demand) : ''],
           ['Delivered', r(p.served), today ? r(today.served) : ''],
           ['Freight CO2 (tonnes)', r(p.co2), today ? r(today.co2) : ''],
@@ -692,7 +692,7 @@ APP.data = (() => {
           [
             'How sure',
             p.sharing
-              ? 'best found, together with the rounds of every site'
+              ? 'best found, together with the rounds of every warehouse'
               : p.status === 'optimal'
                 ? `proven best, to within ${r(Math.max(p.gap, 1e-4) * 100)}%`
                 : `within ${r(p.gap * 100)}% of the best possible`,
@@ -701,9 +701,9 @@ APP.data = (() => {
         ],
       },
       {
-        name: 'Sites',
+        name: 'Warehouses',
         headers: [
-          'Site',
+          'Warehouse',
           'What to do',
           'Runs today',
           'Decided by',
@@ -839,7 +839,7 @@ APP.data = (() => {
         rows: [
           ['What may change', APP.panels.SCOPES.find(s => s[0] === S.scenario.scope)[1]],
           [
-            'Number of sites',
+            'Number of warehouses',
             goals().maxSites ? `${goals().minSites ? 'exactly' : 'at most'} ${goals().maxSites}` : 'the model decides',
           ],
           ...APP.panels.settings(),

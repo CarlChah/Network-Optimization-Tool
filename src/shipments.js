@@ -648,8 +648,10 @@ const SHIPMENTS = (() => {
       ...(!kind ? [`One pallet is ${PALLET} kg (about 1,100 lb)`] : []),
       ...(yearly > 1.02 && span <= 350 ? [`The file covers ${span} days; volumes are scaled to a full year`] : []),
       ...facts.unplaced.filter(x => x.as).map(x => `“${x.name}” is a warehouse in ${x.as}`),
-      `Today’s sites are ${Math.round(busy * 100)}% full`,
-      ...(guess ? ['Goods arrive at the sites that run today, and moving them on to a new site costs freight'] : []),
+      `Today’s warehouses are ${Math.round(busy * 100)}% full`,
+      ...(guess
+        ? ['Goods arrive at the warehouses that run today, and moving them on to a new warehouse costs freight']
+        : []),
       ...(fresh.length ? [`Places looked at for a new site: ${fresh.map(c => c.name).join(', ')}`] : []),
     ];
     return { report: R, map, unit, perVehicle, parcel, facts, assumed, tables };

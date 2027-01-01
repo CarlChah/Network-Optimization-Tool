@@ -24,7 +24,7 @@ const STUDY = (() => {
     facilities: ['id products', 'capacity fixed_cost open_cost close_cost handling_cost min_load lease existing'],
     products: ['id', 'value capacity_use cost_factor articles'],
     modes: [
-      'id zones',
+      'id zones over',
       `cost_per_km cost_per_trip vehicle_units speed_km_per_day handling_days ef_kg_per_km ef_kg_per_unit_km outbound
        cost_per_unit cost_per_unit_km min_charge`,
     ],
@@ -56,6 +56,7 @@ const STUDY = (() => {
     const net = { name: text(n.name) || 'My network', unit: text(n.unit, 20) || 'units' };
     if (n.distance === 'miles' || n.distance === 'km') net.distance = n.distance;
     if (MONEY_.has(n.currency)) net.currency = n.currency;
+    if (number(n.promise) > 0) net.promise = number(n.promise);
     for (const [k, fields] of Object.entries(TABLES)) if (n[k] != null) net[k] = table(n[k], fields);
     if (list(n.season).length === 12) net.season = n.season.map(number);
     if (list(n.assumed).length)
@@ -109,6 +110,8 @@ const STUDY = (() => {
     if (!net) return null;
     return {
       net,
+      ...(s.problem && { problem: text(s.problem, 20) }),
+      ...(Array.isArray(s.asked) && { asked: texts(s.asked).slice(0, 20) }),
       goals: known(s.goals, GOALS),
       scope: oneOf(s.scope, ['all', 'add', 'fewer'], 'all'),
       sites: Object.fromEntries(
@@ -132,6 +135,12 @@ const STUDY = (() => {
       })),
     );
   }
+  // what older files call these costs
+  const RENAMED = {
+    'Running the sites': 'Warehouse costs',
+    'Site changes': 'Opening and closing',
+    'Stock at the sites': 'Stock on hand',
+  };
   function plan(p, i) {
     const was = isObject(p) && scenario(p.scenario);
     if (!was || !isObject(p.summary)) return null;
@@ -140,7 +149,7 @@ const STUDY = (() => {
     summary.open = texts(s.open);
     summary.terms = list(s.terms)
       .filter(isObject)
-      .map(t => ({ label: text(t.label), cost: number(t.cost) }));
+      .map(t => ({ label: RENAMED[t.label] || text(t.label), cost: number(t.cost) }));
     if (isObject(s.keep)) {
       summary.keep = {
         sites: Object.fromEntries(map(s.keep.sites, v => text(v))),

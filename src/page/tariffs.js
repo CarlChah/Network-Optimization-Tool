@@ -1,4 +1,4 @@
-// "Pay the tariff, switch or move?": what a new tariff costs if the company keeps buying as it does, what is left of it
+// "What would a tariff cost us?": what a new tariff costs if the company keeps buying as it does, what is left of it
 // with other suppliers, and what new sites add to that. Without a tariff under What if, it plays one as an example.
 APP.tariffs = (() => {
   const { $, S, unit, short, sum, ready } = APP;
@@ -28,7 +28,7 @@ APP.tariffs = (() => {
     const each = `A new supplier without the tariff may ask up to ${price(r.pay / r.units)} a unit more than the ones you have, and still be the cheaper one.`; // prettier-ignore
     if (!(r.pay > 0)) {
       const from = [...r.rows].sort((a, b) => b.before - a.before).map(x => x.id);
-      return `<b>Nothing to do.</b> ${what(r)} does not touch what today’s sites buy: it comes from ${names(from)}.`;
+      return `<b>Nothing to do.</b> ${what(r)} does not touch what today’s warehouses buy: it comes from ${names(from)}.`;
     }
     const all = saves > 0.9 * r.pay;
     if (saves > 0.05 * r.pay) {
@@ -47,10 +47,10 @@ APP.tariffs = (() => {
   }
   // does the tariff also change which sites are the best ones?
   function moves(r) {
-    if (!r.best) return 'Working out what it means for the sites…';
+    if (!r.best) return 'Working out what it means for the warehouses…';
     const [comes, goes] = [sites(r.best.open, r.calm.open), sites(r.calm.open, r.best.open)];
     if (!comes.length && !goes.length)
-      return 'The best sites are the same ones with and without this tariff, so it is no reason to move.';
+      return 'The best warehouses are the same ones with and without this tariff, so it is no reason to move.';
     const how = [goes.length && `${names(goes)} would be in it without the tariff`, comes.length && `${names(comes)} ${comes.length > 1 ? 'are' : 'is'} in it because of the tariff`].filter(Boolean); // prettier-ignore
     return `The tariff also changes the best network: ${how.join(', ')}.`;
   }
@@ -93,7 +93,7 @@ APP.tariffs = (() => {
     if (r.best) {
       const [opens, closes] = [sites(r.best.open, r.open), sites(r.open, r.best.open)];
       if (opens.length || closes.length)
-        table.push(row('And move sites', [opens.length && `open ${opens.length > 2 ? opens.length : names(opens)}`, closes.length && `close ${closes.length > 2 ? closes.length : names(closes)}`].filter(Boolean).join(', '), r.best.cost, 'then')); // prettier-ignore
+        table.push(row('And move warehouses', [opens.length && `open ${opens.length > 2 ? opens.length : names(opens)}`, closes.length && `close ${closes.length > 2 ? closes.length : names(closes)}`].filter(Boolean).join(', '), r.best.cost, 'then')); // prettier-ignore
     }
     const [more] = r.more;
     const turn = turns(r);
@@ -114,7 +114,7 @@ APP.tariffs = (() => {
     ].filter(Boolean);
     const list = [...r.rows].sort((x, y) => y.after + y.before - x.after - x.before).slice(0, 8);
     body.innerHTML = `<p class="say">${verdict(r)}</p>
-      <div class="knobs">${r.example ? `<label>Example <select data-tariff="size">${SIZES.map(v => `<option value="${v}"${v === size ? ' selected' : ''}>+${v} points on everything from abroad</option>`).join('')}</select></label><button class="btn small" data-tariff="use" title="Puts it under What if, so that every plan from here on includes it">Plan with this tariff</button>` : change}${room(r).guess ? '<button class="btn small" data-tariff="prices" title="The data does not say, so they all sell at the value of the goods">Set what each source asks</button>' : ''}<button class="btn small" data-tariff="decide">Is it worth moving sites?</button></div>
+      <div class="knobs">${r.example ? `<label>Example <select data-tariff="size">${SIZES.map(v => `<option value="${v}"${v === size ? ' selected' : ''}>+${v} points on everything from abroad</option>`).join('')}</select></label><button class="btn small" data-tariff="use" title="Puts it under What if, so that every plan from here on includes it">Plan with this tariff</button>` : change}${room(r).guess ? '<button class="btn small" data-tariff="prices" title="The data does not say, so they all sell at the value of the goods">Set what each source asks</button>' : ''}<button class="btn small" data-tariff="decide">Is it worth moving warehouses?</button></div>
       <div class="finding wins"><div class="facts"><table class="ways"><thead><tr><th colspan="2">What you can do</th><th class="run"></th><th class="num">Costs a year more than before</th></tr></thead><tbody>${table.join('')}</tbody></table>
         <table><thead><tr><th>Bought from, ${escape(unit())} a year</th><th class="num">Before</th><th class="num">Switched</th>${r.best ? '<th class="num">Best network</th>' : ''}</tr></thead><tbody>${list
           .map(
@@ -146,5 +146,21 @@ APP.tariffs = (() => {
       { panels: true },
     );
   });
-  return { draw, can };
+  // the same in a line, and one more
+  function gist() {
+    const r = can() && APP.answerTo('tariffs').result;
+    if (!r || !r.taxed.length)
+      return ['No tariff touches this network', 'All goods come from where most of them are sold.'];
+    if (!(r.pay > 0)) return ['Nothing to do', `${what(r)} does not touch what you buy.`.replace(/&amp;/g, '&')];
+    const saves = r.pay - r.same;
+    const points = Math.max(...r.taxed.map(t => t.size));
+    const lead = `+${number(points)} points on goods from abroad ${r.example ? 'would cost' : 'cost'} ${money(r.pay)} a year`;
+    return saves > 0.05 * r.pay
+      ? [
+          'Switch suppliers first',
+          `${lead}, ${saves > 0.9 * r.pay ? 'and switching avoids nearly all of it' : `${money(r.same)} if you switch`}.`,
+        ]
+      : ['Pay it', `${lead}, and switching saves next to nothing.`];
+  }
+  return { draw, can, ask, gist };
 })();

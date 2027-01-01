@@ -60,7 +60,7 @@ const TEMPLATE = (() => {
           0,
           'Deliveries a week; sets how full trucks are',
           3,
-          'As in Setup (5)',
+          'As under Rules (5)',
           ['deliveries per week'],
         ],
         [
@@ -224,7 +224,7 @@ const TEMPLATE = (() => {
           0,
           'Different articles in it; 1 if it is a single one',
           40,
-          'As in Setup (40)',
+          'As under Rules (40)',
           ['article count', 'number of articles', 'sku count', 'number of skus'],
         ],
       ],
@@ -262,6 +262,7 @@ const TEMPLATE = (() => {
         ['co2_per_km', 'number', 0, 'kg of CO₂ per vehicle and km', 1.05, '0', ['ef kg per km']],
         ['co2_per_unit_km', 'number', 0, 'kg of CO₂ per unit and km', 0.08, '0', ['ef kg per unit km']],
         ['to_customers', 'yes', 0, 'yes if it can deliver to customers', 'yes', 'Yes', ['outbound']],
+        ['runs_on', 'text', 0, 'land or sea, where water parts your places', 'land', 'Goes anywhere', ['over']],
       ],
     },
     duties: {
@@ -486,6 +487,7 @@ const TEMPLATE = (() => {
         co2_per_km: m.ef_kg_per_km,
         co2_per_unit_km: m.ef_kg_per_unit_km,
         to_customers: yes(+m.outbound !== 0),
+        runs_on: m.over,
       })),
       duties: net.duties || [],
       rates: net.rates || [],
@@ -972,6 +974,7 @@ const TEMPLATE = (() => {
       ef_kg_per_km: r.co2_per_km || 0,
       ef_kg_per_unit_km: r.co2_per_unit_km || 0,
       outbound: r.to_customers ?? 1,
+      ...(/^(land|sea)$/i.test(r.runs_on || '') && { over: r.runs_on.toLowerCase() }),
     }));
     const zone = /^\s*\d+(\.\d+)?\s*[:=]\s*\$?\s*\d+(\.\d+)?\s*$/; // "240: 7.9"
     for (const m of modes)

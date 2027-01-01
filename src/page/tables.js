@@ -5,7 +5,7 @@ APP.tables = (() => {
   const place = APP.place;
   let tab = 'sites';
   const TABS = {
-    sites: 'Sites',
+    sites: 'Warehouses',
     customers: 'Customers',
     sources: 'Sources',
     lanes: 'Lanes',
@@ -20,7 +20,7 @@ APP.tables = (() => {
       ['value', 'Value ($)'],
       ['capacity_use', 'Space per unit'],
       ['cost_factor', 'Part-load price factor'],
-      ['articles', 'Articles in it (0 = as in Setup)'],
+      ['articles', 'Articles in it (0 = as under Rules)'],
     ],
     modes: [
       ['id', 'Mode', 'name'],
@@ -36,6 +36,7 @@ APP.tables = (() => {
       ['ef_kg_per_km', 'kg CO₂ per vehicle @', '', 'per'],
       ['ef_kg_per_unit_km', 'kg CO₂ per unit @', '', 'per'],
       ['outbound', 'Delivers to customers', 'yes'],
+      ['over', 'Runs on (land, sea or empty for both)', 'text'],
     ],
     duties: [
       ['from_country', 'From', 'text'],
@@ -62,7 +63,7 @@ APP.tables = (() => {
       const p = shown();
       return table(
         [
-          'Site',
+          'Warehouse',
           'Status',
           'In this plan',
           '#Throughput',

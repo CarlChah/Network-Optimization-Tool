@@ -1,4 +1,4 @@
-// "Is it worth doing?": the options next to each other with their money in and out, what waiting costs, what happens if
+// "Is it worth the money?": the options next to each other with their money in and out, what waiting costs, what happens if
 // the assumptions are wrong, and what to do next. The numbers come from decision.js; the brief uses the same words.
 APP.decision = (() => {
   const { $, S, short, unit, facility, sum, list: names } = APP;
@@ -37,6 +37,14 @@ APP.decision = (() => {
       .filter(s => s.moves.length)
       .map(s => `${verbs(s.moves)} ${s.year === 1 ? 'now' : `in year ${s.year}`}`);
     return capital(parts.join(', '));
+  }
+  // only the first of them: "First open Dallas, then 3 more moves until year 4"
+  function first(row) {
+    const steps = row.steps.filter(s => s.moves.length);
+    if (steps.length < 2) return moves(row);
+    const later = steps.slice(1).reduce((n, s) => n + s.moves.length, 0);
+    const [{ year, moves: list }] = steps;
+    return `${year === 1 ? 'First' : `In year ${year}`} ${verbs(list)}, then ${later} more move${later > 1 ? 's' : ''} until year ${steps.at(-1).year}`;
   }
   function name(row) {
     if (row.id === 'stay') return 'Change nothing';
@@ -127,14 +135,14 @@ APP.decision = (() => {
   function dry(r) {
     const gap = shortage(r);
     return gap
-      ? `From year ${gap.year} the sources cannot keep up, whatever the sites: ${percent(gap.left)} of demand goes undelivered in year ${r.options.years}.`
+      ? `From year ${gap.year} the sources cannot keep up, whatever the warehouses: ${percent(gap.left)} of demand goes undelivered in year ${r.options.years}.`
       : '';
   }
   function verdict(r) {
     const p = best(r);
     const years = r.options.years;
     if (p.id === 'stay' && dry(r))
-      return ['Find more supply first.', `${dry(r)} With what they deliver, no change of sites pays for itself.`];
+      return ['Find more supply first.', `${dry(r)} With what they deliver, no change of warehouses pays for itself.`];
     if (p.id === 'stay')
       return [
         'Not now: today’s network is the right one.',
@@ -166,10 +174,10 @@ APP.decision = (() => {
     const parts = [
       fast &&
         p.end.fast - old.end.fast > 0.01 &&
-        `${percent(p.end.fast)} of demand arrives within ${+G.fastDays} days instead of ${percent(old.end.fast)}`,
+        `${percent(p.end.fast)} of demand arrives within ${APP.inDays()} instead of ${percent(old.end.fast)}`,
       G.maxShare < 100 &&
         old.largest - p.largest > 0.01 &&
-        `the largest site carries ${percent(p.largest)} of the volume instead of ${percent(old.largest)}`,
+        `the largest warehouse carries ${percent(p.largest)} of the volume instead of ${percent(old.largest)}`,
       G.carbonPrice > 0 &&
         old.end.co2 - p.end.co2 > old.end.co2 * 0.01 &&
         `freight emits ${percent(1 - p.end.co2 / old.end.co2)} less CO₂`,
@@ -185,10 +193,10 @@ APP.decision = (() => {
     return (
       `If nothing changes, the network costs ${money(first.cost)} in year 1 and ${money(last.cost)} in year ${last.year}.` +
       (full
-        ? ` Today’s sites are full from year ${full.year}${last.over > 0.002 ? `; by year ${last.year}, ${percent(last.over)} of the volume goes through rented space next door, which costs ${r.options.overflow}% more a unit` : ''}.`
+        ? ` Today’s warehouses are full from year ${full.year}${last.over > 0.002 ? `; by year ${last.year}, ${percent(last.over)} of the volume goes through rented space next door, which costs ${r.options.overflow}% more a unit` : ''}.`
         : '') +
       (dry
-        ? ` From year ${dry.year} the sources run short, whatever the sites: ${percent(last.unmet)} of demand cannot be delivered in year ${last.year}.`
+        ? ` From year ${dry.year} the sources run short, whatever the warehouses: ${percent(last.unmet)} of demand cannot be delivered in year ${last.year}.`
         : '')
     );
   }
@@ -204,7 +212,7 @@ APP.decision = (() => {
     const by = is - was;
     if (p.id === 'stay' || was == null || Math.abs(by) < Math.max(5e4, 0.02 * was)) return '';
     return by > 0
-      ? `More sites hold more stock: goods worth about ${money(by)} more than today. That money is not in the one-off costs; what it costs to have it tied up is in every year, at ${+S.scenario.goals.holding}% of its value.`
+      ? `More warehouses hold more stock: goods worth about ${money(by)} more than today. That money is not in the one-off costs; what it costs to have it tied up is in every year, at ${+S.scenario.goals.holding}% of its value.`
       : `Fewer goods are tied up in stock: worth about ${money(-by)} less than today. That money comes free once and is not counted as a saving.`;
   }
   const WRONG = {
@@ -226,7 +234,7 @@ APP.decision = (() => {
     const first = p.steps.find(s => s.moves.length);
     const quick = APP.inplace.summary();
     const run = quick
-      ? [['Run today’s sites better', `worth ${money(quick.won)} a year without moving one: ${quick.how}`]]
+      ? [['Run today’s warehouses better', `worth ${money(quick.won)} a year without moving one: ${quick.how}`]]
       : [];
     const buy = switched(r.trouble);
     if (buy) run.unshift(['Switch suppliers', `worth ${money(buy.saves)} a year: ${buy.how}`]);
@@ -402,7 +410,7 @@ APP.decision = (() => {
     if (!r || !r.rows) {
       if (a.state === 'done')
         return (body.innerHTML =
-          '<p class="wait">Nothing runs today, so there is nothing to compare with. Mark the sites you have as “runs today” first, or ask when to make each move.</p>');
+          '<p class="wait">Nothing runs today, so there is nothing to compare with. Mark the warehouses you have as “runs today” first, or ask when to make each move.</p>');
       if (a.state === 'error') return (body.innerHTML = `<p class="wait">This one stopped: ${escape(a.error)}</p>`);
       return (body.innerHTML = `<p class="wait">Playing every option through the years… ${a.progress ? percent(a.progress) : ''}</p><div class="progress"><i style="width:${(a.progress || 0.04) * 100}%"></i></div>`);
     }
@@ -422,7 +430,7 @@ APP.decision = (() => {
           ? 'Pricing the wait…'
           : ''
     }</p>
-      <div class="knobs">${choice('growth', 'Demand grows', [-5, 0, 3, 5, 10, 15, 20, 30], v => `${v}% a year`)}${choice('lead', 'A new site runs after', [1, 3, 6, 9, 12], v => count(v, 'month'))}${choice('pace', 'Most moves a year', PACES, v => (v > 6 ? 'no limit' : v))}${choice('years', 'Look ahead', [3, 5, 7, 10], v => `${v} years`)}<span class="pair"><button class="btn small" data-present title="A short show of this decision on the full screen: today, each step, the money and the risk">▶ Present it</button><button class="btn small" data-memo>Put it in a brief</button>${p.id === 'stay' ? '' : '<button class="btn small" data-finance title="Year by year in Excel, with live formulas">For finance</button>'}</span></div>
+      <div class="knobs">${choice('growth', 'Demand grows', [-5, 0, 3, 5, 10, 15, 20, 30], v => `${v}% a year`)}${choice('lead', 'A new warehouse runs after', [1, 3, 6, 9, 12], v => count(v, 'month'))}${choice('pace', 'Most moves a year', PACES, v => (v > 6 ? 'no limit' : v))}${choice('years', 'Look ahead', [3, 5, 7, 10], v => `${v} years`)}<span class="pair"><button class="btn small" data-present title="A short show of this decision on the full screen: today, each step, the money and the risk">▶ Present it</button><button class="btn small" data-memo>Put it in a brief</button>${p.id === 'stay' ? '' : '<button class="btn small" data-finance title="Year by year in Excel, with live formulas">For finance</button>'}</span></div>
       <div class="finding right"><div class="plot stack"><h3>Money in and out against changing nothing, added up</h3><div class="plot"></div></div>
       <div class="facts"><div class="seg small" role="tablist" aria-label="Details">${Object.entries(TABS)
         .map(([k, text]) => `<button role="tab" data-decide="${k}" aria-selected="${tab === k}">${text}</button>`)
@@ -445,7 +453,7 @@ APP.decision = (() => {
     if (row)
       place.look(
         row.plan,
-        `<span><b>${escape(name(row))}</b>, ${count(row.plan.open.length, 'site')}${row.id === 'stay' ? '' : ' once done'}</span>`,
+        `<span><b>${escape(name(row))}</b>, ${count(row.plan.open.length, 'warehouse')}${row.id === 'stay' ? '' : ' once done'}</span>`,
       );
     else place.look(null);
     shown = row ? row.id : '';
@@ -494,12 +502,12 @@ APP.decision = (() => {
     return {
       main:
         x.id === 'stay'
-          ? `<b>Keep the sites you run today.</b> ${x === best(r) ? (dry(r) ? 'The sources run short before they do.' : `No change pays for itself ${years}.`) : `They cost ${money(x.end.cost)} in year ${r.options.years}.`}`
+          ? `<b>Keep the warehouses you run today.</b> ${x === best(r) ? (dry(r) ? 'The sources run short before they do.' : `No change pays for itself ${years}.`) : `They cost ${money(x.end.cost)} in year ${r.options.years}.`}`
           : `<b>${escape(moves(x))}.</b> ${x.value >= 0 ? `That is worth <em>${money(x.value)}</em> ${years}.` : `That costs ${money(-x.value)} more than changing nothing ${years}, for the goals you set.`}`,
       hint: `${gains ? `${gains[0].toUpperCase()}${gains.slice(1)}. ` : ''}${safe}${
         alike
           ? 'It is the best network for a single year as well.'
-          : `For a single year ${count(plan.open.length, 'site')} would be best${saves > plan.cost * 0.001 ? `, saving ${money(saves)}` : ''}. This also counts the cost and delay of each move, and growth.`
+          : `For a single year ${count(plan.open.length, 'warehouse')} would be best${saves > plan.cost * 0.001 ? `, saving ${money(saves)}` : ''}. This also counts the cost and delay of each move, and growth.`
       }`,
     };
   }
@@ -526,7 +534,7 @@ APP.decision = (() => {
     const [first, last] = r.way && r.way[0] && quickest && p.id !== 'stay' ? [share(r.way[0]), share(p.plan)] : [0, 0];
     const meanwhile =
       +S.scenario.goals.fastShare > 0 && first - last > 0.02
-        ? ` At first ${percent(first)} of the volume goes by ${quickest.id} to keep the promise; once all new sites run, ${percent(last)}.`
+        ? ` At first ${percent(first)} of the volume goes by ${quickest.id} to keep the promise; once all new warehouses run, ${percent(last)}.`
         : '';
     return {
       more,
@@ -572,8 +580,8 @@ APP.decision = (() => {
         )
         .join('')}</tbody></table>
         ${switched(r.trouble) ? `<p class="hint">This counts on switching suppliers, worth <b>${money(switched(r.trouble).saves)} a year</b> against paying the tariff. <button class="btn small" data-switch>See how</button></p>` : ''}
-        ${quick ? `<p class="hint">Before anyone moves: <b>${money(quick.won)} a year</b> can be won with the sites of today. <button class="btn small" data-quick>See how</button></p>` : ''}
-        ${SHIPMENTS.guessed(APP.net()) ? `<p class="hint">The goods are taken to arrive at today’s sites, which holds back new ones. ${APP.data.asks() ? '<button class="btn small" data-inbound>Say where they come from</button>' : 'Put your ports, plants or suppliers on the map to change that.'}</p>` : ''}
+        ${quick ? `<p class="hint">Before anyone moves: <b>${money(quick.won)} a year</b> can be won with the warehouses of today. <button class="btn small" data-quick>See how</button></p>` : ''}
+        ${SHIPMENTS.guessed(APP.net()) ? `<p class="hint">The goods are taken to arrive at today’s warehouses, which holds back new ones. ${APP.data.asks() ? '<button class="btn small" data-inbound>Say where they come from</button>' : 'Put your ports, plants or suppliers on the map to change that.'}</p>` : ''}
         ${cheap ? `<p class="hint">${escape(cheap)} ${quotes} <button class="btn small" data-allow-rent>Let the plan rent</button></p>` : ''}
         ${late ? `<p class="hint">${escape(late.text)} <button class="btn small" data-pace="${more}">${more > 6 ? 'Lift the limit' : `Try ${more} a year`}</button></p>` : ''}
         ${leftOut(r) ? `<p class="hint">${escape(leftOut(r))}</p>` : ''}
@@ -642,7 +650,7 @@ APP.decision = (() => {
         .sort((a, b) => a.qty * by(a) - b.qty * by(b));
       const shown = [...slow.slice(0, most - 2), ...rest].slice(0, most);
       const moved = n.rows.filter(c => c.moved).length;
-      el.innerHTML = `<p class="hint">${count(moved, 'customer')} (${percent(n.moved)} of the volume) will mainly be served from another site. ${percent(n.sooner)} of the volume arrives at least half a day sooner, ${n.later > 0.0005 ? `${percent(n.later, n.later < 0.01 ? 1 : 0)} at least half a day later: tell ${slow.length > 1 ? 'them' : escape(short(slow[0].id))} before you switch` : 'and nobody has to wait half a day longer'}. <button class="btn small" data-paint aria-pressed="${$('#paint').value === 'change'}">${$('#paint').value === 'change' ? 'Clear the map' : 'Show on the map'}</button></p>
+      el.innerHTML = `<p class="hint">${count(moved, 'customer')} (${percent(n.moved)} of the volume) will mainly be served from another warehouse. ${percent(n.sooner)} of the volume arrives at least half a day sooner, ${n.later > 0.0005 ? `${percent(n.later, n.later < 0.01 ? 1 : 0)} at least half a day later: tell ${slow.length > 1 ? 'them' : escape(short(slow[0].id))} before you switch` : 'and nobody has to wait half a day longer'}. <button class="btn small" data-paint aria-pressed="${$('#paint').value === 'change'}">${$('#paint').value === 'change' ? 'Clear the map' : 'Show on the map'}</button></p>
         <table><thead><tr><th>Customer</th><th class="num">Days</th><th></th><th>From today</th><th>In the plan</th><th class="num">${escape(unit()[0].toUpperCase() + unit().slice(1))} a year</th></tr></thead><tbody>${shown
           .map(
             c =>
@@ -654,7 +662,7 @@ APP.decision = (() => {
     },
     next(el, r, a) {
       if (a.state === 'busy' && r.pick !== 'stay')
-        return (el.innerHTML = '<p class="wait">Working out what each site may cost…</p>');
+        return (el.innerHTML = '<p class="wait">Working out what each warehouse may cost…</p>');
       el.innerHTML = `<ol class="agenda">${next(r)
         .map(
           ([when, what, more]) =>
@@ -722,6 +730,8 @@ APP.decision = (() => {
     alone,
     forBrief,
     name,
+    moves,
+    first,
     best,
     verdict,
     verbs,

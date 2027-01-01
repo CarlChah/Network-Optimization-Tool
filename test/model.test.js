@@ -228,7 +228,7 @@ test('demand that cannot be met is reported with the reason', () => {
   const plan = MODEL.solve(sample({ goals: { demand: 3 } }));
   assert.ok(plan.unmet > 0);
   assert.match(plan.notes[0].text, /short at the source/);
-  assert.deepEqual(MODEL.solve({ net: SAMPLES.templates.blank() }).need, ['a source', 'a site', 'a customer']);
+  assert.deepEqual(MODEL.solve({ net: SAMPLES.templates.blank() }).need, ['a source', 'a warehouse', 'a customer']);
 });
 
 test('every sample network solves to a proven plan that beats today', () => {
@@ -240,6 +240,38 @@ test('every sample network solves to a proven plan that beats today', () => {
     assert.equal(plan.unmet, 0, id);
     assert.ok(plan.cost < today.cost, id);
   }
+});
+
+// Germany after buying a competitor: a third more volume and three more warehouses, next to the three largest cities
+function bought() {
+  const net = SAMPLES.list.find(s => s.id === 'germany').make();
+  const { capacity, fixed_cost, handling_cost } = net.facilities.reduce((a, b) => (+b.capacity > +a.capacity ? b : a));
+  const room = Math.round(((net.demand.reduce((t, d) => t + d.qty, 0) * 0.35) / 3) * 1.5);
+  for (const name of ['Dortmund', 'Berlin', 'Munich']) {
+    const { lat, lon, country } = net.nodes.find(n => n.id === name);
+    net.nodes.push({ id: `DC ${name} (bought)`, type: 'W', country, lat: lat - 0.35, lon: lon - 0.35 });
+    const running = Math.round((room * fixed_cost) / capacity);
+    net.facilities.push(SAMPLES.newSite(`DC ${name} (bought)`, 1, room, running, handling_cost));
+  }
+  for (const x of [...net.demand, ...net.supply]) x.qty = Math.round(x.qty * 1.35);
+  return { net, goals: {}, sites: {}, blocked: [], events: [] };
+}
+
+test('no other number of warehouses is cheaper than the plan', () => {
+  const scenario = bought();
+  const plan = MODEL.solve(scenario, { sure: true });
+  const points = MODEL.curve(scenario).filter(p => !p.unmet);
+  for (const p of points) assert.ok(p.cost > plan.cost * (1 - 2e-4), `${p.n} warehouses cost ${p.cost}, ${plan.cost}`);
+  assert.ok(MODEL.solve(scenario).cost > plan.cost * 1.001); // this is a network where one search is not enough
+  assert.ok(points.some(p => p.n === plan.open.length));
+});
+
+test('the numbers of warehouses go on for as long as more of them cost less', () => {
+  const net = SAMPLES.list.find(s => s.id === 'global').make();
+  for (const f of net.facilities) f.fixed_cost /= 4;
+  const points = MODEL.curve({ net, goals: {}, sites: {}, blocked: [], events: [] });
+  const best = points.reduce((a, b) => (b.cost < a.cost ? b : a));
+  assert.ok(best.n > 9 && points.at(-1).n > best.n, `${best.n} of ${points.at(-1).n}`);
 });
 
 test('a search that takes long shows its best plan so far', () => {

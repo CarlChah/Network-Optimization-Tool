@@ -1,6 +1,6 @@
 // "Present it": the decision as a short show for a room. The map fills the screen and walks from today's network through
 // every step to the result, one sentence at a time, with the money next to it. Made from the answer to "Is it worth
-// doing?", so it tells the story of whatever network is on screen.
+// the money?", so it tells the story of whatever network is on screen.
 APP.present = (() => {
   const { $, S, ready, place, unit, node } = APP;
   const { escape, number, money, percent } = CHARTS;
@@ -98,7 +98,7 @@ APP.present = (() => {
     }
     if (p.id === 'stay') {
       const [bold, rest] = D.verdict(r);
-      out.push({ eyebrow: 'New sites', title: bold.replace(/\.$/, ''), text: rest, plan: today, figures: { cost: today.cost, fast: today.fast } }); // prettier-ignore
+      out.push({ eyebrow: 'New warehouses', title: bold.replace(/\.$/, ''), text: rest, plan: today, figures: { cost: today.cost, fast: today.fast } }); // prettier-ignore
     } else
       out.push({
         eyebrow: `After ${years} years, in today’s money`,

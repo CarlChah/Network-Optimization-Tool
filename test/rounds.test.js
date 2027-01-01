@@ -69,6 +69,18 @@ test('longer rounds never cost more, and one customer per truck changes nothing'
   close(costs[0], MODEL.solve({ ...growing(1), goals: {} }).cost, 1e-9);
 });
 
+test('sharing trucks never comes out dearer than the plan without it', () => {
+  for (const id of ['india', 'asia', 'canada']) {
+    const net = SAMPLES.list.find(s => s.id === id).make();
+    const scenario = { net, goals: {}, sites: {}, blocked: [], events: [] };
+    const plan = MODEL.solve(scenario, { sure: true });
+    const r = ANALYSIS.rounds(scenario, plan, 4);
+    assert.ok(r.gain > 0 && r.list.length, `${id}: ${r.gain}`);
+    const shared = MODEL.solve({ ...scenario, goals: { stops: 4 } }, { sure: true });
+    assert.ok(shared.cost <= plan.cost, `${id}: ${shared.cost}, ${plan.cost}`);
+  }
+});
+
 test('a promise to a customer also holds on a round', () => {
   const scenario = growing(5);
   const { trucks } = built(scenario);
