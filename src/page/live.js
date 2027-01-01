@@ -119,7 +119,7 @@ APP.live = (() => {
       <div class="seg" role="group" aria-label="Speed">${SPEEDS.map(([v, t]) => `<button data-speed="${v}" aria-pressed="${L.speed === v}">${t}</button>`).join('')}</div>
       <span class="live-date" id="liveDate"></span>
       <div class="live-track" title="The year so far"><i id="liveDone"></i>${bands.map(b => `<u style="left:${(100 * b.from) / L.run.days}%;width:${(100 * (b.to - b.from)) / L.run.days}%" title="${escape(b.label)}"></u>`).join('')}</div>
-      <span class="hint">Click a site to take it down</span>
+      <span class="hint">Click a warehouse to take it down</span>
       <button class="btn" id="liveSkip">Skip to the end</button><button class="btn" id="liveStop">Leave</button>`;
     updateBar();
   }
@@ -149,7 +149,7 @@ APP.live = (() => {
     const slow = Object.values(run.sites).filter(s => s.behind || s.down);
     const tiles = [
       [
-        'On time so far',
+        'Arrived on the planned day',
         settled ? percent(T.onTime / settled, 1) : '–',
         `${number(T.late)} late, ${number(T.lost)} lost`,
       ],
@@ -163,16 +163,16 @@ APP.live = (() => {
               .join(', ')}`
           : now.waiting > 1
             ? 'a few articles are out of stock'
-            : 'every site keeps up',
+            : 'every warehouse keeps up',
       ],
-      ['Stock at the sites', number(now.stock), `${escape(unit())}, plan expects ${number(S.plan.stock)}`],
+      ['Stock on hand', number(now.stock), `${escape(unit())}, plan expects ${number(S.plan.stock)}`],
       ['Shipments on the road', number(now.trucks), `${number(T.trips)} sent so far`],
       ['Delivered', number(T.delivered), escape(unit())],
     ];
     if (!body.querySelector('[data-live-chart]'))
       body.innerHTML = `<div class="tiles"></div><div class="charts n3">${[
-        ['time', 'On time, by week', 'share of what arrived'],
-        ['stock', 'Stock at the sites', unit()],
+        ['time', 'On the planned day, by week', 'share of what arrived'],
+        ['stock', 'Stock on hand', unit()],
         ['waiting', 'Orders waiting for stock', unit()],
       ]
         .map(
@@ -234,7 +234,7 @@ APP.live = (() => {
     const tell = () => {
       if (a.state !== 'done' || !on()) return;
       const r = a.result;
-      L.again = `<b>${percent(mine.onTime, 1)} on time this year.</b> Over 20 different years: ${percent(r.onTime.mean, 1)} on average, between ${percent(r.onTime.low, 1)} and ${percent(r.onTime.high, 1)}. ${r.onTime.mean < 0.93 ? 'More safety stock or a closer site would help.' : 'The stock and spare capacity in the plan are enough.'}`;
+      L.again = `<b>${percent(mine.onTime, 1)} arrived on the planned day.</b> Over 20 different years: ${percent(r.onTime.mean, 1)} on average, between ${percent(r.onTime.low, 1)} and ${percent(r.onTime.high, 1)}. ${r.onTime.mean < 0.93 ? 'More safety stock or a closer warehouse would help.' : 'The stock and spare capacity in the plan are enough.'}`;
       APP.dashboard.render();
     };
     if (a.state === 'done') return tell();
@@ -287,7 +287,7 @@ APP.live = (() => {
       for (const x of $('#liveBar').querySelectorAll('[data-speed]')) x.setAttribute('aria-pressed', x === b);
     }
     if (b.id === 'livePlay') play(!L.playing);
-    if (b.id === 'liveStop') APP.dashboard.show('strategy');
+    if (b.id === 'liveStop') APP.dashboard.show('answers');
     if (b.id === 'liveSkip') {
       play(false);
       while (L.run.step());
@@ -304,7 +304,7 @@ APP.live = (() => {
     if (L.due && APP.current()) return begin();
     if (!ready()) L.due = false;
     if (!on() || !complete) return;
-    if (!ready()) return APP.dashboard.show('strategy');
+    if (!ready()) return APP.dashboard.show('answers');
     if (!APP.current()) return; // a newer one is on its way
     const { playing, time } = L;
     begin();

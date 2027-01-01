@@ -35,7 +35,7 @@ APP.letter = (() => {
           ? `If demand and freight come out 20% lower, the moves cost double and everything runs a year late, all at once, we are still ${money(all.value)} better off.`
           : `The risk: if demand and freight come out 20% lower, the moves cost double and everything runs a year late, all at once, we lose ${money(-all.value)}.`),
       quick &&
-        `${moves.length ? 'Whatever we decide about new sites' : 'What we can do'}: running today’s sites better is worth ${money(quick.won)} a year without moving one. For that we ${small(quick.how)}.`,
+        `${moves.length ? 'Whatever we decide about new warehouses' : 'What we can do'}: running today’s warehouses better is worth ${money(quick.won)} a year without moving one. For that we ${small(quick.how)}.`,
       quotes
         ? `To start I need your go-ahead to ask for quotes ${quotes[2]}. That commits us to nothing${signed ? `; the first contract would be signed in ${signed[0]}` : ''}.`
         : 'I would look at this again in a year, or sooner if freight, duties or demand change a lot.',
@@ -55,7 +55,7 @@ APP.letter = (() => {
     if (!busy && !text && r && r.rows) text = write(r);
     const rows = text && text.body.split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 78)), 1);
     const mail = t => `mailto:?subject=${encodeURIComponent(t.subject)}&body=${encodeURIComponent(t.body.replace(/\n/g, '\r\n'))}`; // prettier-ignore
-    box.innerHTML = `<div class="sheet-in"><header><div><h2 class="big">Email to the boss</h2><p>${text ? 'The decision in under a minute of reading. Change what you like, then copy it.' : busy ? 'Playing the options through the years…' : 'There is no decision to write about yet: no site runs today.'}</p></div><button class="x" data-letter="close" aria-label="Close">×</button></header>
+    box.innerHTML = `<div class="sheet-in"><header><div><h2 class="big">Email the proposal</h2><p>${text ? 'The decision in under a minute of reading. Change what you like, then copy it.' : busy ? 'Playing the options through the years…' : 'There is no decision to write about yet: no warehouse runs today.'}</p></div><button class="x" data-letter="close" aria-label="Close">×</button></header>
       ${text ? `<label>Subject<input type="text" name="subject" value="${escape(text.subject)}"></label><label>Message<textarea name="body" rows="${Math.min(18, rows)}">${escape(text.body)}</textarea></label><footer><span class="hint" role="status"></span><a class="btn" target="_blank" rel="noopener" href="${escape(mail(text))}" data-letter="mail">Open in your mail program</a><button class="btn primary" data-letter="copy">Copy the message</button></footer>` : ''}</div>`;
     const link = box.querySelector('[data-letter=mail]');
     if (link)

@@ -14,6 +14,7 @@
 //   MODEL.lp(scenario)               the same problem as text for a desktop solver
 const MODEL = (() => {
   const TRUCKS = typeof ROUNDS !== 'undefined' ? ROUNDS : require('./rounds.js');
+  const SEA = typeof OCEANS !== 'undefined' ? OCEANS : require('./oceans.js');
   const MILP = typeof NET_MILP !== 'undefined' ? NET_MILP : require('./solver.js');
   const key = (a, b, c) => (c === undefined ? a + '|' + b : a + '|' + b + '|' + c);
   const sum = (list, f = x => x) => list.reduce((total, x) => total + f(x), 0);
@@ -418,24 +419,42 @@ const MODEL = (() => {
       const d = duties.find(x => match(x) && x.product === k) || duties.find(x => match(x) && !x.product);
       return value(k) * ((d ? +d.rate || 0 : 0) + C.duty(from, to)) + (d ? +d.fee || 0 : 0);
     };
+    // where a mode runs on the sea, the land modes stay on their side of it
+    const overseas = net.modes.some(m => m.over === 'sea');
+    const crossing = (from, to) => (overseas && SEA.apart(N[from], N[to]) ? SEA.route(N[from], N[to]) : null);
+    const runs = (m, trip) => !m.over || (m.over === 'sea') === !!trip;
+    // what a shipment costs over a distance; to and from the ports it goes with the cheapest mode on land
+    function costOf(m, km, trip, space) {
+      const fill = goals.fill / 100;
+      if (!trip || m.over !== 'sea') return price(m, km, space, fill);
+      const land = net.modes
+        .filter(x => x.over === 'land' && (space === 0 || +x.outbound !== 0))
+        .map(x => price(x, trip.land, space, fill))
+        .reduce((a, b) => (a && a.perUnit + a.perPlace <= b.perUnit + b.perPlace ? a : b), null);
+      const sea = price(m, trip.sea, space, fill);
+      return land ? Object.fromEntries(Object.keys(sea).map(k => [k, sea[k] + land[k]])) : sea;
+    }
     const agreed = {};
     for (const r of net.rates || []) (agreed[key(r.from, r.to)] ||= []).push(r);
     // every mode on one lane: cost and carbon per unit of each product, days, km
     const ways = (from, to, space) => {
-      const km = goals.road * straight(N[from], N[to]);
+      const trip = crossing(from, to);
+      const far = straight(N[from], N[to]);
       const rate = goals.freight * C.freight(from, to);
       const own = agreed[key(from, to)] || [];
       return net.modes
-        .filter(m => space === 0 || +m.outbound !== 0)
+        .filter(m => (space === 0 || +m.outbound !== 0) && runs(m, trip))
         .map(m => {
-          const c = price(m, km, space, goals.fill / 100);
+          const ship = trip && m.over === 'sea';
+          const km = ship ? trip.sea + trip.land : trip ? far : goals.road * far; // over water the rest flies
+          const c = costOf(m, km, trip, space);
+          const speed = +m.speed_km_per_day || 600;
+          const moving = ship ? trip.sea / speed + trip.land / 600 : km / speed;
           const quote = own.find(r => !r.mode || r.mode === m.id); // a rate agreed for this lane replaces the formula
           return {
             mode: m.id,
             km,
-            days:
-              (quote && quote.days > 0 ? +quote.days : km / (+m.speed_km_per_day || 600) + (m.handling_days ?? 0.5)) +
-              C.delay(from, to),
+            days: (quote && quote.days > 0 ? +quote.days : moving + (m.handling_days ?? 0.5)) + C.delay(from, to),
             freight: k => (quote ? +quote.cost_per_unit : c.perUnit * factor(k) + c.perPlace * use(k)) * rate,
             co2: k => c.co2PerUnit + c.co2PerPlace * use(k),
           };
@@ -451,8 +470,17 @@ const MODEL = (() => {
     const vehicles = (from, to) => {
       const own = agreed[key(from, to)] || [];
       const rate = goals.freight * C.freight(from, to);
+      if (crossing(from, to)) return []; // no round crosses the sea
       return net.modes
-        .filter(m => +m.outbound !== 0 && +m.vehicle_units && !+m.cost_per_unit && !+m.cost_per_unit_km && !m.zones)
+        .filter(
+          m =>
+            +m.outbound !== 0 &&
+            m.over !== 'sea' &&
+            +m.vehicle_units &&
+            !+m.cost_per_unit &&
+            !+m.cost_per_unit_km &&
+            !m.zones,
+        )
         .filter(m => !own.some(r => !r.mode || r.mode === m.id))
         .map(m => ({
           mode: m.id,
@@ -495,6 +523,7 @@ const MODEL = (() => {
       for (const i of offered) {
         if (blocked.has(key(i, s.id))) continue;
         const list = ways(i, s.id, 0); // sites are filled with full trucks
+        if (!list.length) continue;
         for (const k of products) {
           if (!(supply[key(i, k)] > 0) || !allowed(s, k)) continue;
           const w = pick(list, x => x.freight(k) + (value(k) * holding * x.days) / 365 + x.co2(k) * carbon);
@@ -1200,10 +1229,10 @@ const MODEL = (() => {
     const running = sites.filter(s => plan.sites[s.id].open);
     const down = sites.filter(s => s.offline && s.existing); // still costs money while it is down
     plan.terms = [
-      ['Running the sites', sum([...running, ...down], s => plan.sites[s.id].fixed)],
+      ['Warehouse costs', sum([...running, ...down], s => plan.sites[s.id].fixed)],
       // staying open is the reference for a site that runs today: closing it costs, keeping it does not
       [
-        'Site changes',
+        'Opening and closing',
         sum(
           sites.filter(s => !s.offline),
           s => {
@@ -1216,7 +1245,7 @@ const MODEL = (() => {
       ['Contract space', sum(running, s => plan.sites[s.id].units * plan.sites[s.id].rent)],
       ['Freight in', sum(into, a => a.qty * a.freight)],
       ['Freight out', sum(last, a => a.qty * a.freight)],
-      ['Stock at the sites', stockCost],
+      ['Stock on hand', stockCost],
       ['Stock in transit', sum(lanes, a => a.qty * a.transit)],
       ['Duties and border fees', sum(lanes, a => a.qty * a.duty)],
       ['Paying more than the cheapest source', sum(lanes, a => a.qty * a.premium)],
@@ -1277,14 +1306,14 @@ const MODEL = (() => {
       const biggest = open.map(usable).sort((a, b) => b - a);
       const limit = goals.maxSites && !D.fixed ? sum(biggest.slice(0, goals.maxSites)) : room;
       if (load > room * 1.000001)
-        why.push(`the available sites can handle ${n(room)} unit places and ${n(load)} are needed`);
+        why.push(`the available warehouses can handle ${n(room)} unit places and ${n(load)} are needed`);
       else if (load > limit * 1.000001)
-        why.push(`${goals.maxSites} site${goals.maxSites > 1 ? 's are' : ' is'} not enough room for this demand`);
+        why.push(`${goals.maxSites} warehouse${goals.maxSites > 1 ? 's are' : ' is'} not enough room for this demand`);
       if (goals.maxShare < 100) {
         const count = goals.maxSites && !D.fixed ? Math.min(goals.maxSites, open.length) : open.length;
         if (count * goals.maxShare < 99.99)
           why.push(
-            `no site may carry more than ${goals.maxShare}% of demand, which needs at least ${Math.ceil(100 / goals.maxShare)} sites`,
+            `no warehouse may carry more than ${goals.maxShare}% of demand, which needs at least ${Math.ceil(100 / goals.maxShare)} warehouses`,
           );
       }
       if (goals.maxCountry < 100) {
@@ -1326,12 +1355,12 @@ const MODEL = (() => {
     if (split.length)
       notes.push({
         level: 'warn',
-        text: `Time ran out before every customer had a single site: ${split.length} still get theirs from two or more.`,
+        text: `Time ran out before every customer had a single warehouse: ${split.length} still get theirs from two or more.`,
       });
     if (goals.fastShare > 0 && plan.fast * 100 < goals.fastShare - 0.05)
       notes.push({
         level: 'warn',
-        text: `${(100 * plan.fast).toFixed(0)}% of demand can arrive within ${goals.fastDays} days, short of the ${goals.fastShare}% target. A site closer to the customers outside the limit would help.`,
+        text: `${(100 * plan.fast).toFixed(0)}% of demand can arrive within ${goals.fastDays} day${+goals.fastDays === 1 ? '' : 's'}, short of the ${goals.fastShare}% target. A warehouse closer to the customers outside the limit would help.`,
       });
     return notes;
   }
@@ -1341,7 +1370,7 @@ const MODEL = (() => {
     const has = t => scenario.net.nodes.some(n => n.type === t);
     const need = [];
     if (!has('S')) need.push('a source');
-    if (!has('W') && !(scenario.goals && scenario.goals.direct >= 100)) need.push('a site');
+    if (!has('W') && !(scenario.goals && scenario.goals.direct >= 100)) need.push('a warehouse');
     if (!has('C')) need.push('a customer');
     return need;
   }
@@ -1352,9 +1381,40 @@ const MODEL = (() => {
     const D = prepare(scenario, opt);
     const planned = opt.fixed && opt.fixed.sharing; // a saved plan knows its rounds
     if (D.goals.stops > 1 && !planned) return withRounds(scenario, opt, D);
-    const plan = optimize(D, opt);
+    let plan = optimize(D, opt);
+    if (opt.sure && plan.lanes && D.stock.on && !D.fixed) plan = oneMoreOrLess(scenario, opt, D, plan);
     delete plan.redo;
     return plan;
+  }
+  // Safety stock enters the search as an estimate around the plan found so far. A plan with one site fewer or more that
+  // differs in several places at once can hide behind that, so those are looked at too.
+  function oneMoreOrLess(scenario, opt, D, first) {
+    const started = Date.now();
+    const limit = opt.timeLimit ?? 10000;
+    const left = () => limit - first.time - (Date.now() - started);
+    const { goals, sites } = D;
+    const low = Math.max(1, goals.minSites, sites.filter(s => s.state === 'open').length);
+    const high = Math.min(goals.maxSites || Infinity, sites.filter(s => s.state !== 'closed').length);
+    let best = first;
+    for (const step of [-1, 1]) {
+      const from = best;
+      for (let n = best.open.length + step; n >= low && n <= high && left() > limit / 2; n += step) {
+        const s = { ...scenario, goals: { ...scenario.goals, minSites: n, maxSites: n } };
+        const p = optimize(prepare(s, opt), { ...opt, onDraft: null, timeLimit: left() / 2, rounds: 1 });
+        if (!p.lanes || p.steered > best.steered * (1 - 1e-5)) break;
+        best = p;
+      }
+      if (best !== from) break;
+    }
+    if (best !== first) {
+      const n = best.open.length;
+      const s = { ...scenario, goals: { ...scenario.goals, minSites: n, maxSites: n } };
+      const p = optimize(prepare(s, opt), { ...opt, onDraft: null, timeLimit: Math.max(500, left()) });
+      if (p.lanes && p.steered < best.steered) best = p;
+      best.notes = explain(D, best);
+    }
+    best.time = first.time + Date.now() - started;
+    return best;
   }
   // Which customers can share a truck depends on who serves them, and who should serve them on what sharing saves. So
   // the two take turns: plan, build the rounds of that plan, and plan again with what they really cost.
@@ -1405,6 +1465,18 @@ const MODEL = (() => {
           [best, better] = [p, true];
         }
         if (better) break;
+      }
+      // and the best sites without sharing may be the best with it as well
+      const alone = { ...scenario, goals: { ...scenario.goals, stops: 1 } };
+      const known = opt.from || (opt.sure && solve(alone, { ...inTime(1), timeLimit: limit / 4 }).open);
+      if (known && known.join() !== best.open.join()) {
+        const states = sites.map(f => [f.id, known.includes(f.id) ? 'open' : 'closed']);
+        const s = { ...scenario, sites: Object.fromEntries(states) };
+        const p = settle(s, prepare(s, opt), best.sharing);
+        if (p.lanes && p.unmet <= best.unmet + 1e-6 && p.steered < best.steered * (1 - 1e-6)) {
+          best = p;
+          best.notes = explain(D, best);
+        }
       }
     }
     delete best.redo;
@@ -1498,9 +1570,11 @@ const MODEL = (() => {
   function curve(scenario, each) {
     const states = scenario.net.facilities.map(f => stateOf(scenario, f));
     const low = Math.max(1, states.filter(s => s === 'open').length);
-    const high = Math.min(states.filter(s => s !== 'closed').length, low + 8);
+    const high = states.filter(s => s !== 'closed').length;
     const points = [];
-    for (let n = low; n <= high; n++) {
+    // nine numbers, and more as long as the cost still falls
+    const rises = () => points.length > 2 && points.at(-1).cost > points.at(-2).cost && points.at(-2).cost > points.at(-3).cost; // prettier-ignore
+    for (let n = low; n <= high && (n <= low + 8 || !rises()); n++) {
       const goals = { ...scenario.goals, maxSites: n, minSites: n };
       const p = solve({ ...scenario, goals }, { timeLimit: 4000, rounds: 1 });
       if (!p.lanes) continue;

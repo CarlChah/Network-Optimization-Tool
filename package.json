@@ -6,6 +6,6 @@
   "scripts": {
     "build": "node build.js",
     "test": "node --test test/*.test.js",
-    "test:browser": "node --test --test-timeout=120000 test/browser/*.test.js"
+    "test:browser": "node --test --test-concurrency=2 --test-timeout=120000 test/browser/*.test.js"
   }
 }

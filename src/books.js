@@ -2,7 +2,7 @@
 // the freight prices and warehouse costs are moved until both agree.
 const BOOKS = (() => {
   const M = typeof MODEL !== 'undefined' ? MODEL : require('./model.js');
-  const PARTS = { freight: ['Freight out'], warehouses: ['Running the sites', 'Handling'] };
+  const PARTS = { freight: ['Freight out'], warehouses: ['Warehouse costs', 'Handling'] };
   const round = v => +v.toPrecision(5);
   const scaled = (o, keys, by) => ({
     ...o,

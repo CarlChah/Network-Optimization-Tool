@@ -29,8 +29,8 @@ test('no outline runs across the whole map, and every place is in its country', 
   for (const c of basemap.countries)
     for (const r of c.rings) for (let i = 2; i < r.length; i += 2) assert.ok(Math.abs(r[i] - r[i - 2]) < 180, c.code);
   for (const [lat, lon, code] of [
-    [66, 177, 'Russia'],
-    [67, -175, 'Russia'],
+    [66, 177, 'RU'],
+    [67, -175, 'RU'],
     [40, -100, 'US'],
     [48.9, 2.4, 'EU'],
   ])

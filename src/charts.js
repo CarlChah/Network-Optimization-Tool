@@ -150,13 +150,13 @@ const CHARTS = (() => {
       svg(
         W,
         H,
-        'Yearly cost by number of sites',
+        'Yearly cost by number of warehouses',
         gridY(ticks(y0, y1, 3), y, L, W - R) +
           `<path d="${line(points.map(p => [x(p.n), y(p.cost)]))}" fill="none" stroke="${BLUE}" stroke-width="2" stroke-linejoin="round"/>` +
           points.map(dot).join('') +
           `<text class="strong" x="${Math.max(L + 34, Math.min(W - R - 34, x(best.n)))}" y="${y(best.cost) + 20}" text-anchor="middle">Lowest cost</text>` +
           points
-            .map((p, i) => hot(i, `${p.n} sites, ${money(p.cost)} a year`, x(p.n) - slot / 2, 0, slot, H, pick))
+            .map((p, i) => hot(i, `${p.n} warehouses, ${money(p.cost)} a year`, x(p.n) - slot / 2, 0, slot, H, pick))
             .join(''),
       ),
     );
@@ -165,7 +165,7 @@ const CHARTS = (() => {
       i => {
         const p = points[i];
         const more = p === best ? 'the lowest' : `${money(p.cost - best.cost, true)} against the lowest`;
-        return `<b>${p.n} site${p.n > 1 ? 's' : ''}</b><br>${money(p.cost)} a year, ${more}<br>${number(p.days, 1)} days on average<br>${p.open.map(short).join(', ')}`;
+        return `<b>${p.n} warehouse${p.n > 1 ? 's' : ''}</b><br>${money(p.cost)} a year, ${more}<br>${number(p.days, 1)} days on average<br>${p.open.map(short).join(', ')}`;
       },
       pick && (i => pick(points[i])),
     );
@@ -660,7 +660,7 @@ const CHARTS = (() => {
       svg(
         W,
         H,
-        'How far volume and freight prices may move before other sites are better',
+        'How far volume and freight prices may move before other warehouses are better',
         [-most, -most / 2, 0, most / 2, most]
           .map(
             v =>

@@ -209,7 +209,6 @@ APP.place = (() => {
   const seen = () => (held ? held.plan : looking ? looking.plan : shown()); // the plan on the map
 
   /* ---------------- coloring the customers ---------------- */
-  const DAY_STEPS = ['up to 1 day', '1 to 2', '2 to 3', '3 to 4', 'over 4 days'];
   const TURN_STEPS = ['over a day sooner', 'sooner', 'about the same', 'later', 'over a day later'];
   function paint() {
     const by = $('#paint').value;
@@ -220,10 +219,11 @@ APP.place = (() => {
     }
     if (by === 'days') {
       const of = {};
+      const steps = APP.daySteps();
       for (const [id, c] of Object.entries(p.customers))
-        if (c.days != null) of[id] = Math.min(4, Math.max(0, Math.ceil(c.days - 1e-9) - 1));
+        if (c.days != null) of[id] = steps.filter(s => c.days > s + 1e-9).length;
       map.paint({ of });
-      return DAY_STEPS;
+      return [`up to ${steps[0]} day${steps[0] > 1 ? 's' : ''}`, ...steps.slice(1).map((s, i) => `${steps[i]} to ${s}`), `over ${steps[3]} days`]; // prettier-ignore
     }
     if (by === 'change') {
       if (!S.today || !S.today.lanes) {
@@ -250,7 +250,7 @@ APP.place = (() => {
       mark(`<path d="M8 2l6 4.6V14H2V6.6z" fill="${fill}" stroke="${line}" stroke-width="1.4"/>`);
     const direct = ready() && S.plan.direct > 0;
     const items = [
-      [house(COLORS.out, '#dcebfd'), 'Site running, ring shows how full'],
+      [house(COLORS.out, '#dcebfd'), 'Warehouse, ring shows how full'],
       ...(seen() && Object.values(seen().sites || {}).some(s => s.open && s.way === 'contract')
         ? [[house('#12304f', COLORS.out), 'Contract warehouse']]
         : []),
@@ -264,10 +264,10 @@ APP.place = (() => {
             ],
           ]
         : []),
-      [house('none', COLORS.muted), 'Site not used'],
+      [house('none', COLORS.muted), 'Not used'],
       [mark(`<path d="M8 2l6 11H2z" fill="${COLORS.in}"/>`), 'Source'],
       ...(steps ? [] : [[mark(`<circle cx="8" cy="8" r="4.5" fill="${COLORS.ink}"/>`), 'Customer']]),
-      [mark(`<path d="M0 8h16" stroke="${COLORS.in}" stroke-width="3"/>`), 'Into sites'],
+      [mark(`<path d="M0 8h16" stroke="${COLORS.in}" stroke-width="3"/>`), 'Into warehouses'],
       [mark(`<path d="M0 8h16" stroke="${COLORS.out}" stroke-width="3"/>`), 'To customers'],
       ...(direct
         ? [[mark(`<path d="M0 8h16" stroke="${COLORS.direct}" stroke-width="3"/>`), 'Straight from the source']]
@@ -320,7 +320,7 @@ APP.place = (() => {
     }
     if (modeOf(n.id) === 'closed') return 'Closed by you';
     return S.scenario.scope === 'fewer' && !s.existing
-      ? 'New sites are not allowed in this setup'
+      ? 'New warehouses are not allowed in this setup'
       : 'Not used: the plan is better without it';
   }
   function aboutLane(key) {
@@ -342,7 +342,7 @@ APP.place = (() => {
     $('#inspector').classList.toggle('left', !!at && at[0] > $('#map').clientWidth - 330);
   }
   const HINTS = {
-    W: 'Click the map to add a site',
+    W: 'Click the map to add a warehouse',
     C: 'Click the map to add a customer',
     S: 'Click the map to add a source',
   };

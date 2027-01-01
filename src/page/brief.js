@@ -17,22 +17,22 @@ APP.brief = (() => {
     const o = r && r.options;
     const count = dashboard.count;
     const out = [
-      `${count(ofType('C').length, 'customer')}, ${count(ofType('W').length, 'possible site')} and ${count(ofType('S').length, 'source')}, with a demand of ${number(p.demand)} ${unit()} a year.${madeUp() ? ' This is a sample network with made-up data.' : ''}`,
+      `${count(ofType('C').length, 'customer')}, ${count(ofType('W').length, 'possible warehouse')} and ${count(ofType('S').length, 'source')}, with a demand of ${number(p.demand)} ${unit()} a year.${madeUp() ? ' This is a sample network with made-up data.' : ''}`,
     ];
     const scope = {
-      all: 'any site may open or close',
-      add: 'today’s sites stay, new ones may be added',
-      fewer: 'only today’s sites, of which some may close',
+      all: 'any warehouse may open or close',
+      add: 'today’s warehouses stay, new ones may be added',
+      fewer: 'only today’s warehouses, of which some may close',
     }[S.scenario.scope];
     const asked = [
       `lowest cost, with ${scope}`,
-      G.minSites && G.minSites === G.maxSites && `exactly ${count(G.maxSites, 'site')}`,
-      G.maxSites && G.minSites !== G.maxSites && `at most ${count(G.maxSites, 'site')}`,
-      G.fastShare && `${G.fastShare}% of demand within ${G.fastDays} days`,
-      G.maxShare < 100 && `at most ${G.maxShare}% of demand through one site`,
+      G.minSites && G.minSites === G.maxSites && `exactly ${count(G.maxSites, 'warehouse')}`,
+      G.maxSites && G.minSites !== G.maxSites && `at most ${count(G.maxSites, 'warehouse')}`,
+      G.fastShare && `${G.fastShare}% of demand within ${APP.inDays()}`,
+      G.maxShare < 100 && `at most ${G.maxShare}% of demand through one warehouse`,
       G.maxCountry < 100 && `at most ${G.maxCountry}% bought in one foreign country`,
       G.spare && `${G.spare}% of capacity kept free`,
-      G.single && 'one site per customer',
+      G.single && 'one warehouse per customer',
       !G.everyone && 'customers who cost more than a lost sale may be left out',
       G.direct && `up to ${G.direct}% shipped directly from the sources`,
       G.carbonPrice && `carbon at ${MONEY.sign()}${G.carbonPrice} a tonne`,
@@ -71,7 +71,7 @@ APP.brief = (() => {
       );
     if (r)
       out.push(
-        `Looking ahead: demand ${o.growth < 0 ? '' : '+'}${o.growth}% and prices ${o.inflation < 0 ? '' : '+'}${o.inflation}% a year, future money discounted at ${o.discount}%. A new site runs after ${count(o.lead, 'month')}${o.overlap ? `, and for ${count(o.overlap, 'month')} old and new are paid side by side` : ''}. A full site rents space next door at ${o.overflow}% more a unit.`,
+        `Looking ahead: demand ${o.growth < 0 ? '' : '+'}${o.growth}% and prices ${o.inflation < 0 ? '' : '+'}${o.inflation}% a year, future money discounted at ${o.discount}%. A new warehouse runs after ${count(o.lead, 'month')}${o.overlap ? `, and for ${count(o.overlap, 'month')} old and new are paid side by side` : ''}. A full warehouse rents space next door at ${o.overflow}% more a unit.`,
         ...[APP.decision.goods(r)].filter(Boolean),
         `Freight distances are straight lines times 1.2, not road routes. Each network was priced at its lowest cost; the order of the moves is the best mix of the up to eight moves that matter most${o.pace < 90 ? `, at most ${o.pace} a year` : ''}.`,
       );
@@ -83,7 +83,7 @@ APP.brief = (() => {
       p.sharing
         ? 'Which customers share a truck was worked out together with the network, by a search that does not prove that nothing cheaper exists.'
         : p.status === 'optimal'
-          ? `With these inputs no other network is more than ${percent(Math.max(p.gap, 1e-4), 2)} cheaper: the plan was solved to a proven optimum.${G.service > 0 ? ' Safety stock enters that proof as an estimate, so nearby choices of sites were also tried at their exact cost.' : ''}`
+          ? `With these inputs no other network is more than ${percent(Math.max(p.gap, 1e-4), 2)} cheaper: the plan was solved to a proven optimum.${G.service > 0 ? ' Safety stock enters that proof as an estimate, so nearby choices of warehouses were also tried at their exact cost.' : ''}`
           : `The search was stopped early: another network could be up to ${percent(p.gap, 1)} cheaper.`,
     );
     return out;

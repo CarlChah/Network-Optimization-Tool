@@ -6,13 +6,13 @@ Should you open another warehouse? Close one? Move one? These decisions cost a l
 
 **[Try it here](https://gehirn.cc/network)**, there's nothing to install.
 
-![Freight goes up, and the tool finds a better network](docs/opening.gif)
+![Four questions first, then the best network and whether it's worth the money](docs/opening.gif)
 
 ## How it works
 
-1. **Start with what's going on.** Maybe freight keeps getting more expensive, tariffs just changed, or you're running out of space. Pick the problem, then use a sample network or your own.
-2. **Get the best network for it.** It tells you which sites to open, close or keep, and which warehouse should serve which customer. It looks at freight, warehousing, inventory and duties together, because saving on one can cost you more on another.
-3. **Ask what if.** Add a tariff, grow demand by 20% or take a warehouse down, and see how the answer changes.
+1. **Answer four questions.** Where you sell, what's going on, what you want to know and what matters most to you. Maybe freight keeps getting more expensive, tariffs just changed, or you're running out of space. There are sample networks for different regions and countries, or you can bring your own.
+2. **Get the best network for it.** It tells you which warehouses to open, close or keep, and which one should serve which customer. It looks at freight, warehousing, inventory and duties together, because saving on one can cost you more on another.
+3. **Ask what if.** Add a tariff, grow demand by 20% or take a warehouse down. After every change, the tool shows you what moved and by how much.
 4. **See if it's worth doing.** You get what it costs, when you make your money back, and what it costs you to wait.
 
 ![Is it worth doing? The options next to each other](docs/decision.jpg)

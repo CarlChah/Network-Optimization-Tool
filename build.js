@@ -4,7 +4,16 @@ const fs = require('fs');
 const path = require('path');
 
 // the engine also runs in a background worker, so it must not touch the page
-const ENGINE = ['simplex.js', 'solver.js', 'rounds.js', 'model.js', 'analysis.js', 'decision.js', 'simulate.js'];
+const ENGINE = [
+  'simplex.js',
+  'solver.js',
+  'rounds.js',
+  'oceans.js',
+  'model.js',
+  'analysis.js',
+  'decision.js',
+  'simulate.js',
+];
 const PAGE = [
   ...[
     'money.js',
@@ -12,6 +21,7 @@ const PAGE = [
     'states.js',
     'places.js',
     'local.js',
+    'regions.js',
     'samples.js',
     'validate.js',
     'office-chart.js',
@@ -43,6 +53,8 @@ const PAGE = [
     'inplace',
     'tariffs',
     'questions',
+    'answers',
+    'impact',
     'live',
     'today',
     'data',

@@ -94,10 +94,10 @@ const BRIEF = (() => {
       title(
         act.length
           ? capital(act.map(([what, ids]) => `${what} ${names(ids)}`).join(', ').replace(/, (close|extend|automate|rent space in) (?!.*, (?:close|extend|automate|rent space in) )/, ', and $1 ')) // prettier-ignore
-          : `Keep the ${count(plan.open.length, 'site')} running today`,
+          : `Keep the ${count(plan.open.length, 'warehouse')} running today`,
       );
       const worth = !today
-        ? `The network costs ${money(plan.cost)} a year with ${count(plan.open.length, 'site')}.`
+        ? `The network costs ${money(plan.cost)} a year with ${count(plan.open.length, 'warehouse')}.`
         : saving > 0
           ? `That saves ${money(saving)} a year against today, ${percent(saving / today.cost, 1)} of the cost.`
           : `That costs ${money(-saving)} a year more than today, because of the goals set for it.`;
@@ -106,8 +106,8 @@ const BRIEF = (() => {
         : ' It needs no investment.';
       const reach =
         today && Math.abs(today.fast - plan.fast) > 0.005
-          ? ` ${percent(plan.fast)} of demand arrives within ${d.fastDays} days, against ${percent(today.fast)} today.`
-          : ` ${percent(plan.fast)} of demand arrives within ${d.fastDays} days.`;
+          ? ` ${percent(plan.fast)} of demand arrives within ${count(+d.fastDays, 'day')}, against ${percent(today.fast)} today.`
+          : ` ${percent(plan.fast)} of demand arrives within ${count(+d.fastDays, 'day')}.`;
       const short0 =
         today && today.unmet > 1 && !(plan.unmet > 1)
           ? ` Today’s network cannot deliver ${percent(today.unmet / today.demand)} of it.`
@@ -139,12 +139,12 @@ const BRIEF = (() => {
       const facts = [
         ['Cost a year', v => money(v.cost)],
         ['Cost per unit', v => price(v.cost / Math.max(1, v.served), 2)],
-        ['Sites running', v => number(v.open.length)],
-        [`Within ${d.fastDays} days`, v => percent(v.fast)],
+        ['Warehouses running', v => number(v.open.length)],
+        [`Within ${count(+d.fastDays, 'day')}`, v => percent(v.fast)],
         ['Days to customers', v => number(v.days, 1)],
         ['Demand delivered', v => percent(v.demand ? v.served / v.demand : 1, v.unmet > 1 ? 1 : 0)],
         ['Capacity used', v => percent(total(v.open, id => v.sites[id].load) / Math.max(1, total(v.open, id => v.sites[id].capacity)))], // prettier-ignore
-        ['Largest site carries', v => percent(v.topShare)],
+        ['Largest warehouse carries', v => percent(v.topShare)],
         ['Freight CO2, tonnes', v => number(v.co2)],
       ];
       const step = (mapH - 29.5) / facts.length;
@@ -241,7 +241,7 @@ const BRIEF = (() => {
     function limits() {
       if (!D.limits.length) return;
       fits(20 + 15 * D.limits.length);
-      heading(LEFT, y, 'What a new site may cost to run');
+      heading(LEFT, y, 'What a new warehouse may cost to run');
       small(right, y, 'above the last number another choice is better', 'right');
       const most = Math.max(...D.limits.map(l => l.most));
       const x0 = LEFT + 128;
@@ -338,7 +338,7 @@ const BRIEF = (() => {
         r.steps.slice(0, Math.max(3, room)).map(s => ({ ...s, last: percent(s.used) })),
       );
       if (r.stay && r.stay.total > r.total && H - 40 - y > 24)
-        p.lines(LEFT, y + 18, wide, `Over ${o.years} years this is worth ${money(r.stay.total - r.total)} in today’s money against keeping today’s sites${r.stay.over[o.years - 1] > 0.002 ? `, which would need rented space for ${percent(r.stay.over[o.years - 1])} of the volume by year ${o.years}` : ''}.`, { size: 9 }); // prettier-ignore
+        p.lines(LEFT, y + 18, wide, `Over ${o.years} years this is worth ${money(r.stay.total - r.total)} in today’s money against keeping today’s warehouses${r.stay.over[o.years - 1] > 0.002 ? `, which would need rented space for ${percent(r.stay.over[o.years - 1])} of the volume by year ${o.years}` : ''}.`, { size: 9 }); // prettier-ignore
     }
 
     /* ---- how sure ---- */
@@ -443,7 +443,7 @@ const BRIEF = (() => {
       const turns = s.rows.filter(x => Math.max(x.low.stick, x.high.stick) > s.base * 1e-3);
       heading(LEFT, y, 'What could change the answer?');
       y = p.lines(LEFT, y + 16, wide, [
-        [turns.length ? `The choice of sites depends most on ${listed(turns.slice(0, 3).map(x => x.label.toLowerCase()))}. ` : 'The choice of sites is safe. ', true], // prettier-ignore
+        [turns.length ? `The choice of warehouses depends most on ${listed(turns.slice(0, 3).map(x => x.label.toLowerCase()))}. ` : 'The choice of warehouses is safe. ', true], // prettier-ignore
         turns.length
           ? `Keeping this plan would cost up to ${money(Math.max(...turns.flatMap(x => [x.low.stick, x.high.stick])))} a year if ${turns.length === 1 ? 'that turns' : 'those turn'} out ${s.by}% different.`
           : `With any of these assumptions ${s.by}% lower or higher, keeping it stays within 0.1% of the best.`,
