@@ -5,6 +5,7 @@
 const ANALYSIS = (() => {
   const M = typeof MODEL !== 'undefined' ? MODEL : require('./model.js');
   const TRUCKS = typeof ROUNDS !== 'undefined' ? ROUNDS : require('./rounds.js');
+  const SEA = typeof OCEANS !== 'undefined' ? OCEANS : require('./oceans.js');
   const sum = (list, f = x => x) => list.reduce((total, x) => total + f(x), 0);
   const middle = list => [...list].sort((a, b) => a - b)[list.length >> 1];
   const copy = x => JSON.parse(JSON.stringify(x));
@@ -39,26 +40,45 @@ const ANALYSIS = (() => {
     const D = M.prepare(scenario);
     const { net } = scenario;
     const N = D.N;
+    // where ships are in the data, water parts one place from another
+    const ships = net.modes.filter(m => m.over === 'sea' && +m.outbound !== 0);
+    const landOf = ships.length ? SEA.landOf : () => '';
     const wants = D.customers
-      .map(id => ({ ...N[id], qty: sum(D.products, k => D.demand[`${id}|${k}`] || 0) }))
+      .map(id => ({ ...N[id], land: landOf(N[id]), qty: sum(D.products, k => D.demand[`${id}|${k}`] || 0) }))
       .filter(c => c.qty > 0);
     if (!wants.length || !D.sources.length) return null;
     // $ per unit and km: a full truck on the way in, a typical delivery on the way out
-    const road = net.modes.filter(m => +m.outbound !== 0);
+    const road = net.modes.filter(m => +m.outbound !== 0 && m.over !== 'sea');
     const perKm = space => {
       const cost = km => Math.min(...road.map(m => freight(m, km, space, D.goals)));
       return ((cost(800) - cost(300)) / 500) * D.goals.freight * D.goals.road;
     };
     const total = sum(wants, c => c.qty);
     const rateIn = perKm(0);
-    const rateOut = perKm(total / wants.length / M.WEEKS / D.goals.deliveries);
+    const typicalOrder = total / wants.length / M.WEEKS / D.goals.deliveries;
+    const rateOut = perKm(typicalOrder);
+    // by ship: what it takes to get on board and off again, with a few hundred km on land, and then $ per unit and km.
+    // Sea lanes are about a third longer than the straight line.
+    const sail = (space, rate) => {
+      if (!ships.length) return null;
+      const cost = km => Math.min(...ships.map(m => freight(m, km, space, D.goals)));
+      const each = ((cost(9000) - cost(3000)) / 6000) * 1.35;
+      return {
+        board: (cost(3000) - (3000 * each) / 1.35) * D.goals.freight + 300 * rate,
+        rate: each * D.goals.freight,
+      };
+    };
+    const [seaIn, seaOut] = [sail(0, rateIn), sail(typicalOrder, rateOut)];
+    const carry = (a, b, rate, sea) =>
+      a.land === b.land ? rate * M.straight(a, b) : sea.board + sea.rate * M.straight(a, b);
+    const pullOf = (a, b, rate, sea) => (a.land === b.land ? rate : sea.rate);
     // what a unit costs on arrival from each source, apart from distance
     const pulls = [];
     for (const k of D.products) {
       const share = sum(wants, c => D.demand[`${c.id}|${k}`] || 0) / total;
       const from = D.sources
         .filter(s => D.supply[`${s.id}|${k}`] > 0)
-        .map(s => ({ ...N[s.id], premium: premiumOf(scenario, s.id, k) }));
+        .map(s => ({ ...N[s.id], land: landOf(N[s.id]), premium: premiumOf(scenario, s.id, k) }));
       if (share && from.length) pulls.push({ share, from });
     }
     const facilities = net.facilities.filter(f => +f.capacity && +f.fixed_cost);
@@ -77,16 +97,15 @@ const ANALYSIS = (() => {
     // goods for a site come from whichever source is cheapest there
     const supplyAt = p =>
       pulls.map(({ share, from }) => {
-        const best = from.reduce((a, b) =>
-          b.premium + rateIn * M.straight(b, p) < a.premium + rateIn * M.straight(a, p) ? b : a,
-        );
-        return { at: best, weight: share, cost: share * (best.premium + rateIn * M.straight(best, p)) };
+        const landed = s => s.premium + carry(s, p, rateIn, seaIn);
+        const best = from.reduce((a, b) => (landed(b) < landed(a) ? b : a));
+        return { at: best, weight: share * pullOf(best, p, rateIn, seaIn), cost: share * landed(best) };
       });
     const nearest = (points, c) => {
       let best = 0;
       let low = Infinity;
       points.forEach((p, i) => {
-        const d = M.straight(p, c) * rateOut + p.landed;
+        const d = carry(p, c, rateOut, seaOut) + p.landed;
         if (d < low) [best, low] = [i, d];
       });
       return [best, low];
@@ -105,7 +124,10 @@ const ANALYSIS = (() => {
       }
       let cost = Infinity;
       for (let step = 0; step < 40; step++) {
-        for (const p of points) p.landed = sum(supplyAt(p), s => s.cost);
+        for (const p of points) {
+          p.land = landOf(p);
+          p.landed = sum(supplyAt(p), s => s.cost);
+        }
         const groups = points.map(() => []);
         let now = 0;
         for (const c of wants) {
@@ -122,8 +144,8 @@ const ANALYSIS = (() => {
         points = points.map((p, i) => {
           if (!groups[i].length) return p;
           const pull = [
-            ...groups[i].map(c => ({ at: c, w: c.qty * rateOut })),
-            ...supplyAt(p).map(s => ({ at: s.at, w: s.weight * p.volume * rateIn })),
+            ...groups[i].map(c => ({ at: c, w: c.qty * pullOf(c, p, rateOut, seaOut) })),
+            ...supplyAt(p).map(s => ({ at: s.at, w: s.weight * p.volume })),
           ].map(({ at, w }) => ({ at, w: w / Math.max(15, M.straight(at, p)) }));
           const all = sum(pull, x => x.w);
           return { ...p, lat: sum(pull, x => x.w * x.at.lat) / all, lon: sum(pull, x => x.w * x.at.lon) / all };
@@ -288,7 +310,7 @@ const ANALYSIS = (() => {
 
   /* ---------------- what if one of them goes down? ---------------- */
   // a site that is down for a while still has to be paid for, and so does the stock in it
-  const STAYS = ['Running the sites', 'Site changes', 'Stock at the sites'];
+  const STAYS = ['Warehouse costs', 'Opening and closing', 'Stock on hand'];
   const moving = p =>
     sum(
       p.terms.filter(t => !STAYS.includes(t.label)),
@@ -348,9 +370,9 @@ const ANALYSIS = (() => {
     const clip = v => Math.round(Math.max(0, Math.min(100, v)));
     const parts = [
       {
-        label: 'Losing a site',
+        label: 'Losing a warehouse',
         value: clip(worst('W') * 250),
-        text: `${Math.round(worst('W') * 100)}% of demand cannot be moved to the other sites`,
+        text: `${Math.round(worst('W') * 100)}% of demand cannot be moved to the other warehouses`,
       },
       {
         label: 'Losing a source',
@@ -365,7 +387,7 @@ const ANALYSIS = (() => {
       {
         label: 'Little room to grow',
         value: clip((load / Math.max(1, room) - 0.6) * 250),
-        text: `the open sites are ${Math.round((100 * load) / Math.max(1, room))}% full`,
+        text: `the open warehouses are ${Math.round((100 * load) / Math.max(1, room))}% full`,
       },
       {
         label: 'Far from customers',
@@ -380,12 +402,12 @@ const ANALYSIS = (() => {
   const FACTORS = [
     ['Demand', (s, f) => withGoals(s, { demand: goal(s, 'demand') * f })],
     ['Freight prices', (s, f) => withGoals(s, { freight: goal(s, 'freight') * f })],
-    ['Site running costs', (s, f) => withGoals(s, { fixed: goal(s, 'fixed') * f })],
+    ['Warehouse running costs', (s, f) => withGoals(s, { fixed: goal(s, 'fixed') * f })],
     ['Cost to open and close', (s, f) => withGoals(s, { years: goal(s, 'years') / f })],
     ['Labor to handle a unit', (s, f) => withGoals(s, { labor: goal(s, 'labor') * f })],
     ['Duties', (s, f) => scale(s, 'duties', ['rate', 'fee'], f)],
     ['Source prices', (s, f) => scale(s, 'supply', ['purchase_price'], f)],
-    ['Site capacity', (s, f) => scale(s, 'facilities', ['capacity'], f)],
+    ['Warehouse capacity', (s, f) => scale(s, 'facilities', ['capacity'], f)],
     ['Cost of holding stock', (s, f) => withGoals(s, { holding: goal(s, 'holding') * f })],
   ];
   const goal = (s, k) => ({ ...M.GOALS, ...s.goals })[k];
@@ -680,7 +702,7 @@ const ANALYSIS = (() => {
       const s = withGoals(scenario, { stops: n });
       // when no round is as long as it may be, allowing longer ones changes nothing
       const settled = last && last.n > 1 && last.longest < last.n && n !== now;
-      const p = n === now ? plan : settled ? last.p : M.solve(s, quick);
+      const p = n === now ? plan : settled ? last.p : M.solve(s, { ...quick, from: plan.open });
       if (!p.lanes) continue;
       const trucks = TRUCKS.build(M.prepare(s), p);
       points.push({

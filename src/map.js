@@ -92,7 +92,7 @@ const NetworkMap = (() => {
     const ys = list.map(n => mercator(n.lat));
     const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
     const fits = Math.min((W - 2 * side) / Math.max(2, x1 - x0), (H - top - bottom) / Math.max(2, y1 - y0));
-    const scale = Math.max(1.5, Math.min(120, fits));
+    const scale = Math.max(0.5, Math.min(120, fits));
     return { lon: (x0 + x1) / 2, y: (y0 + y1) / 2 + (top - bottom) / 2 / scale, scale };
   }
   // The nodes worth a picture: a few customers far away, with next to no volume, would make everything else tiny.
@@ -172,8 +172,10 @@ const NetworkMap = (() => {
     g.globalAlpha = 0.45;
     for (const c of net.nodes.filter(n => n.type === 'C')) {
       if (!running.length) break;
-      const near = s => (s.lon - c.lon) ** 2 + (s.lat - c.lat) ** 2;
+      const wide = s => Math.abs(s.lon - c.lon);
+      const near = s => Math.min(wide(s), 360 - wide(s)) ** 2 + (s.lat - c.lat) ** 2;
       const s = running.reduce((a, b) => (near(b) < near(a) ? b : a));
+      if (wide(s) > 180) continue; // over the edge of the picture
       const [[ax, ay], [bx, by]] = [at(s), at(c)];
       g.beginPath();
       g.moveTo(ax, ay);
@@ -239,12 +241,17 @@ const NetworkMap = (() => {
       lon: M.view.lon + (px - W / 2) / M.view.scale,
       lat: inverse(M.view.y - (py - H / 2) / M.view.scale),
     });
-    const path = l => {
+    // a lane across the Pacific leaves the picture on one side and comes back in on the other, so it has two paths
+    const paths = l => {
       const a = M.at[l.from];
       const b = M.at[l.to];
-      if (!a || !b) return null;
-      const [ax, ay, bx, by] = [X(a.lon), Y(a.lat), X(b.lon), Y(b.lat)];
-      return [ax, ay, ...bow(ax, ay, bx, by), bx, by];
+      if (!a || !b) return [];
+      const turn = b.lon - a.lon > 180 ? -360 : b.lon - a.lon < -180 ? 360 : 0;
+      const between = (from, to) => {
+        const [ax, ay, bx, by] = [X(from), Y(a.lat), X(to), Y(b.lat)];
+        return [ax, ay, ...bow(ax, ay, bx, by), bx, by];
+      };
+      return turn ? [between(a.lon, b.lon + turn), between(a.lon - turn, b.lon)] : [between(a.lon, b.lon)];
     };
 
     // everything: also the few customers far from all others
@@ -291,7 +298,7 @@ const NetworkMap = (() => {
       const before = place(px, py);
       M.fitted = '';
       beyond(0);
-      M.view.scale = Math.max(1.5, Math.min(300, M.view.scale * factor));
+      M.view.scale = Math.max(1, Math.min(300, M.view.scale * factor));
       const after = place(px, py);
       M.view.lon += before.lon - after.lon;
       M.view.y += mercator(before.lat) - mercator(after.lat);
@@ -357,14 +364,16 @@ const NetworkMap = (() => {
       const toured = new Set(M.rounds.flatMap(r => r.stops.map(id => r.site + '|' + id)));
       const inFirst = (a, b) => (a.kind === 'in' ? 1 : 0) - (b.kind === 'in' ? 1 : 0);
       for (const l of [...M.lanes.values()].sort(inFirst)) {
-        const p = !toured.has(l.key) && path(l);
-        if (!p) continue;
+        const ways = toured.has(l.key) ? [] : paths(l);
+        if (!ways.length) continue;
         const picked = M.selected === l.key || (M.hover && M.hover.key === l.key);
         const dim = (focus && l.from !== focus && l.to !== focus) || M.rounds.length;
         const line = () => {
           g.beginPath();
-          g.moveTo(p[0], p[1]);
-          g.quadraticCurveTo(p[2], p[3], p[4], p[5]);
+          for (const p of ways) {
+            g.moveTo(p[0], p[1]);
+            g.quadraticCurveTo(p[2], p[3], p[4], p[5]);
+          }
           g.stroke();
         };
         const shown = Math.min(1, l.now);
@@ -433,11 +442,11 @@ const NetworkMap = (() => {
       g.setLineDash([4, 5]);
       for (const id of M.blocked) {
         const [from, to] = id.split('|');
-        const p = path({ from, to });
-        if (!p) continue;
         g.beginPath();
-        g.moveTo(p[0], p[1]);
-        g.quadraticCurveTo(p[2], p[3], p[4], p[5]);
+        for (const p of paths({ from, to })) {
+          g.moveTo(p[0], p[1]);
+          g.quadraticCurveTo(p[2], p[3], p[4], p[5]);
+        }
         g.stroke();
       }
       g.setLineDash([]);
@@ -445,9 +454,7 @@ const NetworkMap = (() => {
     function drawTrucks(focus) {
       const { trucks, time } = M.live;
       const big = Math.max(0.85, Math.min(1.5, Math.sqrt(160 / (trucks.length + 1)))); // a busy map gets smaller ones
-      for (const t of trucks) {
-        const p = path(t);
-        if (!p) continue;
+      for (const [t, p] of trucks.flatMap(t => paths(t).map(p => [t, p]))) {
         const s = Math.max(0, Math.min(1, (time - t.left) / Math.max(0.5, t.due - t.left)));
         const x = along(s, p[0], p[2], p[4]);
         const y = along(s, p[1], p[3], p[5]);
@@ -720,12 +727,11 @@ const NetworkMap = (() => {
       let best = null;
       let near = 6;
       for (const l of M.lanes.values()) {
-        const p = l.goal && path(l);
-        if (!p) continue;
-        for (let t = 0.04; t < 1; t += 0.04) {
-          const d = Math.hypot(along(t, p[0], p[2], p[4]) - px, along(t, p[1], p[3], p[5]) - py);
-          if (d < near) [near, best] = [d, l];
-        }
+        for (const p of l.goal ? paths(l) : [])
+          for (let t = 0.04; t < 1; t += 0.04) {
+            const d = Math.hypot(along(t, p[0], p[2], p[4]) - px, along(t, p[1], p[3], p[5]) - py);
+            if (d < near) [near, best] = [d, l];
+          }
       }
       return best;
     }

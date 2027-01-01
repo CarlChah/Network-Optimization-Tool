@@ -28,14 +28,30 @@ async function visit(size, use) {
 }
 const solved = page => page.waitForFunction(() => APP.ready() && !APP.S.behind);
 const settled = page => page.waitForFunction(() => !document.querySelector('#dockBody .wait, #dockBody .progress'));
+const answered = page =>
+  page.waitForFunction(
+    () => APP.current() && document.querySelector('.reply') && !document.querySelector('.reply.old'),
+  );
 
-async function start(page, problem, network) {
-  await page.click(`#start [data-problem=${problem}]`);
+// through the four steps of the setup; "more" changes something on the last two
+async function setup(page, problem, network, more = async () => {}) {
+  const next = () => page.click('#start [data-next]');
   await page.click(`#start [data-net=${network}]`);
-  await page.click('#start [data-go]');
+  await next();
+  await page.click(`#start [data-problem=${problem}]`);
+  await next();
+  await more('ask');
+  await next();
+  await more('goal');
+}
+async function start(page, problem, network, more) {
+  await setup(page, problem, network, more);
+  await page.click('#start footer [data-go]');
   await solved(page);
   await page.keyboard.press('Escape'); // skips the opening
 }
+// one question in full, whether or not it is among those of the setup
+const ask = (page, id) => page.evaluate(q => APP.questions.ask(q), id);
 // what a reader would notice: words that are no words, and a page wider than its window
 async function sound(page, where) {
   const text = await page.evaluate(() => document.querySelector('.app, main, body').innerText);
@@ -43,19 +59,112 @@ async function sound(page, where) {
   const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   assert.ok(over <= 1, `${where} is ${over} px wider than the window`);
 }
-const questions = page => page.$$eval('[data-q]', list => list.map(b => b.dataset.q));
+const all = page => page.evaluate(() => APP.questions.QUESTIONS.map(q => q[0]));
+
+test('nothing is worked out before the setup is done, and the setup has to be done', () =>
+  visit(DESK, async page => {
+    const plan = () => page.evaluate(() => !!APP.S.plan);
+    assert.ok(await page.isDisabled('#start [data-next]')); // no network is picked for the user
+    await page.keyboard.press('Escape');
+    assert.ok(await page.isVisible('#start .setup-in'));
+    assert.deepEqual(await page.$$eval('#start .nets.five b', list => list.map(b => b.textContent)), [
+      'Global',
+      'Asia',
+      'Europe',
+      'North America',
+      'South America',
+    ]);
+    assert.equal(await page.locator('#start .nets.ten .net').count(), 10);
+    await setup(page, 'tariffs', 'asia');
+    assert.equal(await plan(), false);
+    const said = await page.innerText('#start .setup-side');
+    assert.match(said, /Asia[^]*Tariffs are up 25 points[^]*5 questions[^]*Lowest cost, 5 years ahead/);
+    await page.click('#start footer [data-go]');
+    await solved(page);
+    // the same four lines stay next to the results
+    assert.match(
+      await page.innerText('#recap'),
+      /Asia[^]*Tariffs are up 25 points[^]*5 questions[^]*Lowest cost, 5 years ahead/,
+    );
+  }));
+
+test('the questions of the setup are answered side by side, and a change says which answers it turned', () =>
+  visit(DESK, async page => {
+    await start(page, 'cost', 'mexico');
+    await answered(page);
+    const cards = () => page.$$eval('.reply[data-q]', list => list.map(c => c.dataset.q));
+    const asked = await cards();
+    assert.deepEqual(asked, ['best', 'decide', 'inplace', 'count', 'rounds']);
+    for (const text of await page.$$eval('.reply[data-q]', list => list.map(c => c.innerText)))
+      assert.doesNotMatch(text, NONSENSE);
+    assert.equal(await page.locator('.figure.changed').count(), 0);
+
+    await page.click('#sideTabs [data-side=goals]');
+    await page.click('#side-goals [data-style="Fast delivery"]');
+    await answered(page);
+    assert.deepEqual(await cards(), asked); // they stay where they are
+    assert.ok((await page.locator('.figure.changed').count()) >= 3);
+    assert.match(await page.innerText('#impact'), /Fast delivery\.[^]*of your answers (is|are) different now/);
+    assert.match(await page.innerText('.reply.changed'), /Before your change: /);
+    await page.click('[data-impact=before]');
+    assert.equal(await page.getAttribute('#showBefore', 'aria-pressed'), 'true');
+    await page.click('#showBest');
+
+    // another question is added without working the plan out again
+    await page.click('#recap [data-step=ask]');
+    await page.click('#start [data-ask=where]');
+    const version = await page.evaluate(() => APP.S.plan.id || APP.S.plan.cost);
+    await page.click('#start footer [data-go]');
+    await answered(page);
+    assert.equal(await page.evaluate(() => APP.S.plan.id || APP.S.plan.cost), version);
+    assert.deepEqual((await cards()).sort(), [...asked, 'where'].sort());
+
+    await page.click('[data-impact=undo]');
+    await answered(page);
+    assert.match(await page.innerText('#recap [data-step=goal] b'), /^Lowest cost, 5 years ahead/);
+    assert.deepEqual((await cards()).sort(), [...asked, 'where'].sort()); // the questions are no step to take back
+  }));
+
+test('the setup can be changed from the results, and another network starts afresh', () =>
+  visit(DESK, async page => {
+    await start(page, 'look', 'japan');
+    await page.click('#recap [data-step=goal]');
+    await page.click('#start [data-years="7"]');
+    await page.click('#start [data-style="Low risk"]');
+    await page.click('#start footer [data-go]');
+    await solved(page);
+    assert.match(await page.innerText('#recap'), /Low risk, 7 years ahead/);
+    await page.click('#recap [data-step=where]');
+    await page.click('#start [data-net=canada]');
+    assert.match(await page.innerText('#start footer'), /starts a fresh network/);
+    await page.click('#start footer [data-go]');
+    await answered(page);
+    assert.match(await page.innerText('#recap'), /Canada[^]*Low risk, 7 years ahead/);
+    assert.match(await page.innerText('#answer'), /Montréal|Vancouver|Toronto|Calgary/);
+    await page.evaluate(() => APP.undo());
+    await solved(page);
+    assert.match(await page.innerText('#recap'), /Japan/);
+  }));
+
+test('closing the dialog for own data leads back to the setup', () =>
+  visit(DESK, async page => {
+    await setup(page, 'cost', 'own');
+    await page.click('#start footer [data-go]');
+    await page.click('#data [data-close]');
+    await page.waitForSelector('#start .setup-in');
+  }));
 
 for (const [device, size, network] of [
   ['a desktop', DESK, 'northAmerica'],
-  ['a phone', PHONE, 'growing'],
+  ['a phone', PHONE, 'brazil'],
 ])
   test(`every question has an answer on ${device}`, () =>
     visit(size, async page => {
       await start(page, 'freight', network);
-      const all = await questions(page);
-      assert.ok(all.length > 12, all.join());
-      for (const q of all) {
-        await page.evaluate(id => document.querySelector(`[data-q=${id}]`).click(), q);
+      const list = await all(page);
+      assert.ok(list.length > 12, list.join());
+      for (const q of list) {
+        await ask(page, q);
         await page.waitForTimeout(150);
         await settled(page);
         await sound(page, q);
@@ -103,21 +212,21 @@ test('a site can be dragged to another place, and back with undo', () =>
 
 test('a list of shipments leads to a decision', () =>
   visit(DESK, async page => {
-    await page.click('#start [data-problem=tariffs]');
-    await page.click('#start .nets.own .net');
-    await page.click('#start [data-go]');
+    await setup(page, 'tariffs', 'own');
+    await page.click('#start footer [data-go]');
     await page.click('#data [data-try]');
     await page.fill('[data-ship=inbound]', 'Long Beach, CA from China; Savannah, GA');
     await page.click('#data [data-use]');
     await solved(page);
-    await page.waitForFunction(() => APP.answerTo('decide')?.state === 'done');
+    await answered(page);
+    assert.ok((await page.locator('.reply[data-q]').count()) >= 5);
     assert.match(await page.innerText('#answer'), /tariff.*China/is);
     await sound(page, 'own data');
   }));
 
 test('the plan can be presented and taken along', () =>
   visit(DESK, async page => {
-    await start(page, 'freight', 'growing');
+    await start(page, 'freight', 'mexico');
     const pick = async what => {
       await page.click('#saveResults');
       await page.click(`[data-export=${what}]`);
@@ -189,7 +298,7 @@ test('a button that is redrawn while it is held down still counts as pressed, on
     assert.match(await page.innerText('.tour footer span'), /^2 of/);
     await page.keyboard.press('Escape');
 
-    await page.click('[data-q=decide]');
+    await page.click('.reply[data-q=decide]');
     await settled(page);
     const option = page.locator('#dockBody [data-option][aria-pressed=false]').first();
     const id = await option.getAttribute('data-option');
@@ -213,6 +322,7 @@ test('the examples for typing name places of the network on screen, and work', (
 test('the limit on moves a year has a price, and can be lifted next to it', () =>
   visit(DESK, async page => {
     await start(page, 'speed', 'northAmerica');
+    await page.click('.reply[data-q=decide]');
     await page.waitForSelector('#dockBody [data-pace]');
     const worth = () =>
       page.evaluate(() => {
@@ -237,7 +347,7 @@ test('the limit on moves a year has a price, and can be lifted next to it', () =
 test('the question about speed and carbon answers with prices', () =>
   visit(DESK, async page => {
     await start(page, 'speed', 'northAmerica');
-    await page.click('[data-q=trade]');
+    await page.click('.reply[data-q=trade]');
     await page.waitForFunction(() => ['speed', 'carbon'].every(k => APP.answerTo('frontier-' + k)?.state === 'done'));
     const say = await page.innerText('#dockBody .say');
     assert.match(say, /% of demand within 1\.5 days instead of 90% costs \$/);
@@ -252,34 +362,39 @@ test('the question about speed and carbon answers with prices', () =>
 
 test('growth that the sources cannot keep up with ends in a step to take', () =>
   visit(DESK, async page => {
-    await start(page, 'space', 'east');
-    await page.waitForFunction(() => APP.answerTo('decide')?.state === 'done');
-    assert.match(await page.innerText('#dockBody .say'), /From year 3 the sources cannot keep up/);
+    await start(page, 'space', 'northAmerica');
+    await ask(page, 'decide');
+    await settled(page);
+    assert.match(await page.innerText('#dockBody .say'), /From year 5 the sources cannot keep up/);
     await page.click('[data-decide=next]');
     const steps = await page.innerText('#dockBody .agenda');
+    // year 1 starts next month, so year 5 starts four years after that
+    const today = new Date();
+    const year5 = new Date(today.getFullYear(), today.getMonth() + 1 + 48, 1);
+    const from = year5.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
     assert.match(
       steps,
-      /Line up more supply today’s sources fall short from January \d+ on, in year 5 by about [\d,]+ pallets/,
+      new RegExp(`Line up more supply today’s sources fall short from ${from} on, in year 5 by about [\\d,]+ pallets`),
     );
   }));
 
 test('a new tariff shows what paying, switching and moving cost, also as an example', () =>
   visit(DESK, async page => {
     await start(page, 'tariffs', 'europe');
-    const ask = async () => {
-      await page.click('[data-q=tariffs]');
+    const again = async () => {
+      await ask(page, 'tariffs');
       await page.waitForFunction(() => APP.answerTo('tariffs')?.state === 'done');
       return page.innerText('#dockBody');
     };
-    assert.match(await ask(), /Switch suppliers first[^]*Pay it[^]*And move sites/);
+    assert.match(await again(), /Switch suppliers first[^]*Pay it[^]*And move warehouses/);
     // without the tariff it is played as an example, and one press plans with it
     await page.evaluate(() => APP.change('No tariffs', s => (s.events = [])));
     await solved(page);
-    assert.match(await ask(), /would cost/);
+    assert.match(await again(), /would cost/);
     await page.click('button[data-tariff=use]');
     await solved(page);
     assert.equal(await page.evaluate(() => APP.S.scenario.events.filter(e => e.kind === 'tariff').length), 2);
-    assert.match(await ask(), /costs \$/);
+    assert.match(await again(), /costs \$/);
   }));
 
 test('without purchase prices, switching suppliers says up to what price it pays', () =>
@@ -291,7 +406,7 @@ test('without purchase prices, switching suppliers says up to what price it pays
     await page.waitForFunction(() =>
       /if you switch suppliers at the same price/.test(document.querySelector('#answer').innerText),
     );
-    await page.click('[data-q=tariffs]');
+    await ask(page, 'tariffs');
     await page.waitForFunction(() => APP.answerTo('tariffs')?.state === 'done');
     assert.match(
       await page.innerText('#dockBody .say'),
@@ -303,8 +418,9 @@ test('without purchase prices, switching suppliers says up to what price it pays
 
 test('a plan that costs more says what it buys, and what that has to be worth', () =>
   visit(DESK, async page => {
-    await start(page, 'speed', 'east');
-    await page.waitForFunction(() => APP.answerTo('decide')?.state === 'done');
+    await start(page, 'speed', 'northAmerica');
+    await page.click('.reply[data-q=decide]');
+    await settled(page);
     assert.match(
       await page.innerText('#answer'),
       /costs \$.* more than changing nothing[^]*arrives within .* instead of/,

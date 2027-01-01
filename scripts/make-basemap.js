@@ -20,22 +20,30 @@ const EUROPE = new Set([
   ...['Montenegro', 'Kosovo', 'Moldova', 'Ukraine', 'Belarus', 'Turkey'],
 ]);
 const detailed = new Set([...NORTH_AMERICA, ...EUROPE]);
-// the code a place on the map gets, used for duties. The EU is one customs area, so its members share a code.
+// The code a place on the map gets, used for duties: two letters, as in src/cities.js. The EU is one customs area, so its
+// members share a code.
+const names = new Intl.DisplayNames(['en'], { type: 'region' });
+const LETTERS = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+const OLD = ['BU', 'CS', 'DD', 'FX', 'NH', 'RH', 'SU', 'TP', 'UK', 'YD', 'YU', 'ZR']; // no longer in use
+const plain = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const CODES = {
-  'United States of America': 'US',
-  Canada: 'CA',
-  Mexico: 'MX',
-  'United Kingdom': 'GB',
-  Switzerland: 'CH',
-  Norway: 'NO',
-  Turkey: 'TR',
-  China: 'CN',
-  India: 'IN',
-  Japan: 'JP',
-  'South Korea': 'KR',
-  Vietnam: 'VN',
-  Brazil: 'BR',
-  Australia: 'AU',
+  ...Object.fromEntries(
+    LETTERS.flatMap(a => LETTERS.map(b => a + b))
+      .filter(code => !OLD.includes(code))
+      .map(code => [plain(names.of(code)), code]),
+  ),
+  // names that Natural Earth shortens or spells in its own way
+  ...{ 'United States of America': 'US', 'Bosnia and Herz.': 'BA', 'W. Sahara': 'EH', 'Dem. Rep. Congo': 'CD' },
+  ...{ Congo: 'CG', 'Dominican Rep.': 'DO', 'Falkland Is.': 'FK', 'Fr. S. Antarctic Lands': 'TF', Turkey: 'TR' },
+  ...{ "Cote d'Ivoire": 'CI', 'Central African Rep.': 'CF', 'Eq. Guinea': 'GQ', eSwatini: 'SZ', Palestine: 'PS' },
+  ...{
+    Myanmar: 'MM',
+    'Solomon Is.': 'SB',
+    'S. Sudan': 'SS',
+    Macedonia: 'MK',
+    Kosovo: 'XK',
+    'Trinidad and Tobago': 'TT',
+  },
   ...Object.fromEntries(EU.map(name => [name, 'EU'])),
 };
 const flat = ring => ring.flatMap(([x, y]) => [+x.toFixed(2), +y.toFixed(2)]);
@@ -54,7 +62,7 @@ const outlines = (file, minWeight, keep, minArea) => {
   return feature(world, world.objects.countries)
     .features.filter(keep)
     .map(f => ({
-      code: CODES[f.properties.name] || f.properties.name,
+      code: CODES[plain(f.properties.name)] || f.properties.name,
       rings: polygons(f.geometry)
         .flatMap(p => p.filter((ring, i) => (i === 0 ? area(ring) > minArea : area(ring) > 0.2)))
         .map(flat),

@@ -37,7 +37,7 @@
     };
   }
   const invite = () => {
-    const tries = [examples().close, 'demand +20%', 'at most 4 sites'].filter(Boolean);
+    const tries = [examples().close, 'demand +20%', 'at most 4 warehouses'].filter(Boolean);
     input.placeholder = `Type a change or a question: ${tries.join(', ')}`;
   };
   const percentOf = s => {
@@ -116,7 +116,7 @@
       });
     }
     if (/^(automate|automation|robots?)\b/.test(s))
-      out.push(goal('automate', 1, 'Let the plan automate sites where it pays'));
+      out.push(goal('automate', 1, 'Let the plan automate warehouses where it pays'));
     if ((m = /(\d+)\s*(?:stops|customers|drops)\b/.exec(s)) && +m[1] >= 1 && +m[1] <= 8)
       out.push(goal('stops', +m[1], +m[1] > 1 ? `Up to ${m[1]} customers per truck` : 'One customer per truck'));
     if ((m = /(\d+)\s*%\s*(?:from|in)\s*(?:one|a single|any)\s*(?:foreign )?country/.exec(s)))
@@ -124,19 +124,19 @@
         goal('maxCountry', Math.min(100, +m[1]), `At most ${Math.min(100, +m[1])}% bought in one foreign country`),
       );
     if (/^(rounds?|routes?|routing|milk runs?|share trucks?)\b/.test(s))
-      out.push({ text: 'Which orders share a truck?', run: () => APP.questions.ask('rounds') });
+      out.push({ text: APP.questions.titleOf('rounds'), run: () => APP.questions.ask('rounds') });
     if (/\b(payback|pay back|worth|roi|npv|business case|waiting|do nothing|invest(ment)?)\b/.test(s))
-      out.push({ text: 'Is it worth doing?', run: () => APP.questions.ask('decide') });
+      out.push({ text: APP.questions.titleOf('decide'), run: () => APP.questions.ask('decide') });
     if (/\b(quick|right away|now|without moving|easy|low.hanging)\b/.test(s))
-      out.push({ text: 'What can we win right away?', run: () => APP.questions.ask('inplace') });
+      out.push({ text: APP.questions.titleOf('inplace'), run: () => APP.questions.ask('inplace') });
     if (/^(present|presentation|show it|tell|story|play the decision)\b/.test(s))
       out.push({ text: 'Present the decision', run: () => APP.present.open() });
     if (/^(e.?mail|mail|letter|message|boss)\b/.test(s))
-      out.push({ text: 'Email to the boss', run: () => APP.letter.open() });
+      out.push({ text: 'Email the proposal', run: () => APP.letter.open() });
     if (/\b(offers?|quotes?|rfq|bids?|3pl|outsourc\w*|provider)\b/.test(s))
-      out.push({ text: 'Is this offer any good?', run: () => APP.questions.ask('offer') });
+      out.push({ text: APP.questions.titleOf('offer'), run: () => APP.questions.ask('offer') });
     if (/\b(hold|holds|newer|update|updated|latest|next year|still|look again|changed)\b/.test(s)) {
-      out.push({ text: 'Does the plan still hold?', run: () => APP.questions.ask('hold') });
+      out.push({ text: APP.questions.titleOf('hold'), run: () => APP.questions.ask('hold') });
       out.push({ text: 'Load newer shipments', run: () => APP.data.open({ newer: true }) });
     }
     if ((m = /\b(miles?|km|kilomet(?:er|re)s?)\b/.exec(s))) {
@@ -146,7 +146,7 @@
     if (/^(rent|contract|3pl|outsource)\b/.test(s))
       out.push(goal('rent', 1, 'Let the plan rent contract space where it pays'));
     if (/\b(tariffs?|dut(y|ies)|suppliers?)\b/.test(s) && percentOf(s) == null)
-      out.push({ text: 'Pay the tariff, switch or move?', run: () => APP.questions.ask('tariffs') });
+      out.push({ text: APP.questions.titleOf('tariffs'), run: () => APP.questions.ask('tariffs') });
     if (/\b(tariffs?|duty|duties)\b/.test(s)) {
       const v = percentOf(s) ?? 25;
       const countries = [
@@ -179,7 +179,7 @@
       const exactly = !/most|max|more|up to/.test(m[1] || '');
       const n = +m[2];
       out.push({
-        text: `${exactly ? 'Exactly' : 'At most'} ${n} site${n > 1 ? 's' : ''}`,
+        text: `${exactly ? 'Exactly' : 'At most'} ${n} warehouse${n > 1 ? 's' : ''}`,
         run: () => APP.panels.setCount(n, exactly),
       });
     }
@@ -189,7 +189,7 @@
           s,
         ))
     ) {
-      const [share, days] = [Math.min(100, +m[1]), Math.max(1, Math.min(5, +m[2]))];
+      const [share, days] = [Math.min(100, +m[1]), Math.max(1, Math.min(10, +m[2]))];
       const text = `${share}% of demand within ${days} day${days === 1 ? '' : 's'}`;
       out.push({
         text,
@@ -211,7 +211,7 @@
       const type = /customer/.test(m[1]) ? 'C' : /source|plant|supplier/.test(m[1]) ? 'S' : 'W';
       if (city)
         out.push({
-          text: `Add a ${{ W: 'site', C: 'customer', S: 'source' }[type]} in ${city.name}`,
+          text: `Add a ${{ W: 'warehouse', C: 'customer', S: 'source' }[type]} in ${city.name}`,
           run: () => place.add(type, city.lat, city.lon),
         });
     }
@@ -222,7 +222,7 @@
       ...APP.questions.QUESTIONS.map(([id, q, text]) => ({ text: q, extra: text, run: () => APP.questions.ask(id) })),
       ...APP.panels.STYLES.map(([name, text]) => ({
         text: `Aim for ${name.toLowerCase()}`,
-        extra: text,
+        extra: APP.panels.textOf(text),
         run: () => APP.panels.setStyle(name),
       })),
       ...APP.panels.SCOPES.map(([id, name, text]) => ({ text: name, extra: text, run: () => APP.panels.setScope(id) })),
@@ -242,7 +242,7 @@
       { text: 'Export the business case', extra: 'Excel, for finance', run: APP.decision.excel },
       { text: 'Save this plan', run: () => APP.dashboard.savePlan() },
       { text: 'Use your own data', run: () => APP.data.open() },
-      { text: 'Pick another network', run: APP.start.open },
+      { text: 'Set up another scenario', extra: 'Another network, country or region', run: () => APP.start.open() },
     ];
     out.push(...more.filter(o => fits(`${o.text} ${o.extra || ''}`)));
     out.push(
@@ -259,7 +259,7 @@
   function suggest() {
     options = understand(input.value);
     if (!input.value.trim())
-      options = [examples().close, 'demand +20%', 'at most 4 sites', '90% within 2 days', 'tariff 25%']
+      options = [examples().close, 'demand +20%', 'at most 4 warehouses', `90% within ${APP.inDays()}`, 'tariff 25%']
         .filter(Boolean)
         .map(t => ({
           text: t,
@@ -279,7 +279,7 @@
               `<li role="option" data-at="${i}" aria-selected="${i === at}">${o.fill ? '<i>Try</i> ' : ''}${escape(o.text)}${o.extra ? `<span>${escape(o.extra)}</span>` : ''}</li>`,
           )
           .join('')
-      : `<li class="none">Try ${close ? `“${escape(close)}”, ` : ''}“${escape(grow)}” or a question such as “new sites”</li>`;
+      : `<li class="none">Try ${close ? `“${escape(close)}”, ` : ''}“${escape(grow)}” or a question such as “new warehouse”</li>`;
   }
   function run(o) {
     if (!o) return;

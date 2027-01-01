@@ -2,6 +2,8 @@
 // All figures are illustrative planning assumptions, not quotes. Every one of them can be edited in the tool.
 const SAMPLES = (() => {
   const PLACES = typeof CITIES !== 'undefined' ? CITIES : require('./cities.js');
+  const WORLD = typeof REGIONS !== 'undefined' ? REGIONS : require('./regions.js');
+  const SEA = typeof OCEANS !== 'undefined' ? OCEANS : require('./oceans.js');
   const city = name => PLACES.find(c => c.name === name);
 
   const PRODUCTS = [
@@ -110,12 +112,14 @@ const SAMPLES = (() => {
     mix,
     modes = MODES,
     duties = DUTIES,
+    weigh = () => 1,
   }) {
     const at = (cityName, id, type, country) => {
       const c = city(cityName);
       return { id, type, country: country || c.country, lat: c.lat, lon: c.lon };
     };
     const markets = customers.split(',').map(c => c.trim());
+    const plain = cityName => cityName.replace(/ UK$/, ''); // the list of cities tells Reading UK from the one in the US
     return {
       name,
       unit,
@@ -124,18 +128,23 @@ const SAMPLES = (() => {
       duties: structuredClone(duties),
       nodes: [
         ...sources.map(s => at(s.at, s.id, 'S', s.country)),
-        ...sites.map(s => at(s[0], 'DC ' + s[0], 'W')),
-        ...markets.map(c => at(c, c, 'C')),
+        ...sites.map(s => at(s[0], 'DC ' + plain(s[0]), 'W')),
+        ...markets.map(c => at(c, plain(c), 'C')),
       ],
       facilities: sites.map(([c, existing, cap, fixed, handling, only]) => ({
-        ...newSite('DC ' + c, existing, cap * 1000, fixed * 1000, handling),
+        ...newSite('DC ' + plain(c), existing, cap * 1000, fixed * 1000, handling),
         ...(only && { products: only }),
       })),
       supply: sources.flatMap(s =>
         s.makes.map(([product, qty, price]) => ({ supplier: s.id, product, qty: qty * 1000, purchase_price: price })),
       ),
       demand: markets.flatMap(c =>
-        newDemand(c, Math.max(100, Math.round((city(c).pop * perMillion) / 100) * 100), products, mix),
+        newDemand(
+          plain(c),
+          Math.max(100, Math.round((city(c).pop * weigh(city(c)) * perMillion) / 100) * 100),
+          products,
+          mix,
+        ),
       ),
     };
   }
@@ -471,6 +480,35 @@ const SAMPLES = (() => {
       perMillion: 15000,
     });
 
+  // a region or a country of regions.js
+  function region(r) {
+    const sources = WORLD.sources(r.sources);
+    const sites = WORLD.sites(r.sites, name => city(name).country);
+    const markets = WORLD.customers(r.customers);
+    const places = [...sources.map(s => s.at), ...sites.map(s => s.city), ...markets].map(city);
+    const ships = places.some(p => SEA.apart(p, places[0]));
+    const modes = WORLD.land(MODES, r);
+    const net = network({
+      name: r.name,
+      sources,
+      sites: sites.map(s => [s.city, s.existing, s.room, s.running, s.handling]),
+      customers: r.customers,
+      perMillion: r.perMillion,
+      modes: ships ? [...modes.map(m => ({ ...m, over: 'land' })), ...WORLD.OVERSEAS] : modes,
+      duties: WORLD.duties([
+        ...new Set([...sources.map(s => s.country), ...places.map(p => p.country)].filter(Boolean)),
+      ]),
+      weigh: r.kind === 'region' ? c => WORLD.LEVEL[c.country].buys : undefined,
+    });
+    const round = v => Math.round(v / 50000) * 50000;
+    net.facilities.forEach((f, i) => {
+      f.open_cost = round(f.open_cost * sites[i].moving);
+      f.close_cost = round(f.close_cost * sites[i].moving);
+    });
+    net.promise = r.promise;
+    return net;
+  }
+
   const blank = () => ({
     name: 'My network',
     unit: 'pallets',
@@ -483,47 +521,44 @@ const SAMPLES = (() => {
     demand: [],
   });
 
-  // what the start screen offers; growth is the yearly demand growth the long-term plan starts with
-  const list = [
-    {
-      id: 'northAmerica',
-      name: 'North America',
-      text: '45 markets, plants in three countries and two ports.',
-      make: northAmerica,
-      growth: 5,
-    },
+  // What the setup offers: regions first, then one country at a time. Growth is the yearly demand growth the long-term
+  // plan starts with, and the goals are what differs from the usual ones.
+  const world = WORLD.LIST.map(r => ({
+    ...Object.fromEntries(['id', 'name', 'kind', 'text', 'growth'].map(k => [k, r[k]])),
+    make: () => region(r),
+  }));
+  const regions = [
+    ...world.filter(r => r.kind === 'region'),
     {
       id: 'europe',
       name: 'Europe',
+      kind: 'region',
       text: 'Cheaper labor in the east, customs at the edges.',
       make: europe,
       growth: 4,
     },
     {
-      id: 'east',
-      name: 'Eastern distributor',
-      text: 'Dense, and most orders arrive the next day.',
-      make: east,
-      growth: 3,
+      id: 'northAmerica',
+      name: 'North America',
+      kind: 'region',
+      text: 'Plants in three countries, and two ports with goods from China.',
+      make: northAmerica,
+      growth: 5,
     },
-    {
-      id: 'growing',
-      name: 'Growing brand',
-      text: 'Small orders, 20% growth a year. What opens next?',
-      make: growing,
-      growth: 20,
-    },
-    {
-      id: 'retailer',
-      name: 'National retailer',
-      text: '106 markets, and chilled food that needs cold rooms.',
-      make: retailer,
-      growth: 3,
-    },
+  ];
+  const ORDER = ['global', 'asia', 'europe', 'northAmerica', 'southAmerica'];
+  const byName = (a, b) => (a.name < b.name ? -1 : 1);
+  const list = [
+    ...regions.sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id)),
+    ...world.filter(r => r.kind === 'country').sort(byName),
+    // kinds of companies, all in the US: saved studies may hold one, and the tests use them
+    { id: 'east', name: 'Eastern distributor', kind: 'company', make: east, growth: 3 },
+    { id: 'growing', name: 'Growing brand', kind: 'company', make: growing, growth: 20 },
+    { id: 'retailer', name: 'National retailer', kind: 'company', make: retailer, growth: 3 },
     {
       id: 'online',
       name: 'Online shop',
-      text: 'Parcels to homes, priced by zone. How close is enough?',
+      kind: 'company',
       make: online,
       growth: 15,
       goals: { lostSale: 110, deliveries: 6 },

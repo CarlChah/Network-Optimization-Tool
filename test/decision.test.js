@@ -193,7 +193,7 @@ test('what customers notice, and what sits in stock, follow from the two network
   assert.deepEqual([same.moved, same.sooner, same.later], [0, 0, 0]);
 
   // stock is worth what holding it for a year costs, over the rate; the rate itself does not change the worth of a unit
-  const at = p => p.terms.find(t => t.label === 'Stock at the sites').cost;
+  const at = p => p.terms.find(t => t.label === 'Stock on hand').cost;
   const on = p => p.terms.find(t => t.label === 'Stock in transit').cost;
   close(DECISION.goods(plan, {}), (at(plan) + on(plan)) / (MODEL.GOALS.holding / 100));
   assert.equal(DECISION.goods(plan, { holding: 0 }), null);

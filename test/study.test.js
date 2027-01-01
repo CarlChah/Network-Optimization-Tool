@@ -36,7 +36,7 @@ test('a study comes back as it was saved', () => {
   const saved = study();
   assert.deepEqual(copy(STUDY.read(copy(saved))), saved);
   for (const net of [...SAMPLES.list.map(s => s.make()), SAMPLES.templates.blank()]) {
-    const s = copy({ scenario: scenario(net), saved: [] });
+    const s = copy({ scenario: { ...scenario(net), problem: 'speed', asked: ['best', 'where'] }, saved: [] });
     assert.deepEqual(copy(STUDY.read(s)), s);
   }
 });
