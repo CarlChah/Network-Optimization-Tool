@@ -257,9 +257,13 @@ test('growth that the sources cannot keep up with ends in a step to take', () =>
     assert.match(await page.innerText('#dockBody .say'), /From year 3 the sources cannot keep up/);
     await page.click('[data-decide=next]');
     const steps = await page.innerText('#dockBody .agenda');
+    // year 1 starts next month, so year 3 starts two years after that
+    const today = new Date();
+    const year3 = new Date(today.getFullYear(), today.getMonth() + 1 + 24, 1);
+    const from = year3.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
     assert.match(
       steps,
-      /Line up more supply today’s sources fall short from January \d+ on, in year 5 by about [\d,]+ pallets/,
+      new RegExp(`Line up more supply today’s sources fall short from ${from} on, in year 5 by about [\\d,]+ pallets`),
     );
   }));
 
