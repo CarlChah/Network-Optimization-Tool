@@ -9,8 +9,8 @@ const CHARTS = require('../src/charts.js');
 const SAMPLES = require('../src/samples.js');
 const { always } = require('./helpers.js');
 
-test('the answer in the README is what the tool says about its first sample', () => {
-  const text = fs.readFileSync(path.join(__dirname, '../README.md'), 'utf8');
+test('the answer in docs/details.md is what the tool says about its first sample', () => {
+  const text = fs.readFileSync(path.join(__dirname, '../docs/details.md'), 'utf8');
   const table = text.slice(text.indexOf('## What an answer looks like'), text.indexOf('These figures are worked out'));
   const says = (words, what) => assert.ok(table.includes(words), `${what}: the tool says ${words}`);
   const { money, percent } = CHARTS;
@@ -43,7 +43,7 @@ test('the answer in the README is what the tool says about its first sample', ()
   says(`${money(right.today.cost - right.run.cost)} a year, by delivering`, 'without building');
 });
 
-test('switching suppliers takes as much off a tariff as the README says', () => {
+test('switching suppliers takes as much off a tariff as docs/details.md says', () => {
   const off = (sample, countries) => {
     const events = countries.map(target => ({ id: target, kind: 'tariff', size: 25, target, ...always }));
     const scenario = { net: SAMPLES.templates[sample](), goals: {}, sites: {}, blocked: [], events };
