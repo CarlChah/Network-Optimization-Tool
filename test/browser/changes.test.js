@@ -23,6 +23,7 @@ test('every situation can be tried and undone', () =>
 test('a site can be dragged to another place, and back with undo', () =>
   visit(DESK, async page => {
     await start(page, 'look', 'northAmerica');
+    await answered(page); // until then the answers below still change the height of the map
     const place = () => page.evaluate(() => [APP.node('DC Dallas').lat, APP.node('DC Dallas').lon]);
     const from = await place();
     const [x, y] = await page.evaluate(() => {
