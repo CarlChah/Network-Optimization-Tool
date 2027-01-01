@@ -114,6 +114,7 @@ APP.start = (() => {
   });
   let pick = blankPick();
   let was = null; // the choices behind the scenario on screen, while that is being changed
+  let back = false; // a new visit: the scenario of the last one waits behind the setup
   let step = 0;
   let touched = false; // the questions were picked by hand
   const problem = () => PROBLEMS.find(p => p.id === pick.problem);
@@ -146,8 +147,15 @@ APP.start = (() => {
   }
   const goalLine = p =>
     `${p.style}, ${p.years} years ahead, orders ${p.growth < 0 ? '−' : '+'}${Math.abs(p.growth)}% a year`;
-  function recap() {
+  // the lines of the scenario on screen; one from before the setup, or with other events, has no name for its situation
+  function current() {
     const values = lines(now());
+    const on = S.scenario.events.filter(e => e.on).length;
+    if (!S.scenario.problem && on) values[1] = `${on} change${on > 1 ? 's' : ''} in effect`;
+    return values;
+  }
+  function recap() {
+    const values = current();
     $('#recap').innerHTML = `<h2>Your scenario</h2>${STEPS.map(
       ([id, name], i) =>
         `<button data-step="${id}" title="Change this"><span>${name}</span><b>${escape(values[i] || '–')}</b><i aria-hidden="true">Change</i></button>`,
@@ -181,7 +189,8 @@ APP.start = (() => {
         `<div class="glyph"><svg viewBox="0 0 48 48" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2"><path d="${path}"/></svg></div>`;
       const other = (id, name, text, path) =>
         `<button class="net" data-net="${id}" ${pressed(pick.network === id)}>${glyph(path)}<b>${name}</b><span>${text}</span></button>`;
-      return `<h3>A region</h3><div class="nets five">${regions.map(tile).join('')}</div>
+      const [place, doing] = back ? current() : [];
+      return `${back ? `<button class="resume" data-close><b>Go on where you left off</b><span>${escape(place)}, ${escape(doing.replace(/^./, c => c.toLowerCase()))}</span></button>` : ''}<h3>A region</h3><div class="nets five">${regions.map(tile).join('')}</div>
         <h3>One country</h3><div class="nets ten">${lands.map(tile).join('')}</div>
         <h3>Or your own</h3><div class="nets own">${was && was.network === 'mine' ? other('mine', escape(APP.net().name || 'My network'), 'Keep the network on screen', 'M8 24l10 10 22-22') : ''}${other('own', 'Your own data', 'Last year’s shipments, Excel or CSV', 'M24 32V10m0 0l-8 8m8-8l8 8M10 30v8h28v-8')}${other('blank', 'Empty map', 'Click your places onto it', 'M24 12v24M12 24h24')}</div>
         <p class="facts-line" data-facts>${facts()}</p>`;
@@ -248,7 +257,7 @@ APP.start = (() => {
         ${was ? '' : '<button class="link" data-tour>New here? See how it works first</button>'}</aside>
       <section class="setup-main"><header><p class="eyebrow">Step ${step + 1} of ${STEPS.length}</p><h2>${title}</h2><p>${text}</p></header>
         <div class="setup-body" tabindex="-1">${DRAW[id]()}</div>
-        <footer>${step ? '<button class="btn large" data-back>Back</button>' : ''}<span class="hint">${!was ? 'Runs in your browser. Nothing you enter is sent anywhere.' : over() ? 'This starts a fresh network. Undo brings back the one on screen.' : ''}</span>${was && !last ? `<button class="btn large" data-go>${goText()}</button>` : ''}<button class="btn primary large" ${last ? 'data-go' : 'data-next'} ${ready(step) ? '' : 'disabled'}>${last ? goText() : 'Next'}</button></footer></section>
+        <footer>${step ? '<button class="btn large" data-back>Back</button>' : ''}<span class="hint">${!was ? (back ? 'Starting a new one? Undo brings your last scenario back.' : 'Runs in your browser. Nothing you enter is sent anywhere.') : over() ? 'This starts a fresh network. Undo brings back the one on screen.' : ''}</span>${was && !last ? `<button class="btn large" data-go>${goText()}</button>` : ''}<button class="btn primary large" ${last ? 'data-go' : 'data-next'} ${ready(step) ? '' : 'disabled'}>${last ? goText() : 'Next'}</button></footer></section>
       ${S.first ? '' : '<button class="x" data-close aria-label="Close">×</button>'}</div>`;
     for (const c of box.querySelectorAll('[data-preview]'))
       NetworkMap.preview(c, APP.BASEMAP, netOf(c.dataset.preview));
@@ -279,6 +288,11 @@ APP.start = (() => {
     }
     if (!box.open) box.showModal();
     goTo(STEPS.findIndex(s => s[0] === (typeof at === 'string' ? at : 'where')));
+  }
+  function welcome() {
+    back = true;
+    box.showModal();
+    goTo(0);
   }
   function choose(id) {
     pick.problem = id;
@@ -375,6 +389,10 @@ APP.start = (() => {
   });
   // a look around before the first study of one's own
   function tour() {
+    if (back) {
+      box.close();
+      return APP.tour.begin(); // with the scenario that is there
+    }
     if (!sampleOf(pick.network)) pick.network = regions[0].id;
     choose('look');
     go();
@@ -392,7 +410,11 @@ APP.start = (() => {
   });
   // the first time there is nothing behind the setup to go back to
   box.addEventListener('cancel', e => S.first && e.preventDefault());
-  box.addEventListener('close', () => (was = null));
+  box.addEventListener('close', () => {
+    if (back) APP.keep();
+    was = null;
+    back = false;
+  });
   $('#data').addEventListener('close', () => S.first && open('where'));
   let timer = 0;
   addEventListener('resize', () => {
@@ -405,5 +427,5 @@ APP.start = (() => {
     recap();
   };
   for (const event of ['scenario', 'panels', 'long']) APP.on(event, name);
-  return { open, settings };
+  return { open, welcome, settings };
 })();

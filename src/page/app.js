@@ -47,6 +47,7 @@ const APP = (() => {
     month: 0,
     selected: null,
     told: '',
+    back: false, // a new visit, with a scenario kept from the last one
     was: null, // the plan before the last change, and the numbers of its year: { plan, label }
     first: true, // nothing stored yet: show the start screen
   };
@@ -59,7 +60,9 @@ const APP = (() => {
       Object.assign(S, study);
       S.mine = kept.mine || null;
       S.view = kept.view || 'answers';
+      S.scenario.asked ||= [...ASKED];
       S.first = false;
+      S.back = !sessionStorage.getItem(STORE); // a page loaded again just goes on
     }
   } catch {
     /* storage is off: start from the sample */
@@ -71,6 +74,7 @@ const APP = (() => {
       try {
         const { scenario, saved, mine, view } = S;
         localStorage.setItem(STORE, JSON.stringify({ scenario, saved, mine, view }));
+        sessionStorage.setItem(STORE, 1);
       } catch {
         /* storage is off or full */
       }
@@ -451,6 +455,7 @@ const APP = (() => {
     S.first = false;
     S.future = [];
     S.scenario = scenario;
+    scenario.asked ||= [...ASKED]; // a study from before there were questions to pick
     S.selected = null;
     S.month = 0;
     S.anchor = S.was = null;

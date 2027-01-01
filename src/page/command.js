@@ -348,4 +348,5 @@
   APP.begin('');
   place.map.fit();
   if (S.first) APP.start.open();
+  else if (S.back) APP.start.welcome();
 })();
